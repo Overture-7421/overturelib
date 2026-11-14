@@ -4,11 +4,11 @@
 
 package com.overture.lib.math;
 
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.geometry.Translation2d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
 
-/** Chassis accelerations, the derivative counterpart of {@link ChassisSpeeds}. */
+/** Chassis accelerations, the derivative counterpart of {@link ChassisVelocities}. */
 public class ChassisAccels {
   /** Acceleration along the x axis, in meters per second squared. */
   public double axMetersPerSecondSquared;
@@ -46,7 +46,7 @@ public class ChassisAccels {
    * @param currentSpeed the current chassis speeds
    * @param lastSpeed the chassis speeds from the previous sample
    */
-  public ChassisAccels(ChassisSpeeds currentSpeed, ChassisSpeeds lastSpeed) {
+  public ChassisAccels(ChassisVelocities currentSpeed, ChassisVelocities lastSpeed) {
     this(currentSpeed, lastSpeed, 0.02);
   }
 
@@ -57,14 +57,11 @@ public class ChassisAccels {
    * @param lastSpeed the chassis speeds from the previous sample
    * @param periodSeconds the time between the two samples, in seconds
    */
-  public ChassisAccels(ChassisSpeeds currentSpeed, ChassisSpeeds lastSpeed, double periodSeconds) {
-    axMetersPerSecondSquared =
-        clamp((currentSpeed.vxMetersPerSecond - lastSpeed.vxMetersPerSecond) / periodSeconds);
-    ayMetersPerSecondSquared =
-        clamp((currentSpeed.vyMetersPerSecond - lastSpeed.vyMetersPerSecond) / periodSeconds);
-    omegaRadiansPerSecondSquared =
-        clamp(
-            (currentSpeed.omegaRadiansPerSecond - lastSpeed.omegaRadiansPerSecond) / periodSeconds);
+  public ChassisAccels(
+      ChassisVelocities currentSpeed, ChassisVelocities lastSpeed, double periodSeconds) {
+    axMetersPerSecondSquared = clamp((currentSpeed.vx - lastSpeed.vx) / periodSeconds);
+    ayMetersPerSecondSquared = clamp((currentSpeed.vy - lastSpeed.vy) / periodSeconds);
+    omegaRadiansPerSecondSquared = clamp((currentSpeed.omega - lastSpeed.omega) / periodSeconds);
   }
 
   private static double clamp(double accel) {

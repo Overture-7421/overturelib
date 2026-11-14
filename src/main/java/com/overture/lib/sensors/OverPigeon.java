@@ -6,12 +6,12 @@ package com.overture.lib.sensors;
 
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.hardware.Pigeon2;
-import edu.wpi.first.wpilibj.Alert;
+import org.wpilib.util.Alert;
 
 /** A Pigeon 2 that raises a driver station alert when it stops responding. */
 public class OverPigeon extends Pigeon2 {
   private final Alert isConnectedAlert =
-      new Alert("Devices", "Pigeon is not connected", Alert.AlertType.kWarning);
+      new Alert("Devices", "Pigeon is not connected", Alert.Level.MEDIUM);
 
   /**
    * Constructs an OverPigeon on the default CAN bus.

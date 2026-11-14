@@ -4,41 +4,41 @@
 
 package com.overture.lib.subsystems.swerve;
 
-import static edu.wpi.first.units.Units.Meters;
-import static edu.wpi.first.units.Units.MetersPerSecond;
-import static edu.wpi.first.units.Units.Volts;
+import static org.wpilib.units.Units.Meters;
+import static org.wpilib.units.Units.MetersPerSecond;
+import static org.wpilib.units.Units.Volts;
 
 import com.overture.lib.math.ChassisAccels;
 import com.overture.lib.robots.RobotConstants;
 import com.overture.lib.utils.Logging;
 import com.overture.lib.utils.UtilityFunctions;
-import edu.wpi.first.math.Matrix;
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
-import edu.wpi.first.math.kinematics.SwerveDriveKinematics;
-import edu.wpi.first.math.kinematics.SwerveModuleState;
-import edu.wpi.first.math.numbers.N1;
-import edu.wpi.first.math.numbers.N3;
-import edu.wpi.first.wpilibj.Timer;
-import edu.wpi.first.wpilibj2.command.Command;
-import edu.wpi.first.wpilibj2.command.Commands;
-import edu.wpi.first.wpilibj2.command.sysid.SysIdRoutine;
 import java.util.Optional;
+import org.wpilib.command2.Command;
+import org.wpilib.command2.Commands;
+import org.wpilib.command2.sysid.SysIdRoutine;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.math.kinematics.SwerveDriveKinematics;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
+import org.wpilib.math.linalg.Matrix;
+import org.wpilib.math.numbers.N1;
+import org.wpilib.math.numbers.N3;
+import org.wpilib.system.Timer;
 
 /** A swerve drivetrain. Concrete robots extend this and supply the modules and kinematics. */
 public abstract class SwerveChassis extends SwerveBase {
   private Pose2d latestPose = new Pose2d();
 
-  private ChassisSpeeds desiredSpeeds = new ChassisSpeeds();
-  private double lastPeriodicTimestamp = Timer.getFPGATimestamp();
-  private ChassisSpeeds currentSpeeds = new ChassisSpeeds();
-  private ChassisSpeeds lastSpeeds = new ChassisSpeeds();
+  private ChassisVelocities desiredSpeeds = new ChassisVelocities();
+  private double lastPeriodicTimestamp = Timer.getMonotonicTimestamp();
+  private ChassisVelocities currentSpeeds = new ChassisVelocities();
+  private ChassisVelocities lastSpeeds = new ChassisVelocities();
   private ChassisAccels currentAccels = new ChassisAccels();
 
   // Reused every loop for the TargetStates log, in front-left, front-right, back-left, back-right
   // order like every other list of four.
-  private final SwerveModuleState[] targetStates = new SwerveModuleState[4];
+  private final SwerveModuleVelocity[] targetStates = new SwerveModuleVelocity[4];
 
   // Thresholds are a starting point, not a tuned value: 1.3 means the fastest
   // module may read 30%
@@ -69,24 +69,20 @@ public abstract class SwerveChassis extends SwerveBase {
               log -> {
                 log.motor("frontRight")
                     .voltage(Volts.of(getFrontRightModule().getVoltageDrive()))
-                    .linearPosition(Meters.of(getFrontRightModule().getPosition().distanceMeters))
-                    .linearVelocity(
-                        MetersPerSecond.of(getFrontRightModule().getState().speedMetersPerSecond));
+                    .linearPosition(Meters.of(getFrontRightModule().getPosition().distance))
+                    .linearVelocity(MetersPerSecond.of(getFrontRightModule().getState().velocity));
                 log.motor("frontLeft")
                     .voltage(Volts.of(getFrontLeftModule().getVoltageDrive()))
-                    .linearPosition(Meters.of(getFrontLeftModule().getPosition().distanceMeters))
-                    .linearVelocity(
-                        MetersPerSecond.of(getFrontLeftModule().getState().speedMetersPerSecond));
+                    .linearPosition(Meters.of(getFrontLeftModule().getPosition().distance))
+                    .linearVelocity(MetersPerSecond.of(getFrontLeftModule().getState().velocity));
                 log.motor("backRight")
                     .voltage(Volts.of(getBackRightModule().getVoltageDrive()))
-                    .linearPosition(Meters.of(getBackRightModule().getPosition().distanceMeters))
-                    .linearVelocity(
-                        MetersPerSecond.of(getBackRightModule().getState().speedMetersPerSecond));
+                    .linearPosition(Meters.of(getBackRightModule().getPosition().distance))
+                    .linearVelocity(MetersPerSecond.of(getBackRightModule().getState().velocity));
                 log.motor("backLeft")
                     .voltage(Volts.of(getBackLeftModule().getVoltageDrive()))
-                    .linearPosition(Meters.of(getBackLeftModule().getPosition().distanceMeters))
-                    .linearVelocity(
-                        MetersPerSecond.of(getBackLeftModule().getState().speedMetersPerSecond));
+                    .linearPosition(Meters.of(getBackLeftModule().getPosition().distance))
+                    .linearVelocity(MetersPerSecond.of(getBackLeftModule().getState().velocity));
               },
               this));
 
@@ -111,7 +107,7 @@ public abstract class SwerveChassis extends SwerveBase {
   }
 
   @Override
-  public ChassisSpeeds getCurrentSpeeds() {
+  public ChassisVelocities getCurrentSpeeds() {
     return currentSpeeds;
   }
 
@@ -143,7 +139,7 @@ public abstract class SwerveChassis extends SwerveBase {
    * @return the angular velocity, in radians per second
    */
   protected double getAngularVelocityRadiansPerSecond() {
-    return currentSpeeds.omegaRadiansPerSecond;
+    return currentSpeeds.omega;
   }
 
   /**
@@ -176,7 +172,7 @@ public abstract class SwerveChassis extends SwerveBase {
    * @return whether the collision flag is raised
    */
   public boolean isColliding() {
-    return collisionDetector.isColliding(Timer.getFPGATimestamp());
+    return collisionDetector.isColliding(Timer.getMonotonicTimestamp());
   }
 
   @Override
@@ -272,13 +268,11 @@ public abstract class SwerveChassis extends SwerveBase {
   }
 
   @Override
-  public void setTargetSpeeds(ChassisSpeeds speeds) {
-    // Copied rather than aliased. A caller usually owns one ChassisSpeeds it
+  public void setTargetSpeeds(ChassisVelocities speeds) {
+    // Copied rather than aliased. A caller usually owns one ChassisVelocities it
     // refills every loop,
     // and periodic() hands a speeds helper something it may rewrite in place.
-    desiredSpeeds =
-        new ChassisSpeeds(
-            speeds.vxMetersPerSecond, speeds.vyMetersPerSecond, speeds.omegaRadiansPerSecond);
+    desiredSpeeds = new ChassisVelocities(speeds.vx, speeds.vy, speeds.omega);
   }
 
   /**
@@ -292,7 +286,7 @@ public abstract class SwerveChassis extends SwerveBase {
    * @return the elapsed time, in seconds
    */
   private double getPeriodicPeriod() {
-    double now = Timer.getFPGATimestamp();
+    double now = Timer.getMonotonicTimestamp();
     double period = now - lastPeriodicTimestamp;
     lastPeriodicTimestamp = now;
 
@@ -303,7 +297,7 @@ public abstract class SwerveChassis extends SwerveBase {
     return period > 0.0 && period < 0.5 ? period : RobotConstants.kLoopTime;
   }
 
-  private void setModuleStates(SwerveModuleState[] desiredStates) {
+  private void setModuleStates(SwerveModuleVelocity[] desiredStates) {
     getFrontLeftModule().setState(desiredStates[0]);
     getFrontRightModule().setState(desiredStates[1]);
     getBackLeftModule().setState(desiredStates[2]);
@@ -318,11 +312,10 @@ public abstract class SwerveChassis extends SwerveBase {
    */
   public Command sysIdQuadstatic(SysIdRoutine.Direction direction) {
     return Commands.sequence(
-            Commands.runOnce(
-                () -> {
-                  characterizing = true;
-                  sysIdVoltage(0);
-                }),
+            Commands.runOnce(() -> {
+              characterizing = true;
+              sysIdVoltage(0);
+            }),
             Commands.waitSeconds(0.5),
             sysIdRoutine.quasistatic(direction))
         .finallyDo(() -> characterizing = false);
@@ -336,11 +329,10 @@ public abstract class SwerveChassis extends SwerveBase {
    */
   public Command sysIdDinamic(SysIdRoutine.Direction direction) {
     return Commands.sequence(
-            Commands.runOnce(
-                () -> {
-                  characterizing = true;
-                  sysIdVoltage(0);
-                }),
+            Commands.runOnce(() -> {
+              characterizing = true;
+              sysIdVoltage(0);
+            }),
             Commands.waitSeconds(0.5),
             sysIdRoutine.dynamic(direction))
         .finallyDo(() -> characterizing = false);
@@ -361,7 +353,7 @@ public abstract class SwerveChassis extends SwerveBase {
   private void updateOdometry(double periodSeconds) {
     odometry.update(getRotation2d(), modulesPositions);
     latestPose = odometry.getEstimatedPosition();
-    currentSpeeds = getKinematics().toChassisSpeeds(modulesStates);
+    currentSpeeds = getKinematics().toChassisVelocities(modulesStates);
 
     // Differentiated over the period actually measured. The two argument
     // constructor assumes 20 ms,
@@ -394,8 +386,8 @@ public abstract class SwerveChassis extends SwerveBase {
    *
    * <p>Three separate sets of signals used to carry the same numbers: LinearX/Y/Angular,
    * SpeedX/Y/Omega and the DesiredSpeeds array were all the requested speeds, spelled three ways.
-   * They are one ChassisSpeeds struct now, and the measured speeds are published beside them, which
-   * is what you actually want when the robot is not going where it was asked to.
+   * They are one ChassisVelocities struct now, and the measured speeds are published beside them,
+   * which is what you actually want when the robot is not going where it was asked to.
    */
   public void shuffleboardPeriodic() {
     Logging.logChassisSpeeds(
@@ -452,11 +444,8 @@ public abstract class SwerveChassis extends SwerveBase {
 
     double periodSeconds = getPeriodicPeriod();
 
-    ChassisSpeeds targetSpeeds =
-        new ChassisSpeeds(
-            desiredSpeeds.vxMetersPerSecond,
-            desiredSpeeds.vyMetersPerSecond,
-            desiredSpeeds.omegaRadiansPerSecond);
+    ChassisVelocities targetSpeeds =
+        new ChassisVelocities(desiredSpeeds.vx, desiredSpeeds.vy, desiredSpeeds.omega);
     speedsHelper.ifPresent(helper -> helper.alterSpeed(targetSpeeds));
 
     modulesPositions[0] = getFrontLeftModule().getPosition();
@@ -469,15 +458,15 @@ public abstract class SwerveChassis extends SwerveBase {
     modulesStates[2] = getBackLeftModule().getState();
     modulesStates[3] = getBackRightModule().getState();
 
-    SwerveModuleState[] desiredStates =
-        getKinematics().toSwerveModuleStates(ChassisSpeeds.discretize(targetSpeeds, periodSeconds));
-    SwerveDriveKinematics.desaturateWheelSpeeds(desiredStates, getMaxModuleSpeed());
+    SwerveModuleVelocity[] desiredStates =
+        getKinematics().toSwerveModuleVelocities(targetSpeeds.discretize(periodSeconds));
+    SwerveDriveKinematics.desaturateWheelVelocities(desiredStates, getMaxModuleSpeed());
 
     if (xModeEnabled) {
-      desiredStates[0] = new SwerveModuleState(0, Rotation2d.fromDegrees(45));
-      desiredStates[1] = new SwerveModuleState(0, Rotation2d.fromDegrees(-45));
-      desiredStates[2] = new SwerveModuleState(0, Rotation2d.fromDegrees(-45));
-      desiredStates[3] = new SwerveModuleState(0, Rotation2d.fromDegrees(45));
+      desiredStates[0] = new SwerveModuleVelocity(0, Rotation2d.fromDegrees(45));
+      desiredStates[1] = new SwerveModuleVelocity(0, Rotation2d.fromDegrees(-45));
+      desiredStates[2] = new SwerveModuleVelocity(0, Rotation2d.fromDegrees(-45));
+      desiredStates[3] = new SwerveModuleVelocity(0, Rotation2d.fromDegrees(45));
     }
 
     updateOdometry(periodSeconds);

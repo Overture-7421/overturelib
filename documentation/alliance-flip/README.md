@@ -17,7 +17,7 @@ a path follower to do it.
 | `AllianceFlip.mirrorLeftRight(x)` | Moves to the other side of the field, same alliance | Writing a left target in terms of the right one |
 
 `flip` and `flipIfRed` take a `Translation2d`, a `Rotation2d`, a `Pose2d` or field
-relative `ChassisSpeeds`. `mirrorLeftRight` takes the first three.
+relative `ChassisVelocities`. `mirrorLeftRight` takes the first three.
 
 Blue alliance coordinates are WPILib's: the origin in the corner to the right of the blue
 drivers, x growing towards the red wall, y growing to their left.

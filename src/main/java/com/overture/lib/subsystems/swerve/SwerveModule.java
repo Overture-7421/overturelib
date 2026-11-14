@@ -11,18 +11,17 @@ import com.ctre.phoenix6.controls.PositionVoltage;
 import com.ctre.phoenix6.controls.VelocityVoltage;
 import com.ctre.phoenix6.controls.VoltageOut;
 import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
-import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.overture.lib.motorcontrollers.OverTalonFX;
 import com.overture.lib.sensors.OverCANCoder;
 import com.overture.lib.utils.Logging;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.kinematics.SwerveModulePosition;
-import edu.wpi.first.math.kinematics.SwerveModuleState;
-import edu.wpi.first.units.measure.Angle;
-import edu.wpi.first.units.measure.AngularVelocity;
-import edu.wpi.first.units.measure.Voltage;
-import edu.wpi.first.wpilibj.Timer;
-import edu.wpi.first.wpilibj2.command.SubsystemBase;
+import org.wpilib.command2.SubsystemBase;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.SwerveModulePosition;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
+import org.wpilib.system.Timer;
+import org.wpilib.units.measure.Angle;
+import org.wpilib.units.measure.AngularVelocity;
+import org.wpilib.units.measure.Voltage;
 
 /** A single swerve module: one drive motor, one turn motor and one absolute encoder. */
 public class SwerveModule extends SubsystemBase {
@@ -51,9 +50,9 @@ public class SwerveModule extends SubsystemBase {
   private boolean updatedByChassis = false;
 
   // State
-  private SwerveModuleState targetState = new SwerveModuleState();
+  private SwerveModuleVelocity targetState = new SwerveModuleVelocity();
 
-  private final SwerveModuleState latestState = new SwerveModuleState();
+  private final SwerveModuleVelocity latestState = new SwerveModuleVelocity();
   private final SwerveModulePosition latestPosition = new SwerveModulePosition();
 
   private final PositionVoltage turnVoltage = new PositionVoltage(0);
@@ -133,7 +132,7 @@ public class SwerveModule extends SubsystemBase {
    *
    * @return the state of the module
    */
-  public SwerveModuleState getState() {
+  public SwerveModuleVelocity getState() {
     return latestState;
   }
 
@@ -154,7 +153,7 @@ public class SwerveModule extends SubsystemBase {
    *
    * @param state the desired state of the module
    */
-  public void setState(SwerveModuleState state) {
+  public void setState(SwerveModuleVelocity state) {
     state.optimize(latestState.angle);
     state.cosineScale(latestState.angle);
 
@@ -177,10 +176,9 @@ public class SwerveModule extends SubsystemBase {
 
     // The drive motor's sensor is scaled to the mechanism, so its velocity is wheel rotations per
     // second, not rotor.
-    double wheelRotationsPerSecond =
-        targetState.speedMetersPerSecond / (Math.PI * config.WheelDiameter);
+    double wheelRotationsPerSecond = targetState.velocity / (Math.PI * config.WheelDiameter);
 
-    double now = Timer.getFPGATimestamp();
+    double now = Timer.getMonotonicTimestamp();
     double dt = now - lastSetStateTimestamp;
     double wheelAcceleration = 0.0;
     if (dt > 0.0 && dt < 0.5 && wheelRotationsPerSecond * lastWheelRotationsPerSecond >= 0.0) {
@@ -227,33 +225,13 @@ public class SwerveModule extends SubsystemBase {
   }
 
   /**
-   * Sets the neutral mode of the drive motor.
-   *
-   * <p>This writes the motor's configuration, which blocks until the motor acknowledges it. Keep it
-   * out of anything that runs every loop.
-   *
-   * @param mode the neutral mode to apply
-   */
-  public void setDriveNeutralMode(NeutralModeValue mode) {
-    driveMotor.configureNeutralMode(mode);
-  }
-
-  /**
-   * Restores the drive motor to the neutral mode it was configured with. Blocks like {@link
-   * #setDriveNeutralMode(NeutralModeValue)}.
-   */
-  public void restoreDriveNeutralMode() {
-    driveMotor.configureNeutralMode(config.DriveMotorConfig.MotorOutput.NeutralMode);
-  }
-
-  /**
    * Static-brakes the drive motor whenever its output is neutral, whatever its neutral mode is
    * configured to.
    *
    * <p>This is how X mode holds the robot. It used to switch the neutral mode config on all four
    * drive motors, and a config write blocks the loop until the motor acknowledges it, so every
    * toggle cost four of those. This rides on the drive request instead and takes effect with the
-   * next {@link #setState(SwerveModuleState)}.
+   * next {@link #setState(SwerveModuleVelocity)}.
    *
    * @param brake whether to brake while the output is neutral
    */
@@ -266,7 +244,7 @@ public class SwerveModule extends SubsystemBase {
    *
    * @return the target state
    */
-  public SwerveModuleState getTargetState() {
+  public SwerveModuleVelocity getTargetState() {
     return targetState;
   }
 
@@ -326,11 +304,10 @@ public class SwerveModule extends SubsystemBase {
   void readInputs() {
     Rotation2d angle = Rotation2d.fromRotations(turnAngleSignal.getValueAsDouble());
 
-    latestState.speedMetersPerSecond =
-        driveVelocitySignal.getValueAsDouble() * config.WheelDiameter * Math.PI;
+    latestState.velocity = driveVelocitySignal.getValueAsDouble() * config.WheelDiameter * Math.PI;
     latestState.angle = angle;
 
-    latestPosition.distanceMeters =
+    latestPosition.distance =
         drivePositionSignal.getValueAsDouble() * config.WheelDiameter * Math.PI;
     latestPosition.angle = angle;
   }

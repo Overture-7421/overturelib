@@ -5,15 +5,15 @@
 package com.overture.lib.subsystems.swerve;
 
 import com.ctre.phoenix6.BaseStatusSignal;
-import edu.wpi.first.math.estimator.SwerveDrivePoseEstimator;
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
-import edu.wpi.first.math.kinematics.SwerveDriveKinematics;
-import edu.wpi.first.math.kinematics.SwerveModulePosition;
-import edu.wpi.first.math.kinematics.SwerveModuleState;
-import edu.wpi.first.wpilibj2.command.SubsystemBase;
 import java.util.Arrays;
+import org.wpilib.command2.SubsystemBase;
+import org.wpilib.math.estimator.SwerveDrivePoseEstimator;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.math.kinematics.SwerveDriveKinematics;
+import org.wpilib.math.kinematics.SwerveModulePosition;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
 
 /**
  * Wiring shared by every swerve drivetrain: the pose estimator and the batched sensor reads.
@@ -21,7 +21,7 @@ import java.util.Arrays;
  * <p>Path following is deliberately not wired here. Whether a robot follows paths with PathPlanner,
  * BLine or something else is the robot project's call, and all any of them need is already public:
  * {@link #getEstimatedPose()}, {@link #resetPose(Pose2d)}, {@link #getCurrentSpeeds()} and {@link
- * #setTargetSpeeds(ChassisSpeeds)}. Worked examples of both live in documentation/swerve.
+ * #setTargetSpeeds(ChassisVelocities)}. Worked examples of both live in documentation/swerve.
  *
  * <p>Nor is the drivetrain simulated here. A simulator that drives the devices themselves, such as
  * WPI Emulator, runs the unmodified robot code; a second simulation in here would fight it over the
@@ -47,12 +47,12 @@ public abstract class SwerveBase extends SubsystemBase {
       };
 
   /** Latest module states, in front-left, front-right, back-left, back-right order. */
-  protected SwerveModuleState[] modulesStates =
-      new SwerveModuleState[] {
-        new SwerveModuleState(),
-        new SwerveModuleState(),
-        new SwerveModuleState(),
-        new SwerveModuleState()
+  protected SwerveModuleVelocity[] modulesStates =
+      new SwerveModuleVelocity[] {
+        new SwerveModuleVelocity(),
+        new SwerveModuleVelocity(),
+        new SwerveModuleVelocity(),
+        new SwerveModuleVelocity()
       };
 
   /**
@@ -81,14 +81,14 @@ public abstract class SwerveBase extends SubsystemBase {
    *
    * @return the current speeds
    */
-  public abstract ChassisSpeeds getCurrentSpeeds();
+  public abstract ChassisVelocities getCurrentSpeeds();
 
   /**
    * Requests new robot relative speeds.
    *
    * @param speeds the desired speeds
    */
-  public abstract void setTargetSpeeds(ChassisSpeeds speeds);
+  public abstract void setTargetSpeeds(ChassisVelocities speeds);
 
   /**
    * Returns the maximum speed a single module can reach.

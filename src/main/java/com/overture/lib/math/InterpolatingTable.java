@@ -4,8 +4,8 @@
 
 package com.overture.lib.math;
 
-import edu.wpi.first.math.interpolation.InterpolatingDoubleTreeMap;
 import java.util.Map;
+import org.wpilib.math.interpolation.InterpolatingDoubleTreeMap;
 
 /**
  * An interpolating lookup table that can be populated in a single expression, the Java counterpart

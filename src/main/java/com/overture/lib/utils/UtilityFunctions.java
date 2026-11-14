@@ -5,8 +5,9 @@
 package com.overture.lib.utils;
 
 import com.overture.lib.subsystems.swerve.SwerveChassis;
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.wpilibj.DriverStation;
+import org.wpilib.driverstation.Alliance;
+import org.wpilib.driverstation.MatchState;
+import org.wpilib.math.geometry.Pose2d;
 
 /** Assorted helpers used across robot code. */
 public final class UtilityFunctions {
@@ -18,9 +19,7 @@ public final class UtilityFunctions {
    * @return true if we are red, false if we are blue or the alliance is unknown
    */
   public static boolean isRedAlliance() {
-    return DriverStation.getAlliance()
-        .map(alliance -> alliance == DriverStation.Alliance.Red)
-        .orElse(false);
+    return MatchState.getAlliance().map(alliance -> alliance == Alliance.RED).orElse(false);
   }
 
   /**

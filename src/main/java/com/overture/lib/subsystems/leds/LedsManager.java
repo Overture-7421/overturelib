@@ -4,12 +4,12 @@
 
 package com.overture.lib.subsystems.leds;
 
-import edu.wpi.first.wpilibj.AddressableLED;
-import edu.wpi.first.wpilibj.AddressableLEDBuffer;
-import edu.wpi.first.wpilibj.AddressableLEDBufferView;
-import edu.wpi.first.wpilibj2.command.SubsystemBase;
 import java.util.HashMap;
 import java.util.Map;
+import org.wpilib.command2.SubsystemBase;
+import org.wpilib.hardware.led.AddressableLED;
+import org.wpilib.hardware.led.AddressableLEDBuffer;
+import org.wpilib.hardware.led.AddressableLEDBufferView;
 
 /** Owns one addressable LED strip and hands out named views into it. */
 public class LedsManager extends SubsystemBase {
@@ -85,7 +85,6 @@ public class LedsManager extends SubsystemBase {
     ledStrip = new AddressableLED(pwmPort);
     ledStrip.setLength(ledLength);
     ledStrip.setData(ledBuffer);
-    ledStrip.start();
   }
 
   /**

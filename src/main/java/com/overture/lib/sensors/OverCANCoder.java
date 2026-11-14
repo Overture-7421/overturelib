@@ -7,14 +7,14 @@ package com.overture.lib.sensors;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.hardware.CANcoder;
-import edu.wpi.first.wpilibj.Alert;
+import org.wpilib.util.Alert;
 
 /** A CANcoder preconfigured from a {@link CanCoderConfig}. */
 public class OverCANCoder extends CANcoder {
   private final CANcoderConfiguration canCoderConfiguration = new CANcoderConfiguration();
 
   private final Alert isConnectedAlert =
-      new Alert("Devices", "CANCoder is not connected", Alert.AlertType.kWarning);
+      new Alert("Devices", "CANCoder is not connected", Alert.Level.MEDIUM);
 
   /**
    * Constructs an OverCANCoder and applies the given configuration.

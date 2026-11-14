@@ -5,7 +5,7 @@ on:
     inputs:
       version:
         type: string
-        description: The full version string, i.e. 2024.0.0-beta-1 or 2024.1.1
+        description: The full version string, i.e. 2027.0.0-alpha-1 or 2027.1.1
         required: true
       prerelease:
         type: boolean
@@ -21,14 +21,14 @@ jobs:
   # Fail in five seconds instead.
   validate-version:
     name: "Validate Version"
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Check version format
         env:
           VERSION: ${{ github.event.inputs.version }}
         run: |
           if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]{4}\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)*$'; then
-            echo "::error::Invalid version '$VERSION'. Expected 2026.4.0 or 2026.4.0-beta-1 (no spaces)."
+            echo "::error::Invalid version '$VERSION'. Expected 2027.1.0 or 2027.0.0-alpha-1 (no spaces)."
             exit 1
           fi
           echo "Version '$VERSION' looks well-formed."
@@ -36,8 +36,8 @@ jobs:
   build-java:
     needs: [validate-version]
     name: "Build - Java"
-    runs-on: ubuntu-22.04
-    container: wpilib/ubuntu-base:22.04
+    runs-on: ubuntu-24.04
+    container: wpilib/systemcore-cross-debian:trixie
     steps:
       - uses: actions/checkout@v7
         with:
@@ -67,25 +67,25 @@ jobs:
           path: build/allOutputs
 
 # ---------------------------------------------------------------------------
-# C++ builds, disabled while the library migrates to Java for 2026.
-# The C++ sources still live in src/main/native and still build locally with a
-# plain `./gradlew build`. To bring them back, uncomment the jobs below, drop
-# -PjavaOnly above, and restore cppDependencies in OvertureLib.json.
+# C++ builds, disabled while the library migrates to Java.
+# The C++ sources still live in src/main/native but are not ported to WPILib
+# 2027 yet. Once they are, uncomment the jobs below, drop -PjavaOnly above, and
+# restore cppDependencies in OvertureLib.json.
 # ---------------------------------------------------------------------------
 #  build-docker:
 #    strategy:
 #      fail-fast: false
 #      matrix:
 #        include:
-#          - container: wpilib/roborio-cross-ubuntu:2025-22.04
-#            artifact-name: Athena
-#            build-options: "-Ponlylinuxathena"
+#          - container: wpilib/systemcore-cross-debian:trixie
+#            artifact-name: SystemCore
+#            build-options: "-Ponlylinuxsystemcore"
 #
-#          - container: wpilib/ubuntu-base:22.04
+#          - container: wpilib/systemcore-cross-debian:trixie
 #            artifact-name: Linux
 #            build-options: ""
 #    name: "Build - ${{ matrix.artifact-name }}"
-#    runs-on: ubuntu-22.04
+#    runs-on: ubuntu-24.04
 #    container: ${{ matrix.container }}
 #    steps:
 #      - uses: actions/checkout@v7
@@ -120,7 +120,7 @@ jobs:
 #      fail-fast: false
 #      matrix:
 #        include:
-#          - os: windows-2022
+#          - os: windows-2025
 #            os-name: windows
 #            artifact-name: Win64
 #            architecture: x64
@@ -140,7 +140,7 @@ jobs:
 #      - uses: actions/setup-java@v6
 #        with:
 #          distribution: 'temurin'
-#          java-version: 17
+#          java-version: 25
 #          architecture: ${{ matrix.architecture }}
 #
 #    #   - name: Set version
@@ -169,7 +169,7 @@ jobs:
   combine:
     name: Combine
     needs: [build-java]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
         with:
@@ -187,7 +187,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: 'temurin'
-          java-version: 17
+          java-version: 25
 
       - name: Combine
         run: ./gradlew publish -Pthirdparty
@@ -227,7 +227,7 @@ jobs:
   upload:
     name: Upload to GitHub
     needs: [combine]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Clone Pages
         run: |
@@ -278,7 +278,7 @@ jobs:
   publish-relase:
     name: Publish Release
     needs: [upload]
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     steps:
       - name: Download artifacts
         uses: actions/download-artifact@v8

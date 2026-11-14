@@ -4,8 +4,8 @@
 
 package com.overture.lib.subsystems.swerve;
 
-import edu.wpi.first.math.geometry.Translation2d;
-import edu.wpi.first.math.kinematics.SwerveModuleState;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
 
 /**
  * Detects wheels losing traction, following the method Orbit 1690 presented in 2024.
@@ -41,7 +41,7 @@ public class SkidDetector {
      * @return an empty result
      */
     public static Result none() {
-      return new Result(1.0, false, new boolean[0], Translation2d.kZero);
+      return new Result(1.0, false, new boolean[0], Translation2d.ZERO);
     }
 
     Result(double ratio, boolean skidding, boolean[] skiddingModules, Translation2d consensus) {
@@ -81,10 +81,12 @@ public class SkidDetector {
    * @return what was seen
    */
   public Result detect(
-      SwerveModuleState[] states, Translation2d[] moduleLocations, double omegaRadiansPerSecond) {
+      SwerveModuleVelocity[] states,
+      Translation2d[] moduleLocations,
+      double omegaRadiansPerSecond) {
     int count = Math.min(states.length, moduleLocations.length);
     if (count == 0) {
-      return new Result(1.0, false, new boolean[0], Translation2d.kZero);
+      return new Result(1.0, false, new boolean[0], Translation2d.ZERO);
     }
 
     Translation2d[] translationParts = new Translation2d[count];
@@ -95,7 +97,7 @@ public class SkidDetector {
       // The module's velocity as a vector, then minus the velocity it would have if the robot were
       // only spinning. Rotating a position by 90 degrees and scaling by omega gives that: a module
       // to the left of centre is pushed forwards when the robot turns counter-clockwise.
-      Translation2d measured = new Translation2d(states[i].speedMetersPerSecond, states[i].angle);
+      Translation2d measured = new Translation2d(states[i].velocity, states[i].angle);
       Translation2d fromRotation =
           new Translation2d(
               -omegaRadiansPerSecond * moduleLocations[i].getY(),
@@ -133,7 +135,7 @@ public class SkidDetector {
 
   /** Averages the modules that are not flagged, falling back to all of them if every one is. */
   private static Translation2d average(Translation2d[] parts, boolean[] excluded) {
-    Translation2d sum = Translation2d.kZero;
+    Translation2d sum = Translation2d.ZERO;
     int used = 0;
 
     for (int i = 0; i < parts.length; i++) {
@@ -150,6 +152,6 @@ public class SkidDetector {
       used = parts.length;
     }
 
-    return used == 0 ? Translation2d.kZero : sum.div(used);
+    return used == 0 ? Translation2d.ZERO : sum.div(used);
   }
 }

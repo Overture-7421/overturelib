@@ -5,24 +5,24 @@
 package com.overture.lib.utils;
 
 import com.ctre.phoenix6.SignalLogger;
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Pose3d;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
-import edu.wpi.first.math.kinematics.SwerveModulePosition;
-import edu.wpi.first.math.kinematics.SwerveModuleState;
-import edu.wpi.first.networktables.BooleanPublisher;
-import edu.wpi.first.networktables.DoublePublisher;
-import edu.wpi.first.networktables.NetworkTableInstance;
-import edu.wpi.first.networktables.StringPublisher;
-import edu.wpi.first.networktables.StructArrayPublisher;
-import edu.wpi.first.networktables.StructPublisher;
-import edu.wpi.first.units.Measure;
-import edu.wpi.first.util.struct.Struct;
-import edu.wpi.first.wpilibj.DataLogManager;
-import edu.wpi.first.wpilibj.DriverStation;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import org.wpilib.driverstation.DriverStation;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Pose3d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.math.kinematics.SwerveModulePosition;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
+import org.wpilib.networktables.BooleanPublisher;
+import org.wpilib.networktables.DoublePublisher;
+import org.wpilib.networktables.NetworkTableInstance;
+import org.wpilib.networktables.StringPublisher;
+import org.wpilib.networktables.StructArrayPublisher;
+import org.wpilib.networktables.StructPublisher;
+import org.wpilib.system.DataLogManager;
+import org.wpilib.units.Measure;
+import org.wpilib.util.struct.Struct;
 
 /**
  * One place to send a value, with a choice of where it ends up.
@@ -128,6 +128,16 @@ public final class Logging {
    * includes what other clients publish: a Limelight's raw botpose and tag data come along for
    * free. AdvantageScope opens both formats and aligns their timestamps, so loading the pair gives
    * one timeline.
+   *
+   * <p>Nothing calls this for you. Call it once, from the robot's constructor:
+   *
+   * <pre>{@code
+   * public class Robot extends TimedRobot {
+   *   public Robot() {
+   *     Logging.startLogging();
+   *   }
+   * }
+   * }</pre>
    */
   public static void startLogging() {
     startLogging(true);
@@ -350,8 +360,9 @@ public final class Logging {
    * @param speeds the speeds to log
    * @param destination where the speeds should go
    */
-  public static void logChassisSpeeds(String path, ChassisSpeeds speeds, Destination destination) {
-    logStruct(path, ChassisSpeeds.struct, speeds, destination);
+  public static void logChassisSpeeds(
+      String path, ChassisVelocities speeds, Destination destination) {
+    logStruct(path, ChassisVelocities.struct, speeds, destination);
   }
 
   /**
@@ -362,8 +373,8 @@ public final class Logging {
    * @param destination where the states should go
    */
   public static void logModuleStates(
-      String path, SwerveModuleState[] states, Destination destination) {
-    logStructArray(path, SwerveModuleState.struct, states, destination);
+      String path, SwerveModuleVelocity[] states, Destination destination) {
+    logStructArray(path, SwerveModuleVelocity.struct, states, destination);
   }
 
   /**

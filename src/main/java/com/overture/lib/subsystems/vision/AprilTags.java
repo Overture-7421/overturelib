@@ -4,24 +4,8 @@
 
 package com.overture.lib.subsystems.vision;
 
-import com.overture.lib.simulation.SimPhotonVisionManager;
 import com.overture.lib.subsystems.swerve.SwerveChassis;
 import com.overture.lib.utils.Logging;
-import edu.wpi.first.apriltag.AprilTagFieldLayout;
-import edu.wpi.first.math.Matrix;
-import edu.wpi.first.math.VecBuilder;
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Pose3d;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.geometry.Transform3d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
-import edu.wpi.first.math.numbers.N1;
-import edu.wpi.first.math.numbers.N3;
-import edu.wpi.first.math.util.Units;
-import edu.wpi.first.wpilibj.DriverStation;
-import edu.wpi.first.wpilibj.RobotBase;
-import edu.wpi.first.wpilibj.Timer;
-import edu.wpi.first.wpilibj2.command.SubsystemBase;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -29,9 +13,22 @@ import java.util.function.Supplier;
 import org.photonvision.EstimatedRobotPose;
 import org.photonvision.PhotonCamera;
 import org.photonvision.PhotonPoseEstimator;
-import org.photonvision.simulation.PhotonCameraSim;
 import org.photonvision.targeting.PhotonPipelineResult;
 import org.photonvision.targeting.PhotonTrackedTarget;
+import org.wpilib.command2.SubsystemBase;
+import org.wpilib.driverstation.RobotState;
+import org.wpilib.fields.Field;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Pose3d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Transform3d;
+import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.math.linalg.Matrix;
+import org.wpilib.math.linalg.VecBuilder;
+import org.wpilib.math.numbers.N1;
+import org.wpilib.math.numbers.N3;
+import org.wpilib.math.util.Units;
+import org.wpilib.system.Timer;
 
 /** Fuses AprilTag pose estimates from either PhotonVision or a Limelight into the chassis. */
 public class AprilTags extends SubsystemBase {
@@ -108,9 +105,8 @@ public class AprilTags extends SubsystemBase {
   /* PhotonVision */
   private PhotonCamera camera;
   private PhotonPoseEstimator poseEstimator;
-  private PhotonCameraSim cameraSim;
 
-  private final AprilTagFieldLayout tagLayout;
+  private final Field tagLayout;
   private final SwerveChassis chassis;
   private final Config config;
   private boolean enabled = true;
@@ -125,7 +121,7 @@ public class AprilTags extends SubsystemBase {
    * @param chassis the chassis to feed measurements into
    * @param config the camera configuration
    */
-  public AprilTags(AprilTagFieldLayout tagLayout, SwerveChassis chassis, Config config) {
+  public AprilTags(Field tagLayout, SwerveChassis chassis, Config config) {
     this.config = config;
     this.tagLayout = tagLayout;
     this.chassis = chassis;
@@ -136,12 +132,6 @@ public class AprilTags extends SubsystemBase {
       camera = new PhotonCamera(this.config.cameraName);
       poseEstimator =
           new PhotonPoseEstimator(this.tagLayout, this.config.cameraToRobotSupplier.get());
-
-      if (RobotBase.isSimulation()) {
-        cameraSim = new PhotonCameraSim(camera);
-        SimPhotonVisionManager.getInstance()
-            .addSimCamera(cameraSim, config.cameraToRobotSupplier.get());
-      }
     } else if (config.backend == VisionBackend.Limelight) {
       // Set camera pose from the transform supplier
       if (config.cameraToRobotSupplier != null) {
@@ -229,7 +219,10 @@ public class AprilTags extends SubsystemBase {
     // part of it, and a second camera on a non-drive subsystem would have nowhere sensible to go.
     // The log carries how stale the sample was; the dashboard shows it as current.
     Logging.logPose(
-        logRoot + "/Pose", pose, Timer.getFPGATimestamp() - timestamp, Logging.Destination.BOTH);
+        logRoot + "/Pose",
+        pose,
+        Timer.getMonotonicTimestamp() - timestamp,
+        Logging.Destination.BOTH);
   }
 
   /**
@@ -300,12 +293,7 @@ public class AprilTags extends SubsystemBase {
 
         // Publish target poses for visualization
         List<Pose3d> targetPoses = new ArrayList<>();
-        Pose3d current3d;
-        if (RobotBase.isSimulation()) {
-          current3d = SimPhotonVisionManager.getInstance().getRobotPose();
-        } else {
-          current3d = new Pose3d(chassis.getEstimatedPose());
-        }
+        Pose3d current3d = new Pose3d(chassis.getEstimatedPose());
         for (PhotonTrackedTarget t : targets) {
           targetPoses.add(
               current3d
@@ -326,7 +314,7 @@ public class AprilTags extends SubsystemBase {
     // Switch IMU mode and throttle based on robot state
     // Mode 1: seed internal IMU when robot is disabled (pre-match)
     // Mode 4: internal IMU + external assist when robot is enabled (recommended)
-    boolean robotEnabled = DriverStation.isEnabled();
+    boolean robotEnabled = RobotState.isEnabled();
     if (robotEnabled != lastRobotEnabled) {
       LimelightHelpers.SetIMUMode(config.cameraName, robotEnabled ? 4 : 1);
       LimelightHelpers.SetThrottle(config.cameraName, robotEnabled ? 0 : 200);
@@ -347,8 +335,8 @@ public class AprilTags extends SubsystemBase {
       LimelightHelpers.PoseEstimate mt1Estimate =
           LimelightHelpers.getBotPoseEstimate_wpiBlue(config.cameraName);
 
-      ChassisSpeeds speeds = chassis.getCurrentSpeeds();
-      double speedMag = Math.hypot(speeds.vxMetersPerSecond, speeds.vyMetersPerSecond);
+      ChassisVelocities speeds = chassis.getCurrentSpeeds();
+      double speedMag = Math.hypot(speeds.vx, speeds.vy);
 
       boolean watchdogEligible =
           mt1Estimate != null

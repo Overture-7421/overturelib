@@ -6,13 +6,13 @@ package com.overture.lib.gamepads;
 
 import com.overture.lib.math.Utils;
 import com.overture.lib.utils.Logging;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.wpilibj.Alert;
-import edu.wpi.first.wpilibj.GenericHID;
-import edu.wpi.first.wpilibj2.command.Command;
-import edu.wpi.first.wpilibj2.command.Commands;
-import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
-import edu.wpi.first.wpilibj2.command.button.Trigger;
+import org.wpilib.command2.Command;
+import org.wpilib.command2.Commands;
+import org.wpilib.command2.button.CommandXboxController;
+import org.wpilib.command2.button.Trigger;
+import org.wpilib.driverstation.GenericHID;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.util.Alert;
 
 /** An Xbox controller with deadzone filtering, combined-button triggers and telemetry. */
 public class OverXboxController extends CommandXboxController {
@@ -20,7 +20,7 @@ public class OverXboxController extends CommandXboxController {
   private final double triggerDeadzone;
 
   private final Alert isConnectedAlert =
-      new Alert("Controllers", "A Xbox Controller is not connected", Alert.AlertType.kWarning);
+      new Alert("Controllers", "A Xbox Controller is not connected", Alert.Level.MEDIUM);
 
   /**
    * Constructs an OverXboxController.
@@ -42,8 +42,8 @@ public class OverXboxController extends CommandXboxController {
    */
   public double getTwist() {
     // Takes into account counter-clockwise twist as positive and clockwise twist as negative
-    double right = getRightTriggerAxis();
-    double left = getLeftTriggerAxis();
+    double right = getRightTrigger();
+    double left = getLeftTrigger();
     return left - right;
   }
 
@@ -140,14 +140,29 @@ public class OverXboxController extends CommandXboxController {
    * @return the command
    */
   public Command getRumbleCommand(double intensity) {
-    return Commands.runOnce(() -> setRumble(GenericHID.RumbleType.kBothRumble, intensity));
+    // WPILib 2027 dropped the combined kBothRumble, so both motors are driven explicitly.
+    return Commands.runOnce(() -> {
+      getHID().setRumble(GenericHID.RumbleType.LEFT_RUMBLE, intensity);
+      getHID().setRumble(GenericHID.RumbleType.RIGHT_RUMBLE, intensity);
+    });
+  }
+
+  /**
+   * Returns whether the controller is plugged in.
+   *
+   * @return true if the controller is connected
+   */
+  public boolean isConnected() {
+    return getHID().isConnected();
   }
 
   /** Publishes the connection state of the controller. */
   public void updateTelemetry() {
     isConnectedAlert.set(!isConnected());
 
+    // In 2027 getHID() is the CommandGenericHID, and the raw GenericHID sits one level below it.
     Logging.logBoolean(
-        "/Controllers/XboxController-" + getHID().getPort() + "/IsConnected", isConnected());
+        "/Controllers/XboxController-" + getHID().getHID().getPort() + "/IsConnected",
+        isConnected());
   }
 }

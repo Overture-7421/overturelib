@@ -8,11 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import edu.wpi.first.math.geometry.Translation2d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
-import edu.wpi.first.math.kinematics.SwerveDriveKinematics;
-import edu.wpi.first.math.kinematics.SwerveModuleState;
 import org.junit.jupiter.api.Test;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.math.kinematics.SwerveDriveKinematics;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
 
 /**
  * Covers the skid detector.
@@ -35,7 +35,8 @@ class SkidDetectorTest {
 
   @Test
   void agreeingModulesAreNotSkidding() {
-    SwerveModuleState[] states = kKinematics.toSwerveModuleStates(new ChassisSpeeds(2.0, 0.0, 0.0));
+    SwerveModuleVelocity[] states =
+        kKinematics.toSwerveModuleVelocities(new ChassisVelocities(2.0, 0.0, 0.0));
 
     SkidDetector.Result result = detector.detect(states, kModules, 0.0);
 
@@ -47,10 +48,10 @@ class SkidDetectorTest {
   void rotationIsSubtractedOutSoDrivingAndTurningStillAgrees() {
     // The case that separates this from naively comparing wheel speeds: turning while translating
     // makes the outer modules genuinely faster, and that is not a skid.
-    ChassisSpeeds speeds = new ChassisSpeeds(2.0, 0.5, 1.5);
-    SwerveModuleState[] states = kKinematics.toSwerveModuleStates(speeds);
+    ChassisVelocities speeds = new ChassisVelocities(2.0, 0.5, 1.5);
+    SwerveModuleVelocity[] states = kKinematics.toSwerveModuleVelocities(speeds);
 
-    SkidDetector.Result result = detector.detect(states, kModules, speeds.omegaRadiansPerSecond);
+    SkidDetector.Result result = detector.detect(states, kModules, speeds.omega);
 
     assertEquals(1.0, result.ratio, 1e-6, "the rotational part should cancel exactly");
     assertFalse(result.skidding);
@@ -60,8 +61,8 @@ class SkidDetectorTest {
 
   @Test
   void spinningInPlaceReportsNothing() {
-    ChassisSpeeds speeds = new ChassisSpeeds(0.0, 0.0, 4.0);
-    SwerveModuleState[] states = kKinematics.toSwerveModuleStates(speeds);
+    ChassisVelocities speeds = new ChassisVelocities(0.0, 0.0, 4.0);
+    SwerveModuleVelocity[] states = kKinematics.toSwerveModuleVelocities(speeds);
 
     // Deliberately given a slightly wrong omega, so the cancellation leaves a small residue. With
     // no real translation to divide by, that residue would read as an enormous ratio.
@@ -72,13 +73,13 @@ class SkidDetectorTest {
 
   @Test
   void aFastWheelIsFlaggedAndItIsTheRightOne() {
-    ChassisSpeeds speeds = new ChassisSpeeds(2.0, 0.0, 0.0);
-    SwerveModuleState[] states = kKinematics.toSwerveModuleStates(speeds);
+    ChassisVelocities speeds = new ChassisVelocities(2.0, 0.0, 0.0);
+    SwerveModuleVelocity[] states = kKinematics.toSwerveModuleVelocities(speeds);
 
     // Front right loses grip and overruns by half.
-    states[1] = new SwerveModuleState(states[1].speedMetersPerSecond * 1.5, states[1].angle);
+    states[1] = new SwerveModuleVelocity(states[1].velocity * 1.5, states[1].angle);
 
-    SkidDetector.Result result = detector.detect(states, kModules, speeds.omegaRadiansPerSecond);
+    SkidDetector.Result result = detector.detect(states, kModules, speeds.omega);
 
     assertTrue(result.skidding);
     assertEquals(1.5, result.ratio, 1e-6);
@@ -90,11 +91,11 @@ class SkidDetectorTest {
 
   @Test
   void consensusIgnoresTheSkiddingModule() {
-    ChassisSpeeds speeds = new ChassisSpeeds(2.0, 0.0, 0.0);
-    SwerveModuleState[] states = kKinematics.toSwerveModuleStates(speeds);
-    states[1] = new SwerveModuleState(states[1].speedMetersPerSecond * 1.5, states[1].angle);
+    ChassisVelocities speeds = new ChassisVelocities(2.0, 0.0, 0.0);
+    SwerveModuleVelocity[] states = kKinematics.toSwerveModuleVelocities(speeds);
+    states[1] = new SwerveModuleVelocity(states[1].velocity * 1.5, states[1].angle);
 
-    SkidDetector.Result result = detector.detect(states, kModules, speeds.omegaRadiansPerSecond);
+    SkidDetector.Result result = detector.detect(states, kModules, speeds.omega);
 
     // Averaging all four would give 2.25 m/s, dragged up by the wheel that is lying.
     assertEquals(2.0, result.consensusVelocity.getX(), 1e-6);
@@ -104,11 +105,11 @@ class SkidDetectorTest {
   void aSlowWheelIsNotBlamed() {
     // A wheel dragging slower than the rest is being held back, not slipping. It still trips the
     // ratio, but it must not be the module we throw away, or odometry would follow the liars.
-    ChassisSpeeds speeds = new ChassisSpeeds(2.0, 0.0, 0.0);
-    SwerveModuleState[] states = kKinematics.toSwerveModuleStates(speeds);
-    states[3] = new SwerveModuleState(states[3].speedMetersPerSecond * 0.5, states[3].angle);
+    ChassisVelocities speeds = new ChassisVelocities(2.0, 0.0, 0.0);
+    SwerveModuleVelocity[] states = kKinematics.toSwerveModuleVelocities(speeds);
+    states[3] = new SwerveModuleVelocity(states[3].velocity * 0.5, states[3].angle);
 
-    SkidDetector.Result result = detector.detect(states, kModules, speeds.omegaRadiansPerSecond);
+    SkidDetector.Result result = detector.detect(states, kModules, speeds.omega);
 
     assertTrue(result.skidding);
     assertFalse(result.skiddingModules[3], "the slow module is not the one that lost traction");

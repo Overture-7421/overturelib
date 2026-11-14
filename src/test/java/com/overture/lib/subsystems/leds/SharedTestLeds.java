@@ -5,8 +5,8 @@
 package com.overture.lib.subsystems.leds;
 
 import com.overture.lib.subsystems.leds.LedsManager.LedStripRange;
-import edu.wpi.first.hal.HAL;
 import java.util.Map;
+import org.wpilib.hardware.hal.HAL;
 
 /**
  * The one LedsManager the LED tests share.
@@ -43,7 +43,7 @@ public final class SharedTestLeds {
    */
   public static synchronized LedsManager get() {
     if (instance == null) {
-      HAL.initialize(500, 0);
+      HAL.initialize();
       instance =
           new LedsManager(
               0,

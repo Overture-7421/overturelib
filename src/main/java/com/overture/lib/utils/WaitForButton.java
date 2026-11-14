@@ -4,10 +4,11 @@
 
 package com.overture.lib.utils;
 
+import com.overture.lib.gamepads.OverConsole;
 import com.overture.lib.gamepads.OverXboxController;
-import edu.wpi.first.wpilibj2.command.Command;
-import edu.wpi.first.wpilibj2.command.Commands;
-import edu.wpi.first.wpilibj2.command.button.CommandGenericHID;
+import org.wpilib.command2.Command;
+import org.wpilib.command2.Commands;
+import org.wpilib.command2.button.CommandGenericHID;
 
 /** Commands that block until a raw button is pressed. */
 public final class WaitForButton {
@@ -21,7 +22,18 @@ public final class WaitForButton {
    * @return the command
    */
   public static Command waitForButton(OverXboxController gamepad, int buttonNumber) {
-    return Commands.waitUntil(() -> gamepad.getHID().getRawButton(buttonNumber));
+    return waitForButton(gamepad.getHID(), buttonNumber);
+  }
+
+  /**
+   * Returns a command that waits until a button on a console is pressed.
+   *
+   * @param console the console to watch
+   * @param buttonNumber the raw button number
+   * @return the command
+   */
+  public static Command waitForButton(OverConsole console, int buttonNumber) {
+    return Commands.waitUntil(console.button(buttonNumber));
   }
 
   /**

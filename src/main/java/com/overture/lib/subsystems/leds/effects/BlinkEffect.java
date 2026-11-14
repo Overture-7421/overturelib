@@ -5,10 +5,10 @@
 package com.overture.lib.subsystems.leds.effects;
 
 import com.overture.lib.subsystems.leds.LedsManager;
-import edu.wpi.first.wpilibj.AddressableLEDBufferView;
-import edu.wpi.first.wpilibj.Timer;
-import edu.wpi.first.wpilibj.util.Color8Bit;
-import edu.wpi.first.wpilibj2.command.Command;
+import org.wpilib.command2.Command;
+import org.wpilib.hardware.led.AddressableLEDBufferView;
+import org.wpilib.system.Timer;
+import org.wpilib.util.Color8Bit;
 
 /** Pulses a strip between off and a solid color on a cosine curve. */
 public class BlinkEffect extends Command {
@@ -62,12 +62,12 @@ public class BlinkEffect extends Command {
 
   @Override
   public void initialize() {
-    startTime = Timer.getFPGATimestamp();
+    startTime = Timer.getMonotonicTimestamp();
   }
 
   @Override
   public void execute() {
-    double elapsedTime = Timer.getFPGATimestamp() - startTime;
+    double elapsedTime = Timer.getMonotonicTimestamp() - startTime;
     double blinkMultiplier = Math.cos(elapsedTime * 2.0 * Math.PI * 1.0 / period) * 0.5 + 0.5;
 
     int red = (int) (color.red * blinkMultiplier);

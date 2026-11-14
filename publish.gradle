@@ -36,7 +36,7 @@ task libraryBuild() {}
 build.dependsOn outputVersions
 
 task copyAllOutputs(type: Copy) {
-    destinationDir file("$buildDir/allOutputs")
+    destinationDir = file("$buildDir/allOutputs")
     from versionFile
     dependsOn outputVersions
 }
@@ -72,7 +72,7 @@ task cppHeadersZip(type: Zip) {
 task cppSourceZip(type: Zip) {
     destinationDirectory = outputsFolder
     archiveBaseName = zipBaseName
-    archiveClassifier = "source"
+    archiveClassifier = "sources"
 
     from(licenseFile) {
         into '/'
@@ -125,16 +125,22 @@ task outputJavadocJar(type: Jar, dependsOn: javadoc) {
 task vendordepJson() {
     description = 'Builds the vendordep json file.'
     group = 'Build'
-    outputs.file("$buildDir/repos/$templateVendorFile")
+    inputs.file(templateVendorFile)
+    outputs.file("$buildDir/repos/$outputVendorFile")
 
-    copy {
-        from templateVendorFile
-        into "$buildDir/repos/"
-        expand(fileName: outputVendorFile,
-        version: pubVersion,
-        groupId: artifactGroupId,
-        artifactId: baseArtifactId)
-        rename 'OvertureLib.json', outputVendorFile
+    // The vendor template runs this copy at configuration time. That writes the file before
+    // `clean` gets a chance to delete it, so `./gradlew clean build` ended up zipping nothing and
+    // failing in copyAllOutputs. Doing it when the task executes fixes that.
+    doLast {
+        copy {
+            from templateVendorFile
+            into "$buildDir/repos/"
+            expand(fileName: outputVendorFile,
+            version: pubVersion,
+            groupId: artifactGroupId,
+            artifactId: baseArtifactId)
+            rename 'OvertureLib.json', outputVendorFile
+        }
     }
 }
 
@@ -201,8 +207,8 @@ model {
                     artifact cppSourceZip
 
                     artifactId = "${baseArtifactId}-cpp"
-                    groupId artifactGroupId
-                    version pubVersion
+                    groupId = artifactGroupId
+                    version = pubVersion
                 }
             }
 
@@ -212,16 +218,16 @@ model {
                 artifact javadocJar
 
                 artifactId = "${baseArtifactId}-java"
-                groupId artifactGroupId
-                version pubVersion
+                groupId = artifactGroupId
+                version = pubVersion
             }
 
             vendordep(MavenPublication) {
                 artifact vendordepJsonZip
 
                 artifactId = "${baseArtifactId}-vendordep"
-                groupId artifactGroupId
-                version pubVersion
+                groupId = artifactGroupId
+                version = pubVersion
             }
         }
     }

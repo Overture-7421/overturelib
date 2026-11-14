@@ -4,9 +4,9 @@
 
 package com.overture.lib.math;
 
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Translation2d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
 
 /**
  * Computes a virtual target that compensates for the robot's own motion, so a shot taken while
@@ -55,7 +55,7 @@ public class TargetingWhileMoving {
    * @return the field relative virtual target location
    */
   public Translation2d getMovingTarget(
-      Pose2d robotPose, ChassisSpeeds fieldRelativeSpeed, ChassisAccels fieldRelativeAccel) {
+      Pose2d robotPose, ChassisVelocities fieldRelativeSpeed, ChassisAccels fieldRelativeAccel) {
     Translation2d robotLocation = robotPose.getTranslation();
     double distanceToTarget = targetLocation.getDistance(robotLocation);
     double shotTime = distanceToTravelTime.get(distanceToTarget);
@@ -67,12 +67,12 @@ public class TargetingWhileMoving {
       double virtualGoalX =
           targetLocation.getX()
               - shotTime
-                  * (fieldRelativeSpeed.vxMetersPerSecond
+                  * (fieldRelativeSpeed.vx
                       + fieldRelativeAccel.axMetersPerSecondSquared * accelCompFactor);
       double virtualGoalY =
           targetLocation.getY()
               - shotTime
-                  * (fieldRelativeSpeed.vyMetersPerSecond
+                  * (fieldRelativeSpeed.vy
                       + fieldRelativeAccel.ayMetersPerSecondSquared * accelCompFactor);
       testGoalLocation = new Translation2d(virtualGoalX, virtualGoalY);
 

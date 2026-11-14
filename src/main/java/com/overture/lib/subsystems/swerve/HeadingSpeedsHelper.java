@@ -4,10 +4,10 @@
 
 package com.overture.lib.subsystems.swerve;
 
-import edu.wpi.first.math.controller.ProfiledPIDController;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
-import edu.wpi.first.math.util.Units;
+import org.wpilib.math.controller.ProfiledPIDController;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.math.util.Units;
 
 /** Speeds helper that drives the chassis rotation to a target heading. */
 public class HeadingSpeedsHelper implements SpeedsHelper {
@@ -52,7 +52,7 @@ public class HeadingSpeedsHelper implements SpeedsHelper {
   }
 
   @Override
-  public void alterSpeed(ChassisSpeeds inputSpeed) {
+  public void alterSpeed(ChassisVelocities inputSpeed) {
     double feedback =
         headingController.calculate(
             chassis.getEstimatedPose().getRotation().getRadians(), targetAngleRadians);
@@ -77,7 +77,7 @@ public class HeadingSpeedsHelper implements SpeedsHelper {
       out = 0;
     }
 
-    inputSpeed.omegaRadiansPerSecond = out;
+    inputSpeed.omega = out;
   }
 
   @Override

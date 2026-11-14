@@ -39,7 +39,10 @@ The chassis is the same for both followers. Each follower lives in one small cla
 it, in `frc.robot.Subsystems.Chassis`, and switching is a matter of which one
 `RobotContainer` uses.
 
-They were compiled against PathPlannerLib 2026.1.2 and BLine-Lib v0.9.2.
+They were compiled against PathPlannerLib 2026.1.2 and BLine-Lib v0.9.2. That was
+on WPILib 2026. Their WPILib imports and type names have since been renamed for 2027, but
+they have not been recompiled, because neither path library had a 2027 build to compile
+against at the time.
 
 ## PathPlanner
 

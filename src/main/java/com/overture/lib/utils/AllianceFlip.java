@@ -4,10 +4,10 @@
 
 package com.overture.lib.utils;
 
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.geometry.Translation2d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
 
 /**
  * Moves field coordinates from one alliance to the other, and from one side of the field to the
@@ -101,8 +101,8 @@ public final class AllianceFlip {
    */
   public static Translation2d flip(Translation2d position) {
     return switch (symmetry) {
-      case ROTATIONAL -> new Translation2d(
-          fieldLength - position.getX(), fieldWidth - position.getY());
+      case ROTATIONAL ->
+          new Translation2d(fieldLength - position.getX(), fieldWidth - position.getY());
       case MIRRORED -> new Translation2d(fieldLength - position.getX(), position.getY());
     };
   }
@@ -115,8 +115,8 @@ public final class AllianceFlip {
    */
   public static Rotation2d flip(Rotation2d rotation) {
     return switch (symmetry) {
-      case ROTATIONAL -> rotation.minus(Rotation2d.kPi);
-      case MIRRORED -> Rotation2d.kPi.minus(rotation);
+      case ROTATIONAL -> rotation.minus(Rotation2d.PI);
+      case MIRRORED -> Rotation2d.PI.minus(rotation);
     };
   }
 
@@ -139,16 +139,10 @@ public final class AllianceFlip {
    * @param fieldSpeeds the field relative speeds, in blue alliance coordinates
    * @return the matching speeds for the other alliance
    */
-  public static ChassisSpeeds flip(ChassisSpeeds fieldSpeeds) {
+  public static ChassisVelocities flip(ChassisVelocities fieldSpeeds) {
     return switch (symmetry) {
-      case ROTATIONAL -> new ChassisSpeeds(
-          -fieldSpeeds.vxMetersPerSecond,
-          -fieldSpeeds.vyMetersPerSecond,
-          fieldSpeeds.omegaRadiansPerSecond);
-      case MIRRORED -> new ChassisSpeeds(
-          -fieldSpeeds.vxMetersPerSecond,
-          fieldSpeeds.vyMetersPerSecond,
-          -fieldSpeeds.omegaRadiansPerSecond);
+      case ROTATIONAL -> new ChassisVelocities(-fieldSpeeds.vx, -fieldSpeeds.vy, fieldSpeeds.omega);
+      case MIRRORED -> new ChassisVelocities(-fieldSpeeds.vx, fieldSpeeds.vy, -fieldSpeeds.omega);
     };
   }
 
@@ -195,7 +189,7 @@ public final class AllianceFlip {
    * @param blueFieldSpeeds the field relative speeds, in blue alliance coordinates
    * @return the speeds for our alliance
    */
-  public static ChassisSpeeds flipIfRed(ChassisSpeeds blueFieldSpeeds) {
+  public static ChassisVelocities flipIfRed(ChassisVelocities blueFieldSpeeds) {
     return UtilityFunctions.isRedAlliance() ? flip(blueFieldSpeeds) : blueFieldSpeeds;
   }
 

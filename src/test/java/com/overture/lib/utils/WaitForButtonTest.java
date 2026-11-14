@@ -8,13 +8,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.overture.lib.gamepads.OverXboxController;
-import edu.wpi.first.hal.HAL;
-import edu.wpi.first.wpilibj.simulation.DriverStationSim;
-import edu.wpi.first.wpilibj2.command.Command;
-import edu.wpi.first.wpilibj2.command.button.CommandGenericHID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.wpilib.command2.Command;
+import org.wpilib.command2.button.CommandGenericHID;
+import org.wpilib.hardware.hal.HAL;
+import org.wpilib.simulation.DriverStationSim;
 
 /** Covers both WaitForButton overloads against a simulated driver station. */
 class WaitForButtonTest {
@@ -23,8 +23,8 @@ class WaitForButtonTest {
 
   @BeforeAll
   static void setUp() {
-    HAL.initialize(500, 0);
-    DriverStationSim.setJoystickButtonCount(kPort, 8);
+    HAL.initialize();
+    DriverStationSim.setJoystickButtonsAvailable(kPort, 0xFFL);
   }
 
   @AfterEach

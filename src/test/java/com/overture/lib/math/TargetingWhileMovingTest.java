@@ -7,11 +7,11 @@ package com.overture.lib.math;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.geometry.Translation2d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import org.junit.jupiter.api.Test;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
 
 /** Checks the interpolating table and the shoot-on-the-move solver. */
 class TargetingWhileMovingTest {
@@ -54,7 +54,7 @@ class TargetingWhileMovingTest {
 
     Translation2d aim =
         targeting.getMovingTarget(
-            new Pose2d(0, 0, Rotation2d.kZero), new ChassisSpeeds(0, 0, 0), new ChassisAccels());
+            new Pose2d(0, 0, Rotation2d.ZERO), new ChassisVelocities(0, 0, 0), new ChassisAccels());
 
     // With no chassis motion the virtual goal collapses onto the real one.
     assertEquals(10.0, aim.getX(), 1e-6);
@@ -70,7 +70,9 @@ class TargetingWhileMovingTest {
     // because the projectile inherits our forward velocity.
     Translation2d aim =
         targeting.getMovingTarget(
-            new Pose2d(0, 0, Rotation2d.kZero), new ChassisSpeeds(2.0, 0, 0), new ChassisAccels());
+            new Pose2d(0, 0, Rotation2d.ZERO),
+            new ChassisVelocities(2.0, 0, 0),
+            new ChassisAccels());
 
     assertTrue(aim.getX() < 10.0, "expected the aim point to lead backwards, got " + aim.getX());
     assertEquals(0.0, aim.getY(), 1e-6);
@@ -92,7 +94,9 @@ class TargetingWhileMovingTest {
 
     Translation2d aim =
         targeting.getMovingTarget(
-            new Pose2d(0, 0, Rotation2d.kZero), new ChassisSpeeds(2.0, 0, 0), new ChassisAccels());
+            new Pose2d(0, 0, Rotation2d.ZERO),
+            new ChassisVelocities(2.0, 0, 0),
+            new ChassisAccels());
 
     assertEquals(8.32, aim.getX(), 1e-9, "refinement should converge to 8.32, got " + aim.getX());
   }
@@ -104,7 +108,9 @@ class TargetingWhileMovingTest {
 
     Translation2d aim =
         targeting.getMovingTarget(
-            new Pose2d(0, 0, Rotation2d.kZero), new ChassisSpeeds(0, 2.0, 0), new ChassisAccels());
+            new Pose2d(0, 0, Rotation2d.ZERO),
+            new ChassisVelocities(0, 2.0, 0),
+            new ChassisAccels());
 
     // Strafing +Y means aiming toward -Y to compensate.
     assertTrue(aim.getY() < 0.0, "expected a negative Y offset, got " + aim.getY());
@@ -118,8 +124,8 @@ class TargetingWhileMovingTest {
     noAccelComp.setTargetLocation(new Translation2d(10, 0));
     withAccelComp.setTargetLocation(new Translation2d(10, 0));
 
-    Pose2d pose = new Pose2d(0, 0, Rotation2d.kZero);
-    ChassisSpeeds speeds = new ChassisSpeeds(1.0, 0, 0);
+    Pose2d pose = new Pose2d(0, 0, Rotation2d.ZERO);
+    ChassisVelocities speeds = new ChassisVelocities(1.0, 0, 0);
     ChassisAccels accels = new ChassisAccels(4.0, 0, 0);
 
     double without = noAccelComp.getMovingTarget(pose, speeds, accels).getX();

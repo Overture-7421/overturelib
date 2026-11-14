@@ -4,7 +4,7 @@
 
 package com.overture.lib.subsystems.swerve;
 
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
+import org.wpilib.math.kinematics.ChassisVelocities;
 
 /** Hook that rewrites the chassis speeds on their way to the modules. */
 public interface SpeedsHelper {
@@ -13,7 +13,7 @@ public interface SpeedsHelper {
    *
    * @param inputSpeed the speeds to modify
    */
-  void alterSpeed(ChassisSpeeds inputSpeed);
+  void alterSpeed(ChassisVelocities inputSpeed);
 
   /** Called when this helper is enabled on the chassis. */
   default void initialize() {}

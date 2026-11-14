@@ -5,13 +5,21 @@
 package com.overture.lib.gamepads;
 
 import com.overture.lib.utils.Logging;
-import edu.wpi.first.wpilibj.Alert;
-import edu.wpi.first.wpilibj2.command.button.CommandGenericHID;
+import org.wpilib.command2.button.CommandGenericHID;
+import org.wpilib.command2.button.Trigger;
+import org.wpilib.util.Alert;
 
-/** A button console with connection telemetry. */
-public class OverConsole extends CommandGenericHID {
+/**
+ * A button console with connection telemetry.
+ *
+ * <p>Only buttons are exposed, because that is all a console is used for. WPILib 2027 made {@link
+ * CommandGenericHID} final, so this wraps one instead of extending it.
+ */
+public class OverConsole {
+  private final CommandGenericHID hid;
+
   private final Alert isConnectedAlert =
-      new Alert("Controllers", "Console is not connected", Alert.AlertType.kWarning);
+      new Alert("Controllers", "Console is not connected", Alert.Level.MEDIUM);
 
   /**
    * Constructs an OverConsole.
@@ -19,14 +27,33 @@ public class OverConsole extends CommandGenericHID {
    * @param port the driver station port the console is plugged into
    */
   public OverConsole(int port) {
-    super(port);
+    hid = new CommandGenericHID(port);
   }
 
-  /** Publishes the connection state of the console. */
+  /**
+   * Returns a trigger for a button.
+   *
+   * @param button the raw button number
+   * @return the trigger
+   */
+  public Trigger button(int button) {
+    return hid.button(button);
+  }
+
+  /**
+   * Returns whether the console is plugged in.
+   *
+   * @return true if the console is connected
+   */
+  public boolean isConnected() {
+    return hid.isConnected();
+  }
+
+  /** Publishes the connection state of the console. Call this once per robot period. */
   public void updateTelemetry() {
     isConnectedAlert.set(!isConnected());
 
     Logging.logBoolean(
-        "/Controllers/ConsolePad-" + getHID().getPort() + "/IsConnected", isConnected());
+        "/Controllers/ConsolePad-" + hid.getHID().getPort() + "/IsConnected", isConnected());
   }
 }

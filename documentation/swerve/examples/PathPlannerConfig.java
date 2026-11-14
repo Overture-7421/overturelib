@@ -9,7 +9,7 @@ import com.pathplanner.lib.auto.AutoBuilder;
 import com.pathplanner.lib.config.PIDConstants;
 import com.pathplanner.lib.config.RobotConfig;
 import com.pathplanner.lib.controllers.PPHolonomicDriveController;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
+import org.wpilib.math.kinematics.ChassisVelocities;
 
 /**
  * Hands the chassis to PathPlanner.
@@ -51,7 +51,7 @@ public final class PathPlannerConfig {
         chassis::getCurrentSpeeds,
         // Robot relative. The parameter type is spelled out to pick the overload that takes the
         // speeds alone, without the per module feedforwards.
-        (ChassisSpeeds speeds) -> chassis.setTargetSpeeds(speeds),
+        (ChassisVelocities speeds) -> chassis.setTargetSpeeds(speeds),
         new PPHolonomicDriveController(kTranslationPID, kRotationPID),
         robotConfig,
         // Paths are drawn on the blue side and flipped when we are red.

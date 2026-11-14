@@ -9,10 +9,10 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.overture.lib.subsystems.leds.LedsManager.LedStripRange;
-import edu.wpi.first.wpilibj.AddressableLEDBufferView;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.wpilib.hardware.led.AddressableLEDBufferView;
 
 /**
  * Covers the slicing and validation LedsManager does around the LED buffer.

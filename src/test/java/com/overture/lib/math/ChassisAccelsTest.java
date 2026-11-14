@@ -6,9 +6,9 @@ package com.overture.lib.math;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import org.junit.jupiter.api.Test;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
 
 /** Checks the differentiation, clamping and frame conversion ported from ChassisAccels.h. */
 class ChassisAccelsTest {
@@ -26,7 +26,7 @@ class ChassisAccelsTest {
   void differentiatesOverTheDefaultPeriod() {
     // 0.02 m/s gained over the default 20 ms period is 1 m/s^2.
     ChassisAccels accels =
-        new ChassisAccels(new ChassisSpeeds(0.02, 0.04, 0.06), new ChassisSpeeds(0, 0, 0));
+        new ChassisAccels(new ChassisVelocities(0.02, 0.04, 0.06), new ChassisVelocities(0, 0, 0));
 
     assertEquals(1.0, accels.axMetersPerSecondSquared, kEpsilon);
     assertEquals(2.0, accels.ayMetersPerSecondSquared, kEpsilon);
@@ -36,7 +36,7 @@ class ChassisAccelsTest {
   @Test
   void differentiatesOverAnExplicitPeriod() {
     ChassisAccels accels =
-        new ChassisAccels(new ChassisSpeeds(1.0, 0, 0), new ChassisSpeeds(0, 0, 0), 0.5);
+        new ChassisAccels(new ChassisVelocities(1.0, 0, 0), new ChassisVelocities(0, 0, 0), 0.5);
 
     assertEquals(2.0, accels.axMetersPerSecondSquared, kEpsilon);
   }
@@ -45,13 +45,13 @@ class ChassisAccelsTest {
   void clampsMagnitudeToSixAndKeepsSign() {
     // 1 m/s in 20 ms would be 50 m/s^2; the C++ clamped to +/-6.
     ChassisAccels forward =
-        new ChassisAccels(new ChassisSpeeds(1.0, 1.0, 1.0), new ChassisSpeeds(0, 0, 0));
+        new ChassisAccels(new ChassisVelocities(1.0, 1.0, 1.0), new ChassisVelocities(0, 0, 0));
     assertEquals(6.0, forward.axMetersPerSecondSquared, kEpsilon);
     assertEquals(6.0, forward.ayMetersPerSecondSquared, kEpsilon);
     assertEquals(6.0, forward.omegaRadiansPerSecondSquared, kEpsilon);
 
     ChassisAccels reverse =
-        new ChassisAccels(new ChassisSpeeds(-1.0, -1.0, -1.0), new ChassisSpeeds(0, 0, 0));
+        new ChassisAccels(new ChassisVelocities(-1.0, -1.0, -1.0), new ChassisVelocities(0, 0, 0));
     assertEquals(-6.0, reverse.axMetersPerSecondSquared, kEpsilon);
     assertEquals(-6.0, reverse.ayMetersPerSecondSquared, kEpsilon);
     assertEquals(-6.0, reverse.omegaRadiansPerSecondSquared, kEpsilon);
@@ -60,7 +60,7 @@ class ChassisAccelsTest {
   @Test
   void doesNotClampBelowTheLimit() {
     ChassisAccels accels =
-        new ChassisAccels(new ChassisSpeeds(0.1, 0, 0), new ChassisSpeeds(0, 0, 0));
+        new ChassisAccels(new ChassisVelocities(0.1, 0, 0), new ChassisVelocities(0, 0, 0));
     assertEquals(5.0, accels.axMetersPerSecondSquared, kEpsilon);
   }
 

@@ -5,9 +5,9 @@
 package com.overture.lib.subsystems.leds.effects;
 
 import com.overture.lib.subsystems.leds.LedsManager;
-import edu.wpi.first.wpilibj.AddressableLEDBufferView;
-import edu.wpi.first.wpilibj.util.Color8Bit;
-import edu.wpi.first.wpilibj2.command.Command;
+import org.wpilib.command2.Command;
+import org.wpilib.hardware.led.AddressableLEDBufferView;
+import org.wpilib.util.Color8Bit;
 
 /** Holds a strip at a single solid color. */
 public class StaticEffect extends Command {

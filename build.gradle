@@ -2,15 +2,19 @@ plugins {
     id 'cpp'
     id 'java'
     // id 'google-test'
-    id 'com.diffplug.spotless' version '6.11.0'
-    id 'edu.wpi.first.wpilib.repositories.WPILibRepositoriesPlugin' version '2025.0'
-    id 'edu.wpi.first.NativeUtils' version '2026.0.1'
-    // id 'edu.wpi.first.GradleJni' version '1.1.0'
-    id 'edu.wpi.first.GradleVsCode' version '2.1.0'
+    id 'com.diffplug.spotless' version '8.11.0'
+    id 'org.wpilib.WPILibRepositoriesPlugin' version '2027.0.0'
+    id 'org.wpilib.NativeUtils' version '2027.14.3'
+    // id 'org.wpilib.GradleJni' version '2027.0.0'
+    id 'org.wpilib.GradleVsCode' version '2027.0.0'
 }
 
 // WPILib Version
-ext.wpilibVersion = "2026.2.1"
+// Pinned to an exact alpha instead of the vendor template's "2027.+". The 2027 alphas still
+// rename packages and classes between releases, and each vendor library this builds against
+// is compiled for one specific alpha, so a floating version breaks the build the day the next
+// alpha lands. Move this together with vendordeps/ and wpilibYear in OvertureLib.json.
+ext.wpilibVersion = "2027.0.0-alpha-7"
 
 repositories {
     mavenCentral()
@@ -22,11 +26,8 @@ if (project.hasProperty('releaseMode')) {
     wpilibRepositories.addAllDevelopmentRepositories(project)
 }
 
-java {
-    sourceCompatibility = JavaVersion.VERSION_17
-    targetCompatibility = JavaVersion.VERSION_17
-}
-var javaVersion = "17"
+// WPILib 2027 requires Java 25.
+var javaVersion = 25
 
 // Vendordep java artifacts are read straight out of vendordeps/*.json so that the
 // Java and C++ builds always consume the same vendor versions. A dependency whose
@@ -35,7 +36,9 @@ ext.vendordepJava = {
     def repos = [] as LinkedHashSet
     def deps = [] as LinkedHashSet
     def slurper = new groovy.json.JsonSlurper()
-    file('vendordeps').listFiles().findAll {it.name.endsWith('.json')}.sort().each { vendordep ->
+    file('vendordeps').listFiles().findAll {
+        it.name.endsWith('.json')
+    }.sort().each { vendordep ->
         def json = slurper.parse(vendordep)
         json.mavenUrls.each {repos.add(it)}
         json.javaDependencies.each { dep ->
@@ -74,21 +77,25 @@ configurations {
 }
 
 dependencies {
-    implementation "edu.wpi.first.cscore:cscore-java:$wpilibVersion"
-    implementation "edu.wpi.first.cameraserver:cameraserver-java:$wpilibVersion"
-    implementation "edu.wpi.first.ntcore:ntcore-java:$wpilibVersion"
-    implementation "edu.wpi.first.wpinet:wpinet-java:$wpilibVersion"
-    implementation "edu.wpi.first.wpilibj:wpilibj-java:$wpilibVersion"
-    implementation "edu.wpi.first.wpiutil:wpiutil-java:$wpilibVersion"
-    implementation "edu.wpi.first.wpimath:wpimath-java:$wpilibVersion"
-    implementation "edu.wpi.first.wpiunits:wpiunits-java:$wpilibVersion"
-    implementation "edu.wpi.first.hal:hal-java:$wpilibVersion"
-    implementation "edu.wpi.first.apriltag:apriltag-java:$wpilibVersion"
+    implementation "org.wpilib.cscore:cscore-java:$wpilibVersion"
+    implementation "org.wpilib.cameraserver:cameraserver-java:$wpilibVersion"
+    implementation "org.wpilib.ntcore:ntcore-java:$wpilibVersion"
+    implementation "org.wpilib.wpinet:wpinet-java:$wpilibVersion"
+    implementation "org.wpilib.wpilibj:wpilibj-java:$wpilibVersion"
+    implementation "org.wpilib.wpiutil:wpiutil-java:$wpilibVersion"
+    implementation "org.wpilib.wpimath:wpimath-java:$wpilibVersion"
+    implementation "org.wpilib.wpiunits:wpiunits-java:$wpilibVersion"
+    implementation "org.wpilib.datalog:datalog-java:$wpilibVersion"
+    implementation "org.wpilib.telemetry:telemetry-java:$wpilibVersion"
+    implementation "org.wpilib.tunables:tunables-java:$wpilibVersion"
+    implementation "org.wpilib.hal:hal-java:$wpilibVersion"
+    implementation "org.wpilib.apriltag:apriltag-java:$wpilibVersion"
+    implementation "org.wpilib.fields:fields-java:$wpilibVersion"
     implementation "org.ejml:ejml-simple:0.44.0"
     implementation "com.fasterxml.jackson.core:jackson-annotations:2.19.2"
     implementation "com.fasterxml.jackson.core:jackson-core:2.19.2"
     implementation "com.fasterxml.jackson.core:jackson-databind:2.19.2"
-    implementation 'edu.wpi.first.thirdparty.frc2025.opencv:opencv-java:4.10.0-3'
+    implementation 'org.wpilib.thirdparty.opencv:opencv-java:2027-4.13.0-3'
 
     // WPILibNewCommands, Phoenix 6 and PhotonLib
     vendordepJava.deps.each {implementation it}
@@ -98,14 +105,16 @@ dependencies {
     testRuntimeOnly 'us.hebi.quickbuf:quickbuf-runtime:1.4'
 
     // Desktop natives for the test JVM, so tests can bring the HAL up and drive classes that touch
-    // real WPILib devices instead of leaving them with no coverage at all. WPILib 2026 publishes no
+    // real WPILib devices instead of leaving them with no coverage at all. WPILib publishes no
     // -jni jars; the JNI shims live inside these -cpp zips, which is why GradleRIO extracts them to
     // build/jni/release before running a simulation. extractTestNatives does the same thing here.
-    testNatives "edu.wpi.first.hal:hal-cpp:$wpilibVersion:$desktopClassifier@zip"
-    testNatives "edu.wpi.first.wpiutil:wpiutil-cpp:$wpilibVersion:$desktopClassifier@zip"
-    testNatives "edu.wpi.first.wpimath:wpimath-cpp:$wpilibVersion:$desktopClassifier@zip"
-    testNatives "edu.wpi.first.ntcore:ntcore-cpp:$wpilibVersion:$desktopClassifier@zip"
-    testNatives "edu.wpi.first.wpinet:wpinet-cpp:$wpilibVersion:$desktopClassifier@zip"
+    testNatives "org.wpilib.hal:hal-cpp:$wpilibVersion:$desktopClassifier@zip"
+    testNatives "org.wpilib.wpiutil:wpiutil-cpp:$wpilibVersion:$desktopClassifier@zip"
+    testNatives "org.wpilib.wpimath:wpimath-cpp:$wpilibVersion:$desktopClassifier@zip"
+    testNatives "org.wpilib.ntcore:ntcore-cpp:$wpilibVersion:$desktopClassifier@zip"
+    testNatives "org.wpilib.wpinet:wpinet-cpp:$wpilibVersion:$desktopClassifier@zip"
+    // New in 2027: wpiHal links ntcore, and ntcore links datalog.
+    testNatives "org.wpilib.datalog:datalog-cpp:$wpilibVersion:$desktopClassifier@zip"
 
     // Phoenix natives are deliberately NOT here. Adding them would let tests call SignalLogger or
     // construct a CTRE device, but it costs a dozen more native zips on every build for coverage
@@ -123,7 +132,9 @@ tasks.register('extractTestNatives', Copy) {
     include '**/*.dll', '**/*.so', '**/*.so.*', '**/*.dylib'
     // Flatten: the zips nest the libraries under <platform>/shared, and java.library.path wants
     // them all in one directory.
-    eachFile {it.relativePath = new RelativePath(true, it.relativePath.lastName)}
+    eachFile {
+        it.relativePath = new RelativePath(true, it.relativePath.lastName)
+    }
     includeEmptyDirs = false
     duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 }
@@ -140,13 +151,14 @@ test {
     }
 }
 
-if (project.hasProperty('onlylinuxathena') || project.hasProperty('onlylinuxarm32') || project.hasProperty('onlylinuxarm64') || project.hasProperty('onlywindowsarm64') || project.hasProperty('onlylinuxsystemcore')) {
+if (project.hasProperty('onlylinuxarm64') || project.hasProperty('onlywindowsarm64') || project.hasProperty('onlylinuxsystemcore')) {
     test.enabled = false
 }
 
 tasks.withType(JavaCompile) {
     options.compilerArgs.add '-XDstringConcat=inline'
     options.encoding = 'UTF-8'
+    options.release = javaVersion
 }
 
 javadoc {
@@ -175,15 +187,6 @@ if (!javaOnly) {
         exportsConfigs {
             // Main library is just default empty. This will export everything
             OvertureLib {
-            }
-        }
-    }
-
-    // Set up exports properly
-    nativeUtils {
-        exportsConfigs {
-            // Main library is just default empty. This will export everything
-            Vendor {
             }
         }
     }
@@ -286,5 +289,5 @@ spotless {
 apply from: 'publish.gradle'
 
 wrapper {
-    gradleVersion '8.14.3'
+    gradleVersion = '9.4.1'
 }

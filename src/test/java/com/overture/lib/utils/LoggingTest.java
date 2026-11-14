@@ -4,20 +4,20 @@
 
 package com.overture.lib.utils;
 
-import static edu.wpi.first.units.Units.Meters;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.wpilib.units.Units.Meters;
 
 import com.overture.lib.utils.Logging.Destination;
-import edu.wpi.first.hal.HAL;
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.networktables.NetworkTableInstance;
-import edu.wpi.first.networktables.StructSubscriber;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.wpilib.hardware.hal.HAL;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.networktables.NetworkTableInstance;
+import org.wpilib.networktables.StructSubscriber;
 
 /**
  * Covers the routing decision, which is the whole point of the facade.
@@ -33,7 +33,7 @@ class LoggingTest {
 
   @BeforeAll
   static void setUp() {
-    HAL.initialize(500, 0);
+    HAL.initialize();
   }
 
   @AfterEach
@@ -44,7 +44,7 @@ class LoggingTest {
   private static StructSubscriber<Pose2d> watch(String path) {
     return NetworkTableInstance.getDefault()
         .getStructTopic(path, Pose2d.struct)
-        .subscribe(Pose2d.kZero);
+        .subscribe(Pose2d.ZERO);
   }
 
   @Test
@@ -119,7 +119,7 @@ class LoggingTest {
     StructSubscriber<Pose2d> watcher = watch(path);
 
     for (int i = 0; i < 50; i++) {
-      Logging.logPose(path, new Pose2d(i, 0, Rotation2d.kZero), Destination.DASHBOARD_ONLY);
+      Logging.logPose(path, new Pose2d(i, 0, Rotation2d.ZERO), Destination.DASHBOARD_ONLY);
     }
 
     assertEquals(49.0, watcher.get().getX(), 1e-9);

@@ -2,10 +2,11 @@
     "fileName": "${fileName}",
     "name": "OvertureLib",
     "version": "${version}",
-    "frcYear": "2026",
+    "wpilibYear": "2027_alpha7",
     "uuid": "f5b78b8e-1696-4920-b6a1-154fa9a48d06",
     "mavenUrls": [
-        "https://overture-7421.github.io/overturelib/repo"
+        "https://overture-7421.github.io/overturelib/repo",
+        "https://repo1.maven.org/maven2"
     ],
     "jsonUrl": "https://overture-7421.github.io/overturelib/${fileName}",
     "javaDependencies": [
@@ -13,6 +14,21 @@
             "groupId": "${groupId}",
             "artifactId": "${artifactId}-java",
             "version": "${version}"
+        },
+        {
+            "groupId": "com.fasterxml.jackson.core",
+            "artifactId": "jackson-annotations",
+            "version": "2.19.2"
+        },
+        {
+            "groupId": "com.fasterxml.jackson.core",
+            "artifactId": "jackson-core",
+            "version": "2.19.2"
+        },
+        {
+            "groupId": "com.fasterxml.jackson.core",
+            "artifactId": "jackson-databind",
+            "version": "2.19.2"
         }
     ],
     "jniDependencies": [],

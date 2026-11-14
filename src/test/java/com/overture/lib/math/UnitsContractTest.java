@@ -8,9 +8,9 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.overture.lib.subsystems.swerve.SwerveModuleConfig;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.util.Units;
 import org.junit.jupiter.api.Test;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.util.Units;
 
 /**
  * Pins down the unit contracts the port relies on when talking to Phoenix 6 and WPILib.
@@ -31,7 +31,9 @@ class UnitsContractTest {
   void rotation2dToPhoenixRotations() {
     assertEquals(0.125, Rotation2d.fromDegrees(45).getRotations(), kEpsilon);
     assertEquals(0.25, Rotation2d.fromDegrees(90).getRotations(), kEpsilon);
-    assertEquals(1.0, Rotation2d.fromDegrees(360).getRotations(), kEpsilon);
+    // WPILib 2027 stores a Rotation2d as cos/sin only, so a full turn reads back as zero. Anything
+    // that needs a continuous multi-turn angle must not round-trip it through Rotation2d.
+    assertEquals(0.0, Rotation2d.fromDegrees(360).getRotations(), kEpsilon);
     assertEquals(-0.5, Rotation2d.fromDegrees(-180).getRotations(), kEpsilon);
   }
 
