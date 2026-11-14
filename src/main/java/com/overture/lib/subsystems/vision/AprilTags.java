@@ -28,6 +28,8 @@ import org.wpilib.math.linalg.VecBuilder;
 import org.wpilib.math.numbers.N1;
 import org.wpilib.math.numbers.N3;
 import org.wpilib.math.util.Units;
+import org.wpilib.networktables.BooleanEntry;
+import org.wpilib.networktables.NetworkTableInstance;
 import org.wpilib.system.Timer;
 
 /** Fuses AprilTag pose estimates from either PhotonVision or a Limelight into the chassis. */
@@ -100,6 +102,17 @@ public class AprilTags extends SubsystemBase {
 
     /** Maximum chassis speed, in meters per second, for the yaw watchdog to act. */
     public double yawCorrectionMaxSpeed = 0.5;
+  }
+
+  // Dashboard switch: turn it off to tune a Limelight at full rate while the robot is disabled.
+  // An entry rather than a publisher, so the dashboard can write it and we read it back.
+  private static final BooleanEntry throttleWhenDisabled =
+      NetworkTableInstance.getDefault()
+          .getBooleanTopic("/Vision/ThrottleWhenDisabled")
+          .getEntry(true);
+
+  static {
+    throttleWhenDisabled.set(true);
   }
 
   /* PhotonVision */
@@ -317,12 +330,15 @@ public class AprilTags extends SubsystemBase {
     boolean robotEnabled = RobotState.isEnabled();
     if (robotEnabled != lastRobotEnabled) {
       LimelightHelpers.SetIMUMode(config.cameraName, robotEnabled ? 4 : 1);
-      LimelightHelpers.SetThrottle(config.cameraName, robotEnabled ? 0 : 200);
       // Re-assert alpha in case the LL rebooted between transitions
       LimelightHelpers.SetIMUAssistAlpha(config.cameraName, config.imuAssistAlpha);
       lastRobotEnabled = robotEnabled;
       yawErrorStreak = 0;
     }
+
+    // Sent every loop, not only when the robot changes state, so the switch works while disabled.
+    boolean throttle = !robotEnabled && throttleWhenDisabled.get();
+    LimelightHelpers.SetThrottle(config.cameraName, throttle ? 200 : 0);
 
     // MegaTag2 requires robot orientation every frame
     double robotYaw = chassis.getEstimatedPose().getRotation().getDegrees();
