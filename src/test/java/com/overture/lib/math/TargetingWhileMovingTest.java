@@ -133,4 +133,189 @@ class TargetingWhileMovingTest {
 
     assertTrue(with < without, "accel compensation should pull the aim point further back");
   }
+
+  // ---- Offset shooter (turret) ----
+
+  /** With the shooter at the robot center, the offset overload must match the original exactly. */
+  @Test
+  void shooterAtRobotCenterMatchesTheOriginal() {
+    TargetingWhileMoving targeting = new TargetingWhileMoving(travelTime());
+    targeting.setTargetLocation(new Translation2d(10, 0));
+    Pose2d pose = new Pose2d(0, 0, Rotation2d.ZERO);
+    ChassisVelocities speeds = new ChassisVelocities(2.0, 0, 3.0);
+
+    Translation2d original = targeting.getMovingTarget(pose, speeds, new ChassisAccels());
+    Translation2d centered =
+        targeting.getMovingTarget(pose, speeds, new ChassisAccels(), Translation2d.ZERO);
+
+    assertEquals(original.getX(), centered.getX(), kEpsilon);
+    assertEquals(original.getY(), centered.getY(), kEpsilon);
+  }
+
+  /**
+   * Time of flight must be looked up from the shooter, not the robot center.
+   *
+   * <p>Shooter 2 m ahead of center, target 10 m ahead, 2 m/s closing: the loop starts from 8 m (t =
+   * 0.8) and walks 8.4 -> 8.72 -> 8.656, stopping on the 0.010 s tolerance. Measured from the robot
+   * center instead it would converge to 8.32.
+   */
+  @Test
+  void timeOfFlightIsMeasuredFromTheShooter() {
+    TargetingWhileMoving targeting = new TargetingWhileMoving(travelTime());
+    targeting.setTargetLocation(new Translation2d(10, 0));
+
+    Translation2d aim =
+        targeting.getMovingTarget(
+            new Pose2d(0, 0, Rotation2d.ZERO),
+            new ChassisVelocities(2.0, 0, 0),
+            new ChassisAccels(),
+            new Translation2d(2.0, 0));
+
+    assertEquals(8.656, aim.getX(), 1e-9, "should converge from the shooter, got " + aim.getX());
+    assertEquals(0.0, aim.getY(), 1e-9);
+  }
+
+  @Test
+  void shooterLocationRotatesWithTheRobot() {
+    // Shooter 0.5 m ahead of center, robot facing +Y: the shooter is 0.5 m along +Y.
+    Translation2d shooter =
+        TargetingWhileMoving.getShooterLocation(
+            new Pose2d(1.0, 2.0, Rotation2d.fromDegrees(90)), new Translation2d(0.5, 0));
+
+    assertEquals(1.0, shooter.getX(), 1e-12);
+    assertEquals(2.5, shooter.getY(), 1e-12);
+  }
+
+  /** Spinning in place moves an offset shooter sideways at omega * |r|. */
+  @Test
+  void spinningMovesAnOffsetShooter() {
+    // Shooter 0.5 m to the left, spinning CCW at 2 rad/s: it moves backwards (-X) at 1 m/s.
+    ChassisVelocities facingX =
+        TargetingWhileMoving.getShooterVelocity(
+            new Pose2d(0, 0, Rotation2d.ZERO),
+            new ChassisVelocities(0, 0, 2.0),
+            new Translation2d(0, 0.5));
+    assertEquals(-1.0, facingX.vx, 1e-12);
+    assertEquals(0.0, facingX.vy, 1e-12);
+    assertEquals(2.0, facingX.omega, 1e-12);
+
+    // Same physical spot (0.5 m ahead while facing +Y), so the same field velocity.
+    ChassisVelocities facingY =
+        TargetingWhileMoving.getShooterVelocity(
+            new Pose2d(0, 0, Rotation2d.fromDegrees(90)),
+            new ChassisVelocities(0, 0, 2.0),
+            new Translation2d(0.5, 0));
+    assertEquals(-1.0, facingY.vx, 1e-12);
+    assertEquals(0.0, facingY.vy, 1e-12);
+
+    // Chassis translation adds on top.
+    ChassisVelocities moving =
+        TargetingWhileMoving.getShooterVelocity(
+            new Pose2d(0, 0, Rotation2d.ZERO),
+            new ChassisVelocities(1.5, -0.5, 2.0),
+            new Translation2d(0, 0.5));
+    assertEquals(0.5, moving.vx, 1e-12);
+    assertEquals(-0.5, moving.vy, 1e-12);
+  }
+
+  /**
+   * Spinning in place with an offset shooter must move the aim point; measured from the robot
+   * center the spin is invisible and the aim stays on the real target.
+   */
+  @Test
+  void spinningInPlaceShiftsTheAimPointForAnOffsetShooter() {
+    TargetingWhileMoving targeting = new TargetingWhileMoving(travelTime());
+    targeting.setTargetLocation(new Translation2d(10, 0));
+    Pose2d pose = new Pose2d(0, 0, Rotation2d.ZERO);
+    ChassisVelocities spinning = new ChassisVelocities(0, 0, 2.0);
+    Translation2d robotToShooter = new Translation2d(0, 0.5);
+
+    Translation2d fromCenter = targeting.getMovingTarget(pose, spinning, new ChassisAccels());
+    Translation2d fromShooter =
+        targeting.getMovingTarget(pose, spinning, new ChassisAccels(), robotToShooter);
+
+    assertEquals(10.0, fromCenter.getX(), 1e-9);
+    // The shooter moves -X at 1 m/s, so the virtual goal shifts +X to compensate.
+    assertTrue(fromShooter.getX() > 10.0, "expected +X shift, got " + fromShooter.getX());
+
+    // And it is exactly the original solve run from the shooter with the shooter's velocity.
+    Translation2d shooterLocation = TargetingWhileMoving.getShooterLocation(pose, robotToShooter);
+    ChassisVelocities shooterVelocity =
+        TargetingWhileMoving.getShooterVelocity(pose, spinning, robotToShooter);
+    Translation2d expected =
+        targeting.getMovingTarget(
+            new Pose2d(shooterLocation, Rotation2d.ZERO), shooterVelocity, new ChassisAccels());
+    assertEquals(expected.getX(), fromShooter.getX(), kEpsilon);
+    assertEquals(expected.getY(), fromShooter.getY(), kEpsilon);
+  }
+
+  // ---- Aim rate feedforward ----
+
+  @Test
+  void turretAimRateIsMinusOmegaWhenOnlySpinning() {
+    double rate =
+        TargetingWhileMoving.getTurretAimRate(
+            Translation2d.ZERO, new ChassisVelocities(0, 0, 2.0), new Translation2d(5, 0));
+    assertEquals(-2.0, rate, 1e-12);
+  }
+
+  @Test
+  void aimRateWhileDrivingPastTheTarget() {
+    // Driving +X at 2 m/s with the target 5 m to the left: the target falls behind, so the turret
+    // has to turn CCW at v / d = 0.4 rad/s, and the chassis heading would too.
+    ChassisVelocities driving = new ChassisVelocities(2.0, 0, 0);
+    Translation2d target = new Translation2d(0, 5);
+
+    assertEquals(
+        0.4, TargetingWhileMoving.getTurretAimRate(Translation2d.ZERO, driving, target), 1e-12);
+    assertEquals(
+        0.4, TargetingWhileMoving.getFieldAimRate(Translation2d.ZERO, driving, target), 1e-12);
+  }
+
+  /** Field aim rate is the turret rate with the chassis rotation added back. */
+  @Test
+  void fieldAimRateIsTurretAimRatePlusOmega() {
+    ChassisVelocities velocity = new ChassisVelocities(1.2, -0.7, 1.5);
+    Translation2d shooter = new Translation2d(3, 4);
+    Translation2d target = new Translation2d(8, 1);
+
+    double turret = TargetingWhileMoving.getTurretAimRate(shooter, velocity, target);
+    double field = TargetingWhileMoving.getFieldAimRate(shooter, velocity, target);
+    assertEquals(field - 1.5, turret, 1e-12);
+  }
+
+  /** The aim rate is an analytic derivative; check it against a finite difference. */
+  @Test
+  void aimRateMatchesAFiniteDifference() {
+    Pose2d pose = new Pose2d(2.0, 1.0, Rotation2d.fromDegrees(30));
+    ChassisVelocities velocity = new ChassisVelocities(1.1, -0.6, 1.7);
+    Translation2d robotToShooter = new Translation2d(-0.1, 0.13);
+    Translation2d target = new Translation2d(7.0, 4.0);
+    double dt = 1e-6;
+
+    Pose2d later =
+        new Pose2d(
+            pose.getX() + velocity.vx * dt,
+            pose.getY() + velocity.vy * dt,
+            Rotation2d.fromRadians(pose.getRotation().getRadians() + velocity.omega * dt));
+
+    double numeric =
+        (turretAngle(later, robotToShooter, target) - turretAngle(pose, robotToShooter, target))
+            / dt;
+    double analytic =
+        TargetingWhileMoving.getTurretAimRate(
+            TargetingWhileMoving.getShooterLocation(pose, robotToShooter),
+            TargetingWhileMoving.getShooterVelocity(pose, velocity, robotToShooter),
+            target);
+
+    assertEquals(numeric, analytic, 1e-5);
+  }
+
+  /** Robot relative angle from the shooter to a field point, radians. */
+  private static double turretAngle(
+      Pose2d pose, Translation2d robotToShooter, Translation2d target) {
+    Translation2d shooter = TargetingWhileMoving.getShooterLocation(pose, robotToShooter);
+    return Math.atan2(target.getY() - shooter.getY(), target.getX() - shooter.getX())
+        - pose.getRotation().getRadians();
+  }
 }
