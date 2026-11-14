@@ -3,9 +3,7 @@
 Team 7421's vendor library for FRC, built against **WPILib 2027** (currently
 `2027.0.0-alpha-7`, for Systemcore) on **Java 25**.
 
-**The Java library is the one that is built, tested and published.** The C++ sources remain
-in the tree but have not been ported to WPILib 2027 yet: they still include the 2026
-`frc/` headers and will not compile with `-PjavaOnly=false` until they are.
+The library is Java only. The C++ version was removed with the move to WPILib 2027.
 
 ## Versions
 
@@ -27,27 +25,22 @@ snapshots from `-89` onwards are built for alpha 8, which Phoenix 6 has no relea
 
 ## Layout
 
-| Language | Sources | Published artifact |
-| -------- | ------- | ------------------ |
-| C++ | `src/main/native/cpp`, `src/main/native/include` | `com.overture.lib:OvertureLib-cpp` (only with `-PjavaOnly=false`) |
-| Java | `src/main/java` | `com.overture.lib:OvertureLib-java` |
+Sources are in `src/main/java` and publish as `com.overture.lib:OvertureLib-java`. The root
+package is `com.overture.lib`:
 
-The Java root package is `com.overture.lib`. Package names mirror the C++ include
-directories, lowercased:
+| Package | What is in it |
+| ------- | ------------- |
+| `gamepads` | `OverXboxController`, `OverConsole` |
+| `math` | Interpolation, targeting while moving, axis filters |
+| `motorcontrollers` | `OverTalonFX` |
+| `robots` | `RobotConstants` |
+| `sensors` | `OverCANCoder`, `OverPigeon` |
+| `subsystems.leds` | `LedsManager` and its effects |
+| `subsystems.swerve` | Swerve chassis, modules and speed helpers |
+| `subsystems.vision` | `AprilTags`, `LimelightHelpers` |
+| `utils` | Logging, alliance flipping, assorted helpers |
 
-| C++ header | Java package |
-| ---------- | ------------ |
-| `OvertureLib/Gamepads/...` | `com.overture.lib.gamepads` |
-| `OvertureLib/Math/...` | `com.overture.lib.math` |
-| `OvertureLib/MotorControllers/...` | `com.overture.lib.motorcontrollers` |
-| `OvertureLib/Robots/...` | `com.overture.lib.robots` |
-| `OvertureLib/Sensors/...` | `com.overture.lib.sensors` |
-| `OvertureLib/Subsystems/LedsManager/...` | `com.overture.lib.subsystems.leds` |
-| `OvertureLib/Subsystems/Swerve/...` | `com.overture.lib.subsystems.swerve` |
-| `OvertureLib/Subsystems/Vision/...` | `com.overture.lib.subsystems.vision` |
-| `OvertureLib/Utils/...` | `com.overture.lib.utils` |
-
-## Conventions in the Java port
+## Conventions
 
 - **Units are plain SI doubles**, matching WPILib Java itself: meters, meters per second,
   seconds, radians, volts, amps. Motor-native quantities stay in rotations, which is what
@@ -55,17 +48,19 @@ directories, lowercased:
 - **Drive gains live on the Talon**, in the module's `DriveMotorConfig.Slot0` and in wheel
   rotations per second, not in a WPILib feedforward computed on the robot controller.
   [documentation/swerve](documentation/swerve/README.md) has the conversion.
-- **There is no simulation layer in the Java library.** The C++ `Simulation/` classes have
-  no Java counterpart; a simulator that runs the unmodified robot code is used instead.
-- **`SwerveBase` extends `SubsystemBase`.** C++ mixes the two in via multiple inheritance,
-  which Java does not have, so the hierarchy is `SubsystemBase` → `SwerveBase` →
-  `SwerveChassis` → your drivetrain.
+- **Motors are configured up front.** Build the whole `TalonFXConfiguration` (ratios,
+  gains, Motion Magic, limits, neutral mode, feedback sensor), pass it to the `OverTalonFX`
+  constructor, and drive the motor with Phoenix control requests.
+- **There is no simulation layer.** A simulator that runs the unmodified robot code is used
+  instead.
+- **`SwerveBase` extends `SubsystemBase`**, so the hierarchy is `SubsystemBase` →
+  `SwerveBase` → `SwerveChassis` → your drivetrain.
 - **Path following is wired up in the robot project.** The library does not configure a
-  path follower or depend on one, in either language, so a robot can follow paths with
+  path follower or depend on one, so a robot can follow paths with
   PathPlanner, BLine or anything else.
   [documentation/swerve](documentation/swerve/README.md) has a worked Java example of each.
-- **Standard deviations are `Matrix<N3, N1>`** (built with `VecBuilder.fill`) rather than
-  the C++ `wpi::array<double, 3>`, because that is what the WPILib pose estimator takes.
+- **Standard deviations are `Matrix<N3, N1>`** (built with `VecBuilder.fill`), because
+  that is what the WPILib pose estimator takes.
 - `LimelightHelpers.java` is vendored from
   [limelightlib-wpijava](https://github.com/LimelightVision/limelightlib-wpijava) (v1.14).
   Only its `package` declaration and one malformed Javadoc tag were changed.
@@ -97,32 +92,13 @@ examples are based on Shelby's code and are not compiled by this build.
 ## Building
 
 ```bash
-./gradlew build                    # Java only, the default
-./gradlew build -PjavaOnly=false   # Java and the whole native toolchain
+./gradlew build
 ```
-
-**Java only is the default**, set by `javaOnly=true` in `gradle.properties`, because the
-library is being phased over to Java. It skips `config.gradle`, the native component and
-the C++ publications, which also makes iteration on the Java sources much faster. The C++
-build configuration is kept up to date with the 2027 vendor template, but the C++ sources
-themselves still need porting before `-PjavaOnly=false` compiles.
 
 The build needs **JDK 25**. Gradle is 9.4.1, through the wrapper.
 
-The flag is read by value, not by presence. `hasProperty` alone is also true for
-`javaOnly=false`, and a property set in `gradle.properties` cannot be unset from the
-command line, so there would be no way back to a C++ build short of editing the file. A
-bare `-PjavaOnly` still means Java only, which is what both CI workflows pass.
-
-**CI builds Java only** as well, and the C++ jobs are commented out rather than deleted,
-so released versions from here on ship the Java artifacts and nothing else.
-`OvertureLib.json` declares an empty `cppDependencies` to match, because advertising
-binaries that are never published makes every C++ platform 404 rather than just the
-unbuilt ones.
-
-To put C++ back: port `src/main/native` to the 2027 headers, uncomment the `build-docker` and `build-host` jobs in both workflows, set
-`javaOnly=false` in `gradle.properties`, and restore the `cppDependencies` block in
-`OvertureLib.json` (see git history for the exact block).
+Releases ship the Java artifacts and nothing else, so `OvertureLib.json` declares empty
+`cppDependencies` and `jniDependencies`.
 
 The WPILib version is pinned, so `-PreleaseMode` only chooses which Maven repositories
 are searched: the release ones with it, the development ones without.
@@ -138,7 +114,7 @@ station — so the test JVM brings up the simulation HAL. WPILib publishes no `-
 jars; the JNI shims live inside the `-cpp` zips, so `extractTestNatives` unpacks them into
 `build/testNatives` and `test` puts that on `java.library.path`. This is the same thing
 GradleRIO does with `build/jni/release` before a simulation, done by hand because this
-project uses NativeUtils rather than GradleRIO.
+project is a plain Java library and does not use GradleRIO.
 
 Two constraints those tests run into, both inherited from the HAL:
 
@@ -147,7 +123,7 @@ Two constraints those tests run into, both inherited from the HAL:
 - **A PWM channel stays claimed for the life of the JVM**, so tests cannot each allocate
   their own.
 
-Formatting is enforced by Spotless (`googleJavaFormat` for Java, `eclipseCdt` for C++):
+Formatting is enforced by Spotless (`googleJavaFormat`):
 
 ```bash
 ./gradlew spotlessApply
@@ -156,8 +132,8 @@ Formatting is enforced by Spotless (`googleJavaFormat` for Java, `eclipseCdt` fo
 ## Vendor dependencies
 
 Java vendor dependencies are read directly out of `vendordeps/*.json` at configuration
-time, so the Java and C++ builds always consume the same vendor versions. Adding or
-bumping a vendordep JSON is all that is needed — there is no second list to update.
+time. Adding or bumping a vendordep JSON is all that is needed — there is no second list
+to update.
 
 Currently: WPILib Commands v2, CTRE Phoenix 6 and PhotonLib.
 
@@ -180,7 +156,28 @@ changed underneath it:
   `Field.loadField(Fields.FRC_2026_REBUILT_WELDED)`.
 - **`OverRobot` is gone.** It only existed to drive the simulation. Extend `TimedRobot`
   and call `Logging.startLogging()` in the constructor, as shown above.
+- **`OverContainer` is gone** along with it. Drop `implements OverContainer` from
+  `RobotContainer`.
 - **`RobotConstants.kTimingOffset` is gone.** Nothing in the library ever read it.
+- **`OverTalonFX` lost its configuration setters.** Put the setting in the
+  `TalonFXConfiguration` passed to the constructor instead:
+
+  | Removed | In the configuration |
+  | ------- | -------------------- |
+  | `setSensorToMechanism`, `setRotorToSensorRatio` | `Feedback.withSensorToMechanismRatio`, `withRotorToSensorRatio` |
+  | `setRemoteCANCoder`, `setFusedCANCoder`, `setSyncCANCoder` | `Feedback.withFeedbackRemoteSensorID` and `withFeedbackSensorSource` |
+  | `configureMotionMagic` | `MotionMagic` |
+  | `setTorqueCurrentLimit` | `TorqueCurrent` |
+  | `setClosedLoopTorqueRamp` | `ClosedLoopRamps` |
+  | `configureSoftwareLimitSwitch` | `SoftwareLimitSwitch` |
+  | `configureNeutralMode` | `MotorOutput.withNeutralMode` |
+  | `setContinuousWrap` | `ClosedLoopGeneral.ContinuousWrap` |
+  | `getCTREConfig` | keep your own reference to the configuration |
+
+  `setFollow`, the two update-frequency setters and `updateConnectionAlert` remain.
+- **`SwerveModule.setDriveNeutralMode` and `restoreDriveNeutralMode` are gone.** X mode
+  brakes through the drive request, so nothing used them.
+- **The C++ library is gone.** Only `OvertureLib-java` is published.
 - **The `simulation` package is gone**, and `AprilTags` no longer creates simulated
   cameras.
 - **`OverConsole` wraps a `CommandGenericHID` instead of extending it**, because WPILib

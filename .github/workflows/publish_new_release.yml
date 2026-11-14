@@ -58,7 +58,7 @@ jobs:
         run: ./gradlew spotlessApply
 
       - name: Build with Gradle
-        run: ./gradlew build -PjavaOnly -PreleaseMode
+        run: ./gradlew build -PreleaseMode
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -66,106 +66,6 @@ jobs:
           name: Java
           path: build/allOutputs
 
-# ---------------------------------------------------------------------------
-# C++ builds, disabled while the library migrates to Java.
-# The C++ sources still live in src/main/native but are not ported to WPILib
-# 2027 yet. Once they are, uncomment the jobs below, drop -PjavaOnly above, and
-# restore cppDependencies in OvertureLib.json.
-# ---------------------------------------------------------------------------
-#  build-docker:
-#    strategy:
-#      fail-fast: false
-#      matrix:
-#        include:
-#          - container: wpilib/systemcore-cross-debian:trixie
-#            artifact-name: SystemCore
-#            build-options: "-Ponlylinuxsystemcore"
-#
-#          - container: wpilib/systemcore-cross-debian:trixie
-#            artifact-name: Linux
-#            build-options: ""
-#    name: "Build - ${{ matrix.artifact-name }}"
-#    runs-on: ubuntu-24.04
-#    container: ${{ matrix.container }}
-#    steps:
-#      - uses: actions/checkout@v7
-#        with:
-#          submodules: true
-#          fetch-depth: 0
-#
-#      - name: Grant execute permission for gradlew
-#        run: chmod +x gradlew
-#
-#      - name: Fetch all history and metadata
-#        run: |
-#          git config --global --add safe.directory /__w/${{ github.event.repository.name }}/${{ github.event.repository.name }}
-#
-#      - name: Set version
-#        run: sed -i "s/0.0.0/${{ github.event.inputs.version }}/g" publish.gradle
-#
-#      - name: Ensure spotless is applied
-#        run: ./gradlew spotlessApply
-#
-#      - name: Build with Gradle
-#        run: ./gradlew build -PreleaseMode ${{ matrix.build-options }}
-#
-#      - name: Upload artifact
-#        uses: actions/upload-artifact@v7
-#        with:
-#          name: ${{ matrix.artifact-name }}
-#          path: build/allOutputs
-#
-#  build-host:
-#    strategy:
-#      fail-fast: false
-#      matrix:
-#        include:
-#          - os: windows-2025
-#            os-name: windows
-#            artifact-name: Win64
-#            architecture: x64
-#        #   - os: macos-15
-#        #     os-name: macos
-#        #     artifact-name: macOS
-#        #     architecture: x64
-#    name: "Build - ${{ matrix.artifact-name }}"
-#    runs-on: ${{ matrix.os }}
-#    steps:
-#      - uses: actions/checkout@v7
-#        with:
-#          submodules: true
-#
-#      - name: Fetch all history and metadata
-#        run: git fetch --prune --unshallow
-#      - uses: actions/setup-java@v6
-#        with:
-#          distribution: 'temurin'
-#          java-version: 25
-#          architecture: ${{ matrix.architecture }}
-#
-#    #   - name: Set version
-#    #     if: ${{ matrix.os-name != 'macos' }}
-#    #     run: sed -i "s/0.0.0/${{ github.event.inputs.version }}/g" publish.gradle
-#    #     working-directory: ./
-#    
-#    #   - name: Set version (mac)
-#    #     if: ${{ matrix.os-name == 'macos' }}
-#    #     run: sed -i '' "s/0.0.0/${{ github.event.inputs.version }}/g" publish.gradle
-#    #     working-directory: ./
-#
-#      - name: Ensure spotless is applied
-#        run: ./gradlew spotlessApply
-#      
-#      - name: Build with Gradle
-#        run: ./gradlew build -Pbuildalldesktop -PreleaseMode
-#        working-directory: ./
-#
-#      - name: Upload artifact
-#        uses: actions/upload-artifact@v7
-#        with:
-#          name: ${{ matrix.artifact-name }}
-#          path: build/allOutputs
-#
   combine:
     name: Combine
     needs: [build-java]
