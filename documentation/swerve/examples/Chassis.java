@@ -99,6 +99,21 @@ public class Chassis extends SwerveChassis {
     return pigeon.getRotation2d();
   }
 
+  @Override
+  protected double getAngularVelocityRadiansPerSecond() {
+    return pigeon.getAngularVelocityZRadiansPerSecond();
+  }
+
+  @Override
+  protected double getMeasuredAccelerationXMetersPerSecondSquared() {
+    return pigeon.getLinearAccelerationXMetersPerSecondSquared();
+  }
+
+  @Override
+  protected double getMeasuredAccelerationYMetersPerSecondSquared() {
+    return pigeon.getLinearAccelerationYMetersPerSecondSquared();
+  }
+
   private static SwerveModuleConfig baseModuleConfig() {
     SwerveModuleConfig config = new SwerveModuleConfig(0, 0);
     config.CanBus = kCanBus;

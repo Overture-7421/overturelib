@@ -5,7 +5,12 @@
 package frc.robot.Subsystems.Vision;
 
 import com.overture.lib.subsystems.swerve.SwerveChassis;
-import com.overture.lib.subsystems.vision.AprilTags;
+import com.overture.lib.subsystems.vision.CameraConfig;
+import com.overture.lib.subsystems.vision.CameraKind;
+import com.overture.lib.subsystems.vision.LimelightModel;
+import com.overture.lib.subsystems.vision.OverVision;
+import com.overture.lib.subsystems.vision.SingleTagStrategy;
+import java.util.List;
 import org.wpilib.fields.Field;
 import org.wpilib.fields.Fields;
 import org.wpilib.math.geometry.Rotation3d;
@@ -13,42 +18,68 @@ import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.util.Units;
 
 /**
- * Shelby's two Limelights, from FRC-Shelby-2026OS, as an example of feeding a chassis with {@link
- * AprilTags}.
+ * Shelby's two rear-facing Limelights (from FRC-Shelby-2026OS) plus an example PhotonVision camera,
+ * managed together by a single {@link OverVision} subsystem.
  *
- * <p>Each camera is its own AprilTags subsystem. Building one is all it takes: it registers itself
- * with the command scheduler and adds its measurements to the chassis every loop. The switch for
- * tuning a camera while disabled needs no code here: it is /Vision/ThrottleWhenDisabled on the
+ * <p>Building one {@link OverVision} registers it with the command scheduler and feeds measurements
+ * from every camera to the chassis in timestamp order each loop. The switch for tuning Limelight
+ * exposure while disabled needs no code here: it is {@code /Vision/ThrottleWhenDisabled} on the
  * dashboard.
  */
 public class Vision {
+  private final OverVision vision;
+
   public Vision(SwerveChassis chassis) {
     Field tagLayout = Field.loadField(Fields.FRC_2026_REBUILT_WELDED);
 
-    // Name, then where the camera sits: x, y, z in inches and pitch in degrees. Both face
-    // backwards.
-    new AprilTags(
-        tagLayout, chassis, limelight("limelight-left", -13.659907, 1.7318223, 14.785706, -15.0));
-    new AprilTags(
-        tagLayout, chassis, limelight("limelight-right", -13.463993, -1.732177, 14.999332, -30.0));
+    OverVision.Defaults defaults = new OverVision.Defaults();
+    defaults.yawCorrectionThresholdDegrees = 10.0;
+
+    List<CameraConfig> cameras =
+        List.of(
+            limelight("limelight-left", -13.659907, 1.7318223, 14.785706, -15.0),
+            limelight("limelight-right", -13.463993, -1.732177, 14.999332, -30.0)
+            // Example PhotonVision camera using gyro-assisted trig-solve on single tags:
+            // , photon("camFront", 12.0, 0.0, 10.5, -20.0, 0.0)
+            );
+
+    vision = new OverVision(tagLayout, chassis, defaults, cameras);
   }
 
-  // Everything the two cameras share, so each one above is a single line
-  private static AprilTags.Config limelight(
+  public OverVision getVision() {
+    return vision;
+  }
+
+  private static CameraConfig limelight(
       String name, double xInches, double yInches, double zInches, double pitchDegrees) {
-    Transform3d cameraToRobot =
+    Transform3d robotToCamera =
         new Transform3d(
             Units.inchesToMeters(xInches),
             Units.inchesToMeters(yInches),
             Units.inchesToMeters(zInches),
             new Rotation3d(0.0, Units.degreesToRadians(pitchDegrees), Math.PI));
 
-    AprilTags.Config config = new AprilTags.Config();
-    config.backend = AprilTags.VisionBackend.Limelight;
-    config.cameraName = name;
-    config.multiTagStdDevs = new double[] {0.5, 0.5, 0.5};
-    config.yawCorrectionThreshold = 10.0;
-    config.cameraToRobotSupplier = () -> cameraToRobot;
-    return config;
+    return new CameraConfig(name, CameraKind.LIMELIGHT, robotToCamera)
+        .withLimelightModel(LimelightModel.LL3G);
+  }
+
+  @SuppressWarnings("unused")
+  private static CameraConfig photon(
+      String name,
+      double xInches,
+      double yInches,
+      double zInches,
+      double pitchDegrees,
+      double yawDegrees) {
+    Transform3d robotToCamera =
+        new Transform3d(
+            Units.inchesToMeters(xInches),
+            Units.inchesToMeters(yInches),
+            Units.inchesToMeters(zInches),
+            new Rotation3d(
+                0.0, Units.degreesToRadians(pitchDegrees), Units.degreesToRadians(yawDegrees)));
+
+    return new CameraConfig(name, CameraKind.PHOTON_VISION, robotToCamera)
+        .withSingleTagStrategy(SingleTagStrategy.TRIG_SOLVE);
   }
 }

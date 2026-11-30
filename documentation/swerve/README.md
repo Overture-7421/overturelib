@@ -27,6 +27,47 @@ Speeds sent to `setTargetSpeeds` go through the same path as the driver's: an ac
 `SpeedsHelper` still rewrites them, and they are discretized and desaturated before
 reaching the modules.
 
+## Wiring the IMU hooks for `SlipAwarePoseEstimator`
+
+`SwerveBase` fuses wheel odometry, gyroscope heading, and vision using
+[`SlipAwarePoseEstimator`](../pose-estimator/README.md). To let the estimator detect wheel
+slip and robot collisions, override the two linear-acceleration hooks (and optionally the
+angular-velocity hook for `SkidDetector`) on your concrete `Chassis` using `OverPigeon`'s
+gravity-compensated helpers:
+
+```java
+@Override
+protected double getAngularVelocityRadiansPerSecond() {
+    return pigeon.getAngularVelocityZRadiansPerSecond();
+}
+
+@Override
+protected double getMeasuredAccelerationXMetersPerSecondSquared() {
+    return pigeon.getLinearAccelerationXMetersPerSecondSquared();
+}
+
+@Override
+protected double getMeasuredAccelerationYMetersPerSecondSquared() {
+    return pigeon.getLinearAccelerationYMetersPerSecondSquared();
+}
+```
+
+Make sure `Pigeon2Configuration.MountPose` is set if the Pigeon 2 is not mounted flat with
+`+X` forward and `+Z` up. If you leave the acceleration hooks un-overridden, the chassis
+still runs (wheels + gyro + vision) and prints a one-time warning that slip detection is
+inactive.
+
+### Estimator telemetry
+
+| Path | Destination | Meaning |
+| ---- | ----------- | ------- |
+| `/Swerve/Chassis/PoseEstimator/Slipping` | `BOTH` | True while wheel uncertainty is inflated for slip or an impact |
+| `/Swerve/Chassis/PoseEstimator/PositionStdDev` | `BOTH` | 1-sigma X/Y position uncertainty (`m`) |
+| `/Swerve/Chassis/PoseEstimator/HeadingStdDev` | `BOTH` | 1-sigma heading uncertainty (`rad`) |
+| `/Swerve/Chassis/PoseEstimator/SlipMagnitude` | `LOG_ONLY` | Filtered accelerometer-minus-wheels disagreement (`m/s^2`) |
+| `/Swerve/Chassis/PoseEstimator/AcceptedVisionFrames` | `LOG_ONLY` | Cumulative accepted vision measurements |
+| `/Swerve/Chassis/PoseEstimator/RejectedVisionFrames` | `LOG_ONLY` | Cumulative gated or stale vision measurements |
+
 ## The examples
 
 | File | What it is |
