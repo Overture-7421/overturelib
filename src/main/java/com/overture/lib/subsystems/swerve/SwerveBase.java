@@ -5,15 +5,17 @@
 package com.overture.lib.subsystems.swerve;
 
 import com.ctre.phoenix6.BaseStatusSignal;
+import com.overture.lib.math.SlipAwarePoseEstimator;
 import java.util.Arrays;
+import java.util.Objects;
 import org.wpilib.command2.SubsystemBase;
-import org.wpilib.math.estimator.SwerveDrivePoseEstimator;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
+import org.wpilib.tunable.Tunables;
 
 /**
  * Wiring shared by every swerve drivetrain: the pose estimator and the batched sensor reads.
@@ -34,8 +36,8 @@ public abstract class SwerveBase extends SubsystemBase {
   /** Whether {@link #configureSwerveBase()} has run. */
   protected boolean configuredChassis = false;
 
-  /** Pose estimator fusing odometry and vision. */
-  protected SwerveDrivePoseEstimator odometry;
+  /** Pose estimator fusing wheel odometry, IMU acceleration, and vision. */
+  protected SlipAwarePoseEstimator odometry;
 
   /** Latest module positions, in front-left, front-right, back-left, back-right order. */
   protected SwerveModulePosition[] modulesPositions =
@@ -105,10 +107,21 @@ public abstract class SwerveBase extends SubsystemBase {
   public abstract Rotation2d getRotation2d();
 
   /**
-   * Builds the pose estimator and takes over reading the modules' sensors. Call this from the
-   * constructor of the concrete drivetrain, once its modules exist.
+   * Builds the pose estimator with default configuration and takes over reading the modules'
+   * sensors. Call this from the constructor of the concrete drivetrain, once its modules exist.
    */
   protected void configureSwerveBase() {
+    configureSwerveBase(new SlipAwarePoseEstimator.Config());
+  }
+
+  /**
+   * Builds the pose estimator with the supplied configuration and takes over reading the modules'
+   * sensors. Call this from the constructor of the concrete drivetrain, once its modules exist.
+   *
+   * @param estimatorConfig configuration for {@link SlipAwarePoseEstimator} (copied by value)
+   */
+  protected void configureSwerveBase(SlipAwarePoseEstimator.Config estimatorConfig) {
+    Objects.requireNonNull(estimatorConfig, "estimatorConfig");
     if (!configuredChassis) {
       SwerveModule[] modules = {
         getFrontLeftModule(), getFrontRightModule(), getBackLeftModule(), getBackRightModule()
@@ -130,9 +143,11 @@ public abstract class SwerveBase extends SubsystemBase {
     }
     configuredChassis = true;
 
+    Rotation2d initialGyro = Objects.requireNonNullElse(getRotation2d(), Rotation2d.ZERO);
     odometry =
-        new SwerveDrivePoseEstimator(
-            getKinematics(), new Rotation2d(), modulesPositions, new Pose2d());
+        new SlipAwarePoseEstimator(
+            getKinematics(), initialGyro, modulesPositions, new Pose2d(), estimatorConfig);
+    Tunables.publish("/Swerve/Chassis/PoseEstimator", odometry);
   }
 
   /**

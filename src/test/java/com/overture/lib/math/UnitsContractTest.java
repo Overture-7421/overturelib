@@ -110,7 +110,7 @@ class UnitsContractTest {
   }
 
   /**
-   * AprilTags converts the Limelight camera transform rotation, which WPILib reports in radians,
+   * OverVision converts the Limelight camera transform rotation, which WPILib reports in radians,
    * into the degrees that LimelightHelpers expects.
    */
   @Test

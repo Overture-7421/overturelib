@@ -9,21 +9,22 @@ import static org.wpilib.units.Units.MetersPerSecond;
 import static org.wpilib.units.Units.Volts;
 
 import com.overture.lib.math.ChassisAccels;
+import com.overture.lib.math.SlipAwarePoseEstimator;
+import com.overture.lib.math.VisionMeasurement;
 import com.overture.lib.robots.RobotConstants;
+import com.overture.lib.sensors.OverPigeon;
 import com.overture.lib.utils.Logging;
 import com.overture.lib.utils.UtilityFunctions;
 import java.util.Optional;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.Commands;
 import org.wpilib.command2.sysid.SysIdRoutine;
+import org.wpilib.driverstation.DriverStationErrors;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
-import org.wpilib.math.linalg.Matrix;
-import org.wpilib.math.numbers.N1;
-import org.wpilib.math.numbers.N3;
 import org.wpilib.system.Timer;
 
 /** A swerve drivetrain. Concrete robots extend this and supply the modules and kinematics. */
@@ -58,6 +59,7 @@ public abstract class SwerveChassis extends SwerveBase {
   private Optional<SpeedsHelper> speedsHelper = Optional.empty();
   private boolean acceptingVisionMeasurements = false;
   private boolean xModeEnabled = false;
+  private boolean warnedMissingImuAcceleration = false;
 
   private boolean characterizing = false;
 
@@ -143,26 +145,55 @@ public abstract class SwerveChassis extends SwerveBase {
   }
 
   /**
+   * Returns the gravity-compensated forward (+X) linear acceleration in the robot frame for {@link
+   * SlipAwarePoseEstimator}, in meters per second squared.
+   *
+   * <p>Returns {@link Double#NaN} by default, which causes the estimator to degrade gracefully to
+   * wheel/gyro odometry without slip detection and emit a one-time warning. Override with {@link
+   * OverPigeon#getLinearAccelerationXMetersPerSecondSquared()}:
+   *
+   * <pre>{@code
+   * @Override
+   * protected double getMeasuredAccelerationXMetersPerSecondSquared() {
+   *   return pigeon.getLinearAccelerationXMetersPerSecondSquared();
+   * }
+   * }</pre>
+   *
+   * @return forward linear acceleration in {@code m/s^2}, or {@link Double#NaN} when unavailable
+   */
+  protected double getMeasuredAccelerationXMetersPerSecondSquared() {
+    return Double.NaN;
+  }
+
+  /**
+   * Returns the gravity-compensated leftward (+Y) linear acceleration in the robot frame for {@link
+   * SlipAwarePoseEstimator}, in meters per second squared.
+   *
+   * <p>Returns {@link Double#NaN} by default. Override alongside {@link
+   * #getMeasuredAccelerationXMetersPerSecondSquared()} using {@link
+   * OverPigeon#getLinearAccelerationYMetersPerSecondSquared()}.
+   *
+   * @return leftward linear acceleration in {@code m/s^2}, or {@link Double#NaN} when unavailable
+   */
+  protected double getMeasuredAccelerationYMetersPerSecondSquared() {
+    return Double.NaN;
+  }
+
+  /**
    * Returns how hard the robot is being accelerated in the floor plane, for the collision detector.
    *
-   * <p>Zero by default, which leaves collision detection switched off. Override it with the gyro,
-   * which is already carrying an accelerometer:
-   *
-   * <pre>
-   * &#64;Override
-   * protected double getMeasuredAccelerationGs() {
-   * 	return Math.hypot(
-   * 			pigeon.getAccelerationX().getValueAsDouble(),
-   * 			pigeon.getAccelerationY().getValueAsDouble());
-   * }
-   * </pre>
-   *
-   * <p>X and Y rather than all three axes: the Pigeon's reading includes gravity, so Z sits at
-   * about 1 g on a robot that is doing nothing at all.
+   * <p>Derived automatically from {@link #getMeasuredAccelerationXMetersPerSecondSquared()} and
+   * {@link #getMeasuredAccelerationYMetersPerSecondSquared()} when overridden; otherwise zero,
+   * leaving collision detection switched off unless overridden directly.
    *
    * @return the acceleration magnitude, in g
    */
   protected double getMeasuredAccelerationGs() {
+    double ax = getMeasuredAccelerationXMetersPerSecondSquared();
+    double ay = getMeasuredAccelerationYMetersPerSecondSquared();
+    if (Double.isFinite(ax) && Double.isFinite(ay)) {
+      return Math.hypot(ax, ay) / OverPigeon.kStandardGravityMetersPerSecondSquared;
+    }
     return 0.0;
   }
 
@@ -203,17 +234,35 @@ public abstract class SwerveChassis extends SwerveBase {
   }
 
   /**
-   * Feeds a vision pose into the estimator, if vision measurements are being accepted.
+   * Feeds a structured AprilTag vision measurement into {@link SlipAwarePoseEstimator}, if vision
+   * measurements are currently being accepted.
    *
-   * @param pose the vision estimated pose
-   * @param timestamp the timestamp of the sample, in seconds
-   * @param stdDevs the standard deviations of the measurement
+   * @param measurement the vision measurement to fuse
+   * @return {@code true} if the measurement was accepted and fused; {@code false} if ignored or
+   *     rejected by gating
    */
-  public void addVisionMeasurement(Pose2d pose, double timestamp, Matrix<N3, N1> stdDevs) {
+  public boolean addVisionMeasurement(VisionMeasurement measurement) {
     if (!acceptingVisionMeasurements) {
-      return;
+      return false;
     }
-    odometry.addVisionMeasurement(pose, timestamp, stdDevs);
+    boolean fused = odometry.addVisionMeasurement(measurement);
+    if (fused) {
+      latestPose = odometry.getEstimatedPosition();
+    }
+    return fused;
+  }
+
+  /**
+   * Returns the learned robot-frame mounting offset for {@code cameraId}, or {@link
+   * SlipAwarePoseEstimator.CameraOffset#ZERO} if unavailable.
+   *
+   * @param cameraId camera index
+   * @return learned camera mounting offset
+   */
+  public SlipAwarePoseEstimator.CameraOffset getLearnedCameraOffset(int cameraId) {
+    return odometry == null
+        ? SlipAwarePoseEstimator.CameraOffset.ZERO
+        : odometry.getLearnedCameraOffset(cameraId);
   }
 
   /**
@@ -351,7 +400,24 @@ public abstract class SwerveChassis extends SwerveBase {
   }
 
   private void updateOdometry(double periodSeconds) {
-    odometry.update(getRotation2d(), modulesPositions);
+    double now = Timer.getMonotonicTimestamp();
+    double imuAx = getMeasuredAccelerationXMetersPerSecondSquared();
+    double imuAy = getMeasuredAccelerationYMetersPerSecondSquared();
+    if ((!Double.isFinite(imuAx) || !Double.isFinite(imuAy)) && !warnedMissingImuAcceleration) {
+      warnedMissingImuAcceleration = true;
+      DriverStationErrors.reportWarning(
+          "SwerveChassis: getMeasuredAccelerationX/YMetersPerSecondSquared() not overridden; "
+              + "SlipAwarePoseEstimator is running without IMU slip detection.",
+          false);
+    }
+
+    double accelGs =
+        (Double.isFinite(imuAx) && Double.isFinite(imuAy))
+            ? Math.hypot(imuAx, imuAy) / OverPigeon.kStandardGravityMetersPerSecondSquared
+            : getMeasuredAccelerationGs();
+    collisionDetector.update(accelGs, now);
+
+    odometry.updateWithTime(now, getRotation2d(), modulesPositions, imuAx, imuAy);
     latestPose = odometry.getEstimatedPosition();
     currentSpeeds = getKinematics().toChassisVelocities(modulesStates);
 
@@ -378,6 +444,21 @@ public abstract class SwerveChassis extends SwerveBase {
         "/Swerve/Chassis/SkidRatio", skidResult.ratio, "", Logging.Destination.LOG_ONLY);
     Logging.logBoolean(
         "/Swerve/Chassis/Skidding", skidResult.skidding, Logging.Destination.LOG_ONLY);
+    Logging.logDouble(
+        "/Swerve/Chassis/PoseEstimator/SlipMagnitude",
+        odometry.getSlipMagnitudeMetersPerSecondSquared(),
+        "m/s^2",
+        Logging.Destination.LOG_ONLY);
+    Logging.logDouble(
+        "/Swerve/Chassis/PoseEstimator/AcceptedVisionFrames",
+        odometry.getAcceptedVisionMeasurements(),
+        "",
+        Logging.Destination.LOG_ONLY);
+    Logging.logDouble(
+        "/Swerve/Chassis/PoseEstimator/RejectedVisionFrames",
+        odometry.getRejectedVisionMeasurements(),
+        "",
+        Logging.Destination.LOG_ONLY);
     lastSpeeds = currentSpeeds;
   }
 
@@ -413,6 +494,22 @@ public abstract class SwerveChassis extends SwerveBase {
 
     Logging.logBoolean(
         "/Swerve/Chassis/AcceptingVision", acceptingVisionMeasurements, Logging.Destination.BOTH);
+    if (odometry != null) {
+      Logging.logBoolean(
+          "/Swerve/Chassis/PoseEstimator/Slipping",
+          odometry.isSlipping(),
+          Logging.Destination.BOTH);
+      Logging.logDouble(
+          "/Swerve/Chassis/PoseEstimator/PositionStdDev",
+          odometry.getPositionStdDevMeters(),
+          "m",
+          Logging.Destination.BOTH);
+      Logging.logDouble(
+          "/Swerve/Chassis/PoseEstimator/HeadingStdDev",
+          odometry.getHeadingStdDevRadians(),
+          "rad",
+          Logging.Destination.BOTH);
+    }
 
     // The arrays of measured and target states are what AdvantageScope's swerve view consumes.
     Logging.logModuleStates("/Swerve/Modules/States", modulesStates, Logging.Destination.BOTH);
