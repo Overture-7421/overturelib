@@ -36,8 +36,7 @@ public class OverPigeon extends Pigeon2 {
 
   private static final double kDefaultMotionSignalHz = 100.0;
 
-  private final Alert isConnectedAlert =
-      new Alert("Devices", "Pigeon is not connected", Alert.Level.MEDIUM);
+  private final Alert isConnectedAlert;
 
   private final StatusSignal<LinearAcceleration> accelerationXSignal;
   private final StatusSignal<LinearAcceleration> accelerationYSignal;
@@ -78,7 +77,10 @@ public class OverPigeon extends Pigeon2 {
   public OverPigeon(int deviceId, CANBus canbus) {
     super(deviceId, canbus);
 
-    isConnectedAlert.setText("Pigeon " + deviceId + " is not connected");
+    String busLabel = (canbus != null && !canbus.getName().isEmpty()) ? ("@" + canbus.getName()) : "";
+    isConnectedAlert =
+        new Alert(
+            "Devices", "Pigeon " + deviceId + busLabel + " is not connected", Alert.Level.MEDIUM);
 
     accelerationXSignal = getAccelerationX(false);
     accelerationYSignal = getAccelerationY(false);
