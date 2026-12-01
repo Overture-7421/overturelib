@@ -89,6 +89,7 @@ public final class SwerveSetpointGenerator {
     // Seed initial scale from the global friction & anti-tip ceilings so step commands (e.g. 0 ->
     // 4 m/s in 20 ms = 200 m/s^2) never ask the load-transfer solver for unphysical wheel lift.
     double scale = 1.0;
+    double lastStepFactor = 1.0;
     double reqLinAccel = Math.hypot(reqAx, reqAy);
     double maxPhysicalLinearAccel = mu * ChassisProfile.kGravityMps2;
     double halfSpan = minWheelSpan(com);
@@ -166,6 +167,7 @@ public final class SwerveSetpointGenerator {
       }
 
       double stepFactor = Math.min(tightestWheelScale, batteryScale);
+      lastStepFactor = stepFactor;
       scale = Math.clamp(scale * stepFactor, 0.0, 1.0);
       estSupplyA = totalSupplyA * stepFactor;
       if (stepFactor > 0.995) {
@@ -207,8 +209,10 @@ public final class SwerveSetpointGenerator {
       }
 
       // Compute exact longitudinal feedforward force & acceleration along the wheel's rolling axis.
+      // wheelFx/Fy already reflect the trial `scale` entering the last pass; only apply the final
+      // pass's `lastStepFactor` so feedforward is never double-scaled by `scale`.
       Rotation2d ang = nextModules[i].angle;
-      double fLong = (wheelFx[i] * ang.getCos() + wheelFy[i] * ang.getSin()) * scale;
+      double fLong = (wheelFx[i] * ang.getCos() + wheelFy[i] * ang.getSin()) * lastStepFactor;
       ffNewtons[i] = fLong;
       ffAccelMps2[i] = (nextModules[i].velocity - prev.moduleStates[i].velocity) / dt;
       finalSupplyA += profile.estimateSupplyCurrentAmps(fLong, nextModules[i].velocity, battV);
