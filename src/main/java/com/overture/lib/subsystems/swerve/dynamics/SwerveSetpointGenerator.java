@@ -73,18 +73,20 @@ public final class SwerveSetpointGenerator {
             * Math.min(1.0, battV / profile.driveMotor().nominalVoltage);
     ChassisVelocities target = desaturateChassisSpeeds(desiredSpeeds, maxSpeed);
 
-    double prevVx = prev.chassisSpeeds.vx;
-    double prevVy = prev.chassisSpeeds.vy;
+    // Express the previous setpoint's velocity in the CURRENT robot frame (which rotated by
+    // dTheta = prevOmega * dt since last loop). The difference (target - prevInCurrentFrame) / dt
+    // is then the exact total physical acceleration in the current body frame, including the
+    // centripetal term (omega x v) automatically.
     double prevOmega = prev.chassisSpeeds.omega;
+    double dTheta = prevOmega * dt;
+    double cosD = Math.cos(dTheta);
+    double sinD = Math.sin(dTheta);
+    double prevVx = prev.chassisSpeeds.vx * cosD + prev.chassisSpeeds.vy * sinD;
+    double prevVy = -prev.chassisSpeeds.vx * sinD + prev.chassisSpeeds.vy * cosD;
 
     double reqAx = (target.vx - prevVx) / dt;
     double reqAy = (target.vy - prevVy) / dt;
     double reqAlpha = (target.omega - prevOmega) / dt;
-
-    // Centripetal acceleration from current motion: a_centripetal = omega x v = (-omega*vy,
-    // +omega*vx).
-    double centAx = -prevOmega * prevVy;
-    double centAy = prevOmega * prevVx;
 
     // Seed initial scale from the global friction & anti-tip ceilings so step commands (e.g. 0 ->
     // 4 m/s in 20 ms = 200 m/s^2) never ask the load-transfer solver for unphysical wheel lift.
@@ -114,7 +116,7 @@ public final class SwerveSetpointGenerator {
       double ay = reqAy * scale;
       double alpha = reqAlpha * scale;
 
-      loads = WeightTransferModel.computeNormalLoads(profile, com, ax + centAx, ay + centAy);
+      loads = WeightTransferModel.computeNormalLoads(profile, com, ax, ay);
 
       // Anti-tip margin: if any wheel is near lifting, pull acceleration back proportionally.
       double minFrac = WeightTransferModel.minLoadFraction(loads, profile.massKg());
@@ -124,13 +126,13 @@ public final class SwerveSetpointGenerator {
         ax = reqAx * scale;
         ay = reqAy * scale;
         alpha = reqAlpha * scale;
-        loads = WeightTransferModel.computeNormalLoads(profile, com, ax + centAx, ay + centAy);
+        loads = WeightTransferModel.computeNormalLoads(profile, com, ax, ay);
       }
 
-      // Allocate total required planar wrench (m*(ax+centAx), m*(ay+centAy), Iz*alpha) across
+      // Allocate total required planar wrench (m*ax, m*ay, Iz*alpha) across
       // the 4 wheels weighted proportionally to each wheel's normal load N_i.
-      double reqFx = profile.massKg() * (ax + centAx);
-      double reqFy = profile.massKg() * (ay + centAy);
+      double reqFx = profile.massKg() * ax;
+      double reqFy = profile.massKg() * ay;
       double reqTau = profile.moiKgM2() * alpha;
       allocateWrenchByNormalLoad(loads, reqFx, reqFy, reqTau, wheelFx, wheelFy);
 
