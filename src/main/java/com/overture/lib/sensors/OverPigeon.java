@@ -6,9 +6,15 @@ package com.overture.lib.sensors;
 
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
+import com.ctre.phoenix6.StatusCode;
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.configs.MountPoseConfigs;
+import com.ctre.phoenix6.configs.Pigeon2Configuration;
 import com.ctre.phoenix6.hardware.Pigeon2;
+import java.util.Objects;
+import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.util.Units;
 import org.wpilib.units.measure.AngularVelocity;
 import org.wpilib.units.measure.LinearAcceleration;
@@ -16,11 +22,13 @@ import org.wpilib.util.Alert;
 
 /**
  * A Pigeon 2 that raises a driver station alert when it stops responding and provides
- * gravity-compensated robot-frame linear acceleration.
+ * gravity-compensated, mount-pose-rotated robot-frame linear acceleration.
  *
- * <p>Configure {@code MountPose} on the Pigeon 2 whenever the sensor is not mounted flat with +X
- * forward and +Z up, so its reported yaw, angular velocity, acceleration, and gravity vector are
- * aligned with the robot's coordinate frame.
+ * <p>Phoenix 6 applies {@link MountPoseConfigs} to {@code Yaw/Pitch/Roll} and {@code
+ * AngularVelocity*World}, but reports {@code AccelerationX/Y/Z} and {@code GravityVectorX/Y/Z} in
+ * the Pigeon's own case axes with gravity included. {@link OverPigeon} reads {@link
+ * MountPoseConfigs} from the device on construction, subtracts the 3D gravity vector, and rotates
+ * the resulting linear acceleration into the robot's coordinate frame (+X forward, +Y left, +Z up).
  */
 public class OverPigeon extends Pigeon2 {
   /** Standard gravity in meters per second squared, used to convert Pigeon {@code g} signals. */
@@ -33,12 +41,27 @@ public class OverPigeon extends Pigeon2 {
 
   private final StatusSignal<LinearAcceleration> accelerationXSignal;
   private final StatusSignal<LinearAcceleration> accelerationYSignal;
+  private final StatusSignal<LinearAcceleration> accelerationZSignal;
   private final StatusSignal<Double> gravityVectorXSignal;
   private final StatusSignal<Double> gravityVectorYSignal;
+  private final StatusSignal<Double> gravityVectorZSignal;
   private final StatusSignal<AngularVelocity> angularVelocityZWorldSignal;
+  private final BaseStatusSignal[] linearAccelSignals;
+
+  // Cached 3x3 rotation matrix mapping Pigeon-frame vectors into robot-frame (+X fwd, +Y left, +Z
+  // up) vectors. Defaults to identity (flat mount, arrow forward).
+  private double r00 = 1.0;
+  private double r01 = 0.0;
+  private double r02 = 0.0;
+  private double r10 = 0.0;
+  private double r11 = 1.0;
+  private double r12 = 0.0;
+  private double r20 = 0.0;
+  private double r21 = 0.0;
+  private double r22 = 1.0;
 
   /**
-   * Constructs an OverPigeon on the default CAN bus.
+   * Constructs an OverPigeon on the default CAN bus and reads its stored {@link MountPoseConfigs}.
    *
    * @param deviceId the CAN id of the Pigeon
    */
@@ -47,7 +70,7 @@ public class OverPigeon extends Pigeon2 {
   }
 
   /**
-   * Constructs an OverPigeon.
+   * Constructs an OverPigeon and reads its stored {@link MountPoseConfigs} from the device.
    *
    * @param deviceId the CAN id of the Pigeon
    * @param canbus the CAN bus the Pigeon lives on
@@ -59,23 +82,114 @@ public class OverPigeon extends Pigeon2 {
 
     accelerationXSignal = getAccelerationX(false);
     accelerationYSignal = getAccelerationY(false);
+    accelerationZSignal = getAccelerationZ(false);
     gravityVectorXSignal = getGravityVectorX(false);
     gravityVectorYSignal = getGravityVectorY(false);
+    gravityVectorZSignal = getGravityVectorZ(false);
     angularVelocityZWorldSignal = getAngularVelocityZWorld(false);
+    linearAccelSignals =
+        new BaseStatusSignal[] {
+          accelerationXSignal,
+          accelerationYSignal,
+          accelerationZSignal,
+          gravityVectorXSignal,
+          gravityVectorYSignal,
+          gravityVectorZSignal
+        };
 
     // On CAN 2.0 these default to 10 Hz, which is too slow to catch wheel slip or collisions.
     BaseStatusSignal.setUpdateFrequencyForAll(
         kDefaultMotionSignalHz,
         accelerationXSignal,
         accelerationYSignal,
+        accelerationZSignal,
         gravityVectorXSignal,
         gravityVectorYSignal,
+        gravityVectorZSignal,
         angularVelocityZWorldSignal);
+
+    refreshMountPose();
+  }
+
+  /**
+   * Constructs an OverPigeon, applies the given {@link Pigeon2Configuration}, and caches its {@link
+   * MountPoseConfigs} for robot-frame acceleration rotation.
+   *
+   * @param deviceId the CAN id of the Pigeon
+   * @param canbus the CAN bus the Pigeon lives on
+   * @param config configuration to apply to the Pigeon
+   */
+  public OverPigeon(int deviceId, CANBus canbus, Pigeon2Configuration config) {
+    this(deviceId, canbus);
+    Objects.requireNonNull(config, "config");
+    getConfigurator().apply(config);
+    setCachedMountPose(config.MountPose);
   }
 
   /** Raises the disconnection alert when the device stops responding. */
   public void updateConnectionAlert() {
     isConnectedAlert.set(!isConnected());
+  }
+
+  /**
+   * Reads {@link MountPoseConfigs} from the Pigeon 2 over CAN and updates the cached
+   * Pigeon-to-robot rotation matrix.
+   *
+   * <p>Called automatically during construction. Call again at initialization only if robot code
+   * writes a new {@link MountPoseConfigs} directly through {@code getConfigurator().apply(...)}
+   * after constructing this {@link OverPigeon}; do not call from a periodic loop.
+   *
+   * @return {@code true} if the config read succeeded; {@code false} if the device did not respond
+   */
+  public final boolean refreshMountPose() {
+    MountPoseConfigs mountPose = new MountPoseConfigs();
+    StatusCode status = getConfigurator().refresh(mountPose);
+    if (status.isOK()) {
+      setCachedMountPose(mountPose);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Updates the cached Pigeon-to-robot rotation matrix from the given {@link MountPoseConfigs}
+   * without performing a CAN read.
+   *
+   * @param mountPose mount pose configuration
+   */
+  public final void setCachedMountPose(MountPoseConfigs mountPose) {
+    Rotation3d rot = mountPoseToRobotRotation(Objects.requireNonNull(mountPose, "mountPose"));
+    Translation3d ex = new Translation3d(1.0, 0.0, 0.0).rotateBy(rot);
+    Translation3d ey = new Translation3d(0.0, 1.0, 0.0).rotateBy(rot);
+    Translation3d ez = new Translation3d(0.0, 0.0, 1.0).rotateBy(rot);
+    r00 = ex.getX();
+    r10 = ex.getY();
+    r20 = ex.getZ();
+    r01 = ey.getX();
+    r11 = ey.getY();
+    r21 = ey.getZ();
+    r02 = ez.getX();
+    r12 = ez.getY();
+    r22 = ez.getZ();
+  }
+
+  /**
+   * Builds the {@link Rotation3d} that rotates a vector measured in the Pigeon 2's case axes into
+   * the robot's coordinate frame (+X forward, +Y left, +Z up) for a given {@link MountPoseConfigs}.
+   *
+   * <p>Matches Phoenix Tuner X's Mount Calibration conventions ({@code MountPoseYaw}: 0 = arrow
+   * forward, -90 = arrow left, +90 = arrow right; {@code MountPosePitch}: +90 = X-up; {@code
+   * MountPoseRoll}: 180 = upside-down).
+   *
+   * @param mountPose Pigeon 2 mount pose configuration
+   * @return rotation mapping Pigeon-frame vectors to robot-frame vectors
+   */
+  public static Rotation3d mountPoseToRobotRotation(MountPoseConfigs mountPose) {
+    Objects.requireNonNull(mountPose, "mountPose");
+    return new Rotation3d(
+        Units.degreesToRadians(mountPose.MountPoseRoll),
+        Units.degreesToRadians(-mountPose.MountPosePitch),
+        Units.degreesToRadians(-mountPose.MountPoseYaw));
   }
 
   /**
@@ -92,44 +206,120 @@ public class OverPigeon extends Pigeon2 {
   }
 
   /**
-   * Refreshes and returns the gravity-compensated forward (+X) linear acceleration in the robot
-   * frame, in meters per second squared.
+   * Subtracts the 3D gravity vector from raw Pigeon acceleration (all in {@code g}) and rotates the
+   * resulting linear acceleration from Pigeon case axes into the robot coordinate frame (+X
+   * forward, +Y left, +Z up), in meters per second squared.
+   *
+   * @param accelXGs raw Pigeon X acceleration, in {@code g}
+   * @param accelYGs raw Pigeon Y acceleration, in {@code g}
+   * @param accelZGs raw Pigeon Z acceleration, in {@code g}
+   * @param gravityXGs Pigeon X gravity-vector component, in {@code g}
+   * @param gravityYGs Pigeon Y gravity-vector component, in {@code g}
+   * @param gravityZGs Pigeon Z gravity-vector component, in {@code g}
+   * @param mountPose Pigeon mount pose configuration
+   * @return gravity-compensated robot-frame linear acceleration, in {@code m/s^2}
+   */
+  public static Translation3d toRobotLinearAccelerationMetersPerSecondSquared(
+      double accelXGs,
+      double accelYGs,
+      double accelZGs,
+      double gravityXGs,
+      double gravityYGs,
+      double gravityZGs,
+      MountPoseConfigs mountPose) {
+    Translation3d pigeonLinear =
+        new Translation3d(
+            subtractGravityMetersPerSecondSquared(accelXGs, gravityXGs),
+            subtractGravityMetersPerSecondSquared(accelYGs, gravityYGs),
+            subtractGravityMetersPerSecondSquared(accelZGs, gravityZGs));
+    return pigeonLinear.rotateBy(mountPoseToRobotRotation(mountPose));
+  }
+
+  /**
+   * Refreshes the Pigeon accelerometer/gravity signals and returns the gravity-compensated,
+   * mount-pose-rotated forward (+X) linear acceleration in the robot frame, in meters per second
+   * squared.
    *
    * @return forward linear acceleration, in meters per second squared
    */
   public double getLinearAccelerationXMetersPerSecondSquared() {
-    BaseStatusSignal.refreshAll(accelerationXSignal, gravityVectorXSignal);
-    return subtractGravityMetersPerSecondSquared(
-        accelerationXSignal.getValueAsDouble(), gravityVectorXSignal.getValueAsDouble());
+    BaseStatusSignal.refreshAll(linearAccelSignals);
+    double lx =
+        subtractGravityMetersPerSecondSquared(
+            accelerationXSignal.getValueAsDouble(), gravityVectorXSignal.getValueAsDouble());
+    double ly =
+        subtractGravityMetersPerSecondSquared(
+            accelerationYSignal.getValueAsDouble(), gravityVectorYSignal.getValueAsDouble());
+    double lz =
+        subtractGravityMetersPerSecondSquared(
+            accelerationZSignal.getValueAsDouble(), gravityVectorZSignal.getValueAsDouble());
+    return r00 * lx + r01 * ly + r02 * lz;
   }
 
   /**
-   * Refreshes and returns the gravity-compensated leftward (+Y) linear acceleration in the robot
-   * frame, in meters per second squared.
+   * Refreshes the Pigeon accelerometer/gravity signals and returns the gravity-compensated,
+   * mount-pose-rotated leftward (+Y) linear acceleration in the robot frame, in meters per second
+   * squared.
    *
    * @return leftward linear acceleration, in meters per second squared
    */
   public double getLinearAccelerationYMetersPerSecondSquared() {
-    BaseStatusSignal.refreshAll(accelerationYSignal, gravityVectorYSignal);
-    return subtractGravityMetersPerSecondSquared(
-        accelerationYSignal.getValueAsDouble(), gravityVectorYSignal.getValueAsDouble());
+    BaseStatusSignal.refreshAll(linearAccelSignals);
+    double lx =
+        subtractGravityMetersPerSecondSquared(
+            accelerationXSignal.getValueAsDouble(), gravityVectorXSignal.getValueAsDouble());
+    double ly =
+        subtractGravityMetersPerSecondSquared(
+            accelerationYSignal.getValueAsDouble(), gravityVectorYSignal.getValueAsDouble());
+    double lz =
+        subtractGravityMetersPerSecondSquared(
+            accelerationZSignal.getValueAsDouble(), gravityVectorZSignal.getValueAsDouble());
+    return r10 * lx + r11 * ly + r12 * lz;
   }
 
   /**
-   * Refreshes all four accelerometer/gravity signals in one batch and returns the
-   * gravity-compensated planar linear acceleration in the robot frame, in meters per second
-   * squared.
+   * Refreshes all six accelerometer/gravity signals in one batch and returns the
+   * gravity-compensated, mount-pose-rotated planar linear acceleration in the robot frame, in
+   * meters per second squared.
    *
    * @return robot-frame linear acceleration {@code (ax, ay)}, in meters per second squared
    */
   public Translation2d getLinearAccelerationMetersPerSecondSquared() {
-    BaseStatusSignal.refreshAll(
-        accelerationXSignal, accelerationYSignal, gravityVectorXSignal, gravityVectorYSignal);
-    return new Translation2d(
+    BaseStatusSignal.refreshAll(linearAccelSignals);
+    double lx =
         subtractGravityMetersPerSecondSquared(
-            accelerationXSignal.getValueAsDouble(), gravityVectorXSignal.getValueAsDouble()),
+            accelerationXSignal.getValueAsDouble(), gravityVectorXSignal.getValueAsDouble());
+    double ly =
         subtractGravityMetersPerSecondSquared(
-            accelerationYSignal.getValueAsDouble(), gravityVectorYSignal.getValueAsDouble()));
+            accelerationYSignal.getValueAsDouble(), gravityVectorYSignal.getValueAsDouble());
+    double lz =
+        subtractGravityMetersPerSecondSquared(
+            accelerationZSignal.getValueAsDouble(), gravityVectorZSignal.getValueAsDouble());
+    return new Translation2d(r00 * lx + r01 * ly + r02 * lz, r10 * lx + r11 * ly + r12 * lz);
+  }
+
+  /**
+   * Refreshes all six accelerometer/gravity signals in one batch and returns the full 3D
+   * gravity-compensated, mount-pose-rotated linear acceleration in the robot frame, in meters per
+   * second squared.
+   *
+   * @return robot-frame 3D linear acceleration {@code (ax, ay, az)}, in meters per second squared
+   */
+  public Translation3d getLinearAcceleration3dMetersPerSecondSquared() {
+    BaseStatusSignal.refreshAll(linearAccelSignals);
+    double lx =
+        subtractGravityMetersPerSecondSquared(
+            accelerationXSignal.getValueAsDouble(), gravityVectorXSignal.getValueAsDouble());
+    double ly =
+        subtractGravityMetersPerSecondSquared(
+            accelerationYSignal.getValueAsDouble(), gravityVectorYSignal.getValueAsDouble());
+    double lz =
+        subtractGravityMetersPerSecondSquared(
+            accelerationZSignal.getValueAsDouble(), gravityVectorZSignal.getValueAsDouble());
+    return new Translation3d(
+        r00 * lx + r01 * ly + r02 * lz,
+        r10 * lx + r11 * ly + r12 * lz,
+        r20 * lx + r21 * ly + r22 * lz);
   }
 
   /**

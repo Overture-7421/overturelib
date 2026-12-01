@@ -52,10 +52,14 @@ protected double getMeasuredAccelerationYMetersPerSecondSquared() {
 }
 ```
 
-Make sure `Pigeon2Configuration.MountPose` is set if the Pigeon 2 is not mounted flat with
-`+X` forward and `+Z` up. If you leave the acceleration hooks un-overridden, the chassis
-still runs (wheels + gyro + vision) and prints a one-time warning that slip detection is
-inactive.
+Make sure `Pigeon2Configuration.MountPose` is calibrated (in Phoenix Tuner X or passed to
+`OverPigeon`) whenever the Pigeon 2 is not mounted flat with `+X` forward and `+Z` up.
+`OverPigeon` reads `MountPoseConfigs` on construction, subtracts the 3D gravity vector, and
+rotates the resulting linear acceleration from the Pigeon's case axes into robot `+X`
+forward / `+Y` left automatically (if you write a new `MountPose` after constructing
+`OverPigeon`, call `pigeon.refreshMountPose()`). If you leave the acceleration hooks
+un-overridden, the chassis still runs (wheels + gyro + vision) and prints a one-time
+warning that slip detection is inactive.
 
 ### Estimator telemetry
 
