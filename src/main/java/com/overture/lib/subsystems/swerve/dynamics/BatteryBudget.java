@@ -77,7 +77,7 @@ public final class BatteryBudget {
     double rawBudgetA = Math.clamp(iDrv + headroomA, minBudgetA, maxBudgetA);
 
     // Asymmetric smoothing: drop quickly on voltage sag, recover smoothly once voltage stabilizes.
-    double alpha = rawBudgetA < filteredBudgetA ? 0.35 : 0.12;
+    double alpha = rawBudgetA < filteredBudgetA ? 0.65 : 0.10;
     filteredBudgetA += alpha * (rawBudgetA - filteredBudgetA);
     return filteredBudgetA;
   }

@@ -67,18 +67,23 @@ public final class SwerveChassisConfig {
       if (m.DriveMotorConfig.Slot0.kV == 0.0) {
         m.DriveMotorConfig.Slot0.kV = derivedKV;
       }
-      if (m.DriveMotorConfig.Slot0.kP == 0.0) {
-        m.DriveMotorConfig.Slot0.kP = 0.3;
+      if (m.DriveMotorConfig.Slot0.kS == 0.0) {
+        m.DriveMotorConfig.Slot0.kS = 0.2;
       }
-      // Seed torque-current velocity defaults in Slot1 when untouched (amps per wheel rps),
-      // matching VelocityVoltage's natural back-EMF stiffness (kV / R_motor).
+      if (m.DriveMotorConfig.Slot0.kP == 0.0) {
+        m.DriveMotorConfig.Slot0.kP = 0.6;
+      }
+      // Seed torque-current velocity defaults in Slot1 when untouched (amps per wheel rps).
+      // Half the raw back-EMF slope (0.5 * kV / R_motor) gives crisp tracking without locking up
+      // lightly loaded inside wheels during hard braking/cornering.
       if (m.DriveMotorConfig.Slot1.kP == 0.0 && m.DriveMotorConfig.Slot1.kS == 0.0) {
         double motorROhms =
             Math.max(
                 0.01,
                 profile.driveMotor().nominalVoltage
                     / Math.max(1.0, profile.driveMotor().stallCurrent));
-        m.DriveMotorConfig.Slot1.kP = Math.clamp(derivedKV / motorROhms, 20.0, 45.0);
+        m.DriveMotorConfig.Slot1.kP = Math.clamp(0.75 * derivedKV / motorROhms, 18.0, 28.0);
+        m.DriveMotorConfig.Slot1.kV = 0.5;
         m.DriveMotorConfig.Slot1.kS = 2.0;
       }
     }
@@ -123,9 +128,9 @@ public final class SwerveChassisConfig {
     private SlipAwarePoseEstimator.Config estimatorConfig = new SlipAwarePoseEstimator.Config();
     private HeadingController headingController;
     private DynamicsMode dynamicsMode = DynamicsMode.TRACTION_AND_ONLINE;
-    private double batteryVoltageFloorV = 8.8;
-    private double minDrivetrainBudgetAmps = 70.0;
-    private double maxDrivetrainBudgetAmps = 160.0;
+    private double batteryVoltageFloorV = 9.4;
+    private double minDrivetrainBudgetAmps = 55.0;
+    private double maxDrivetrainBudgetAmps = 115.0;
 
     public Builder canBus(String name) {
       this.canBus = new CANBus(name);

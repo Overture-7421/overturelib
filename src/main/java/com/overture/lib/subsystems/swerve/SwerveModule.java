@@ -8,6 +8,7 @@ import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.controls.PositionVoltage;
+import com.ctre.phoenix6.controls.TorqueCurrentFOC;
 import com.ctre.phoenix6.controls.VelocityTorqueCurrentFOC;
 import com.ctre.phoenix6.controls.VelocityVoltage;
 import com.ctre.phoenix6.controls.VoltageOut;
@@ -57,6 +58,7 @@ public class SwerveModule {
   private final VelocityVoltage driveVelocityVoltage = new VelocityVoltage(0);
   private final VelocityTorqueCurrentFOC driveVelocityTorqueCurrent =
       new VelocityTorqueCurrentFOC(0);
+  private final TorqueCurrentFOC driveTorqueCurrent = new TorqueCurrentFOC(0);
   private final VoltageOut driveVoltageOut = new VoltageOut(0);
   private final VoltageOut turnVoltageOut = new VoltageOut(0);
 
@@ -91,7 +93,7 @@ public class SwerveModule {
     driveVelocitySignal = driveMotor.getVelocity(false);
     driveVoltageSignal = driveMotor.getMotorVoltage(false);
     driveFeedForwardSignal = driveMotor.getClosedLoopFeedForward(false);
-    driveStatorCurrentSignal = driveMotor.getStatorCurrent(false);
+    driveStatorCurrentSignal = driveMotor.getTorqueCurrent(false);
     driveSupplyCurrentSignal = driveMotor.getSupplyCurrent(false);
     turnAngleSignal = canCoder.getAbsolutePosition(false);
 
@@ -142,14 +144,74 @@ public class SwerveModule {
     return driveSupplyCurrentSignal.getValueAsDouble();
   }
 
+  public boolean isUsingTorqueCurrentControl() {
+    return useTorqueCurrentControl;
+  }
+
+  public double getWheelCircumferenceMeters() {
+    return wheelCircumferenceMeters;
+  }
+
   /**
-   * Commands the module with physics-derived velocity, acceleration, and torque-current
+   * Optimizes and cosine-scales a setpoint state against this module's live azimuth. Returns the
+   * conditioned state; check {@link #wasAngleFlipped(Rotation2d, Rotation2d)} for feedforward sign.
+   */
+  public SwerveModuleVelocity conditionTargetState(SwerveModuleVelocity state) {
+    SwerveModuleVelocity cmd = new SwerveModuleVelocity(state.velocity, state.angle);
+    cmd = cmd.optimize(latestState.angle);
+    cmd = cmd.cosineScale(latestState.angle);
+    return cmd;
+  }
+
+  public static boolean wasAngleFlipped(Rotation2d originalAngle, Rotation2d optimizedAngle) {
+    return Math.abs(optimizedAngle.minus(originalAngle).getRadians()) > Math.PI / 2.0;
+  }
+
+  /**
+   * Commands the module with direct grip- and battery-clamped {@link TorqueCurrentFOC} stator
+   * current plus an anti-overspeed duty-cycle ceiling (so bump-lifted wheels cannot run away).
+   */
+  public void setDirectTorqueCurrentState(
+      SwerveModuleVelocity conditionedTarget,
+      double statorCurrentAmps,
+      double maxAbsDutyCycle,
+      boolean brakeOverride) {
+    targetState = conditionedTarget;
+
+    double azimuthErrorDeg =
+        Math.abs(conditionedTarget.angle.minus(latestState.angle).getDegrees());
+    if (azimuthErrorDeg <= config.TurnDeadbandDegrees
+        && Math.abs(conditionedTarget.velocity) < 0.05) {
+      turnMotor.setControl(turnVoltageOut.withOutput(0.0));
+    } else {
+      turnMotor.setControl(
+          turnVoltage
+              .withPosition(conditionedTarget.angle.getRotations())
+              .withEnableFOC(config.useFOCTurn)
+              .withSlot(0));
+    }
+
+    if (brakeOverride && Math.abs(conditionedTarget.velocity) < 0.02) {
+      driveMotor.setControl(
+          driveVelocityTorqueCurrent.withVelocity(0.0).withFeedForward(0.0).withSlot(1));
+    } else {
+      driveMotor.setControl(
+          driveTorqueCurrent
+              .withOutput(statorCurrentAmps)
+              .withMaxAbsDutyCycle(Math.clamp(maxAbsDutyCycle, 0.25, 1.0))
+              .withOverrideCoastDurNeutral(false));
+    }
+  }
+
+  /**
+   * Commands the module with physics-derived velocity, acceleration, voltage, and torque-current
    * feedforward.
    */
   public void setState(
       SwerveModuleVelocity state,
       double feedforwardAccelMps2,
       double feedforwardStatorAmps,
+      double feedforwardVolts,
       boolean brakeOverride) {
     SwerveModuleVelocity cmd = new SwerveModuleVelocity(state.velocity, state.angle);
     Rotation2d originalAngle = cmd.angle;
@@ -186,6 +248,7 @@ public class SwerveModule {
           driveVelocityVoltage
               .withVelocity(wheelRps)
               .withAcceleration(wheelAccelRps2)
+              .withFeedForward(sign * feedforwardVolts)
               .withEnableFOC(config.useFOCDrive)
               .withOverrideBrakeDurNeutral(brakeOverride)
               .withSlot(0));
