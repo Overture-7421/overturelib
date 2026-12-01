@@ -17,7 +17,7 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * to catch symmetric 4-wheel slip.
  */
 public final class GripEstimator {
-  private static final double kMinMu = 0.55;
+  private static final double kMinMu = 0.85;
   private static final double kMaxMu = 1.45;
   private static final double kMinNormalLoadN = 40.0;
   private static final double kMinWheelSpeedMps = 0.35;
@@ -26,6 +26,7 @@ public final class GripEstimator {
   private double estimatedMu;
   private final double[] wheelGripScale = {1.0, 1.0, 1.0, 1.0};
   private final boolean[] wheelSlipping = {false, false, false, false};
+  private final int[] wheelSlipStreak = {0, 0, 0, 0};
 
   public GripEstimator(ChassisProfile profile) {
     this.profile = profile;
@@ -82,19 +83,24 @@ public final class GripEstimator {
 
       if (slipping) {
         anySlip = true;
+        wheelSlipStreak[i]++;
         // Immediate TCS trim on the slipping wheel
-        wheelGripScale[i] = Math.max(0.70, wheelGripScale[i] - 1.5 * dt);
-        // Only lower carpet mu on genuine wheelspin (wheel faster than chassis under real torque),
-        // never when a bump or game piece briefly slows a wheel down.
-        if (wheelSpinningUp && loadN > kMinNormalLoadN && wheelForceN > 0.45 * loadN) {
+        wheelGripScale[i] = Math.max(0.75, wheelGripScale[i] - 1.2 * dt);
+        // Only lower carpet mu on sustained wheelspin (>= 3 loops) under real torque,
+        // never on a 1-loop bump or game-piece hit.
+        if (wheelSpinningUp
+            && wheelSlipStreak[i] >= 3
+            && loadN > kMinNormalLoadN
+            && wheelForceN > 0.55 * loadN) {
           double observedMu = Math.clamp(wheelForceN / loadN, kMinMu, kMaxMu);
           if (observedMu < estimatedMu) {
-            estimatedMu += 0.06 * (observedMu - estimatedMu);
+            estimatedMu += 0.05 * (observedMu - estimatedMu);
           }
         }
       } else {
+        wheelSlipStreak[i] = 0;
         // Smooth recovery back to 1.0 once wheel regains traction
-        wheelGripScale[i] = Math.min(1.0, wheelGripScale[i] + 2.0 * dt);
+        wheelGripScale[i] = Math.min(1.0, wheelGripScale[i] + 2.5 * dt);
         if (loadN > kMinNormalLoadN && wheelForceN > 20.0) {
           maxCleanUtil = Math.max(maxCleanUtil, wheelForceN / loadN);
         }

@@ -512,9 +512,36 @@ public class SwerveChassis extends SubsystemBase {
     double[] gripScale =
         dynamicsMode == DynamicsMode.TRACTION_AND_ONLINE ? gripEstimator.getWheelGripScale() : null;
 
+    // Anchor setpoint velocity gently toward measured speeds if an external disturbance (bump,
+    // wall, defense) slows the robot so the open-loop setpoint never drifts out of phase.
+    double vErr =
+        Math.hypot(
+            currentSetpoint.chassisSpeeds.vx - currentSpeeds.vx,
+            currentSetpoint.chassisSpeeds.vy - currentSpeeds.vy);
+    SwerveSetpoint seedSetpoint = currentSetpoint;
+    if (vErr > 0.6) {
+      double blend = Math.min(0.5, (vErr - 0.6) * 0.4);
+      ChassisVelocities anchored =
+          new ChassisVelocities(
+              currentSetpoint.chassisSpeeds.vx
+                  + blend * (currentSpeeds.vx - currentSetpoint.chassisSpeeds.vx),
+              currentSetpoint.chassisSpeeds.vy
+                  + blend * (currentSpeeds.vy - currentSetpoint.chassisSpeeds.vy),
+              currentSetpoint.chassisSpeeds.omega
+                  + blend * (currentSpeeds.omega - currentSetpoint.chassisSpeeds.omega));
+      seedSetpoint =
+          new SwerveSetpoint(
+              anchored,
+              currentSetpoint.moduleStates,
+              currentSetpoint.wheelFeedforwardNewtons,
+              currentSetpoint.wheelFeedforwardAccelMps2,
+              currentSetpoint.wheelNormalLoadsN,
+              currentSetpoint.estimatedDrivetrainSupplyCurrentA);
+    }
+
     currentSetpoint =
         setpointGenerator.generate(
-            currentSetpoint, desired, state.dtSeconds(), battV, mu, budgetA, gripScale);
+            seedSetpoint, desired, state.dtSeconds(), battV, mu, budgetA, gripScale);
     return currentSetpoint;
   }
 

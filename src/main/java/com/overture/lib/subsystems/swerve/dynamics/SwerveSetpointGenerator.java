@@ -160,9 +160,15 @@ public final class SwerveSetpointGenerator {
         boolean accelerating = (fLong * wheelVel) >= 0.0;
         double fMotor = profile.maxMotorForceNewtons(wheelVel, battV, accelerating);
 
-        double fLimit = Math.min(fGrip, fMotor);
-        if (fMag > fLimit + kEps && fMag > kEps) {
-          tightestWheelScale = Math.min(tightestWheelScale, fLimit / fMag);
+        // Friction circle bounds total planar tire force; motor torque/back-EMF bounds only the
+        // longitudinal component along the wheel's rolling axis (lateral cornering comes from the
+        // tire contact patch, not the drive motor).
+        if (fMag > fGrip + kEps && fMag > kEps) {
+          tightestWheelScale = Math.min(tightestWheelScale, fGrip / fMag);
+        }
+        double fLongAbs = Math.abs(fLong);
+        if (fLongAbs > fMotor + kEps && fLongAbs > kEps) {
+          tightestWheelScale = Math.min(tightestWheelScale, fMotor / fLongAbs);
         }
         totalSupplyA += profile.estimateSupplyCurrentAmps(fLong, wheelVel, battV);
       }
