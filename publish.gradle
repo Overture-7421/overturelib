@@ -10,7 +10,7 @@ def templateVendorFile = "OvertureLib.json"
 
 def outputVendorFile = "OutputFile.json"
 
-def pubVersion = '0.0.0'
+def pubVersion = project.findProperty('pubVersion') ?: '0.0.0'
 
 def outputsFolder = file("$buildDir/outputs")
 
