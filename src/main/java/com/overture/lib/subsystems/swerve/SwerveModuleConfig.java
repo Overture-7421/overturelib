@@ -15,13 +15,13 @@ import com.overture.lib.sensors.CanCoderConfig;
 
 /** Configuration bundle for a {@link SwerveModule}. */
 public class SwerveModuleConfig {
-  /** Drive motor closed-loop control strategy. */
+  /** Drive motor closed-loop control strategy (identical in teleop and autonomous). */
   public enum DriveControlMode {
     /**
      * Uses {@code VelocityTorqueCurrentFOC} when {@link #useFOCDrive} is enabled (direct wheel
      * force / current feedforward) and falls back to {@code VelocityVoltage} otherwise.
      */
-    AUTO_TORQUE_CURRENT_FOC,
+    PREFER_TORQUE_CURRENT_FOC,
     /** Always uses {@code VelocityVoltage} (with optional FOC flag) + acceleration feedforward. */
     VELOCITY_VOLTAGE,
     /** Always uses {@code VelocityTorqueCurrentFOC} (requires Phoenix Pro). */
@@ -38,9 +38,9 @@ public class SwerveModuleConfig {
   public TalonFXConfiguration DriveMotorConfig = driveInit();
 
   /**
-   * Drive closed-loop control mode. Defaults to {@link DriveControlMode#AUTO_TORQUE_CURRENT_FOC}.
+   * Drive closed-loop control mode. Defaults to {@link DriveControlMode#PREFER_TORQUE_CURRENT_FOC}.
    */
-  public DriveControlMode driveControlMode = DriveControlMode.AUTO_TORQUE_CURRENT_FOC;
+  public DriveControlMode driveControlMode = DriveControlMode.PREFER_TORQUE_CURRENT_FOC;
 
   /** Configuration of the turn motor. */
   public TalonFXConfiguration TurnMotorConfig = turnInit();

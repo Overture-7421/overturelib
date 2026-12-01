@@ -68,7 +68,7 @@ public class SwerveModule {
     this.wheelCircumferenceMeters = Math.PI * this.config.WheelDiameter;
     this.useTorqueCurrentControl =
         this.config.driveControlMode == DriveControlMode.VELOCITY_TORQUE_CURRENT_FOC
-            || (this.config.driveControlMode == DriveControlMode.AUTO_TORQUE_CURRENT_FOC
+            || (this.config.driveControlMode == DriveControlMode.PREFER_TORQUE_CURRENT_FOC
                 && this.config.useFOCDrive);
 
     this.config.TurnMotorConfig.ClosedLoopGeneral.withContinuousWrap(true);
