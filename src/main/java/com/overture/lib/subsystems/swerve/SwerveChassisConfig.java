@@ -70,11 +70,10 @@ public final class SwerveChassisConfig {
       if (m.DriveMotorConfig.Slot0.kP == 0.0) {
         m.DriveMotorConfig.Slot0.kP = 0.3;
       }
-      // Seed torque-current velocity defaults in Slot1 matching VelocityVoltage's natural back-EMF
-      // disturbance rejection (~25 A per wheel rps) so the robot climbs field bumps without rolling back.
+      // Seed torque-current velocity defaults in Slot1 when untouched (amps per wheel rps).
       if (m.DriveMotorConfig.Slot1.kP == 0.0 && m.DriveMotorConfig.Slot1.kS == 0.0) {
-        m.DriveMotorConfig.Slot1.kP = 25.0;
-        m.DriveMotorConfig.Slot1.kS = 3.0;
+        m.DriveMotorConfig.Slot1.kP = 12.0;
+        m.DriveMotorConfig.Slot1.kS = 2.0;
       }
     }
 
