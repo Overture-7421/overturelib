@@ -88,11 +88,9 @@ public final class SwerveSetpointGenerator {
     double reqAy = (target.vy - prevVy) / dt;
     double reqAlpha = (target.omega - prevOmega) / dt;
 
-    // Seed initial scale from the global friction & anti-tip ceilings so step commands (e.g. 0 ->
-    // 4 m/s in 20 ms = 200 m/s^2) never ask the load-transfer solver for unphysical wheel lift.
-    double scale = 1.0;
-    double lastStepFactor = 1.0;
-    double reqLinAccel = Math.hypot(reqAx, reqAy);
+    // Bound initial trial linear and angular accelerations independently to physical ceilings so a
+    // sharp heading step (e.g. +3 rad/s in 20 ms = 150 rad/s^2) never explodes reqTau and starves
+    // linear path tracking.
     double maxPhysicalLinearAccel = mu * ChassisProfile.kGravityMps2;
     double halfSpan = minWheelSpan(com);
     if (com.getZ() > 1e-3 && halfSpan > 1e-3) {
@@ -100,12 +98,23 @@ public final class SwerveSetpointGenerator {
           ChassisProfile.kGravityMps2 * (halfSpan / com.getZ()) * (1.0 - kMinTipLoadFraction);
       maxPhysicalLinearAccel = Math.min(maxPhysicalLinearAccel, antiTipAccel);
     }
+    double reqLinAccel = Math.hypot(reqAx, reqAy);
     if (reqLinAccel > maxPhysicalLinearAccel && reqLinAccel > kEps) {
-      scale = maxPhysicalLinearAccel / reqLinAccel;
+      double linClamp = maxPhysicalLinearAccel / reqLinAccel;
+      reqAx *= linClamp;
+      reqAy *= linClamp;
     }
+    double avgRadius = averageWheelRadius();
+    double maxPhysicalAlpha =
+        (profile.massKg() * maxPhysicalLinearAccel * avgRadius) / Math.max(0.5, profile.moiKgM2());
+    // Reserve at least 65% of the friction budget for translation when translating and turning.
+    double alphaCap = reqLinAccel > 1.0 ? 0.55 * maxPhysicalAlpha : maxPhysicalAlpha;
+    reqAlpha = Math.clamp(reqAlpha, -alphaCap, alphaCap);
 
     // 2-pass fixed point: pass 1 evaluates weight transfer & limits at trial accel; pass 2
     // refines with the scaled accel so load transfer and force allocation are self-consistent.
+    double scale = 1.0;
+    double lastStepFactor = 1.0;
     double[] loads = prev.wheelNormalLoadsN;
     double[] wheelFx = new double[4];
     double[] wheelFy = new double[4];
@@ -244,6 +253,15 @@ public final class SwerveSetpointGenerator {
    * <p>Heavily loaded wheels carry a larger share of both translation and rotation forces, matching
    * their larger friction circle mu * N_i and preventing light wheels from breaking loose.
    */
+  private double averageWheelRadius() {
+    double sum = 0.0;
+    for (int i = 0; i < 4; i++) {
+      Translation2d loc = profile.moduleLocation(i);
+      sum += Math.hypot(loc.getX(), loc.getY());
+    }
+    return sum * 0.25;
+  }
+
   private double minWheelSpan(Translation3d com) {
     double minX = Double.POSITIVE_INFINITY;
     double maxX = Double.NEGATIVE_INFINITY;
