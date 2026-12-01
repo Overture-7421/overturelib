@@ -37,7 +37,11 @@ public class OverTalonFX extends TalonFX {
 
     String busLabel = (bus != null && !bus.getName().isEmpty()) ? ("@" + bus.getName()) : "";
     isConnectedAlert =
-        new Alert("Devices", "Motor " + id + busLabel + " is not connected", Alert.Level.HIGH);
+        new Alert(
+            "Devices",
+            "Motor-" + id + busLabel,
+            "Motor " + id + busLabel + " is not connected",
+            Alert.Level.HIGH);
   }
 
   /**

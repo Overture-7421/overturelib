@@ -33,7 +33,10 @@ public class OverXboxController extends CommandXboxController {
     this.triggerDeadzone = triggerDeadzone;
     this.isConnectedAlert =
         new Alert(
-            "Controllers", "Xbox Controller " + port + " is not connected", Alert.Level.MEDIUM);
+            "Controllers",
+            "XboxController-" + port,
+            "Xbox Controller " + port + " is not connected",
+            Alert.Level.MEDIUM);
   }
 
   /**

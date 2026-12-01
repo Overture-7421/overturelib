@@ -80,7 +80,10 @@ public class OverPigeon extends Pigeon2 {
     String busLabel = (canbus != null && !canbus.getName().isEmpty()) ? ("@" + canbus.getName()) : "";
     isConnectedAlert =
         new Alert(
-            "Devices", "Pigeon " + deviceId + busLabel + " is not connected", Alert.Level.MEDIUM);
+            "Devices",
+            "Pigeon-" + deviceId + busLabel,
+            "Pigeon " + deviceId + busLabel + " is not connected",
+            Alert.Level.MEDIUM);
 
     accelerationXSignal = getAccelerationX(false);
     accelerationYSignal = getAccelerationY(false);

@@ -35,6 +35,7 @@ public class OverCANCoder extends CANcoder {
     isConnectedAlert =
         new Alert(
             "Devices",
+            "CANCoder-" + config.CanCoderId + busLabel,
             "CANCoder " + config.CanCoderId + busLabel + " is not connected",
             Alert.Level.MEDIUM);
   }

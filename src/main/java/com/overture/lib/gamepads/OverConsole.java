@@ -28,7 +28,11 @@ public class OverConsole {
   public OverConsole(int port) {
     hid = new CommandGenericHID(port);
     isConnectedAlert =
-        new Alert("Controllers", "Console " + port + " is not connected", Alert.Level.MEDIUM);
+        new Alert(
+            "Controllers",
+            "Console-" + port,
+            "Console " + port + " is not connected",
+            Alert.Level.MEDIUM);
   }
 
   /**
