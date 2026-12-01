@@ -1,213 +1,214 @@
 name: Publish New Release
 
 on:
-  workflow_dispatch:
-    inputs:
-      version:
-        type: string
-        description: The full version string, i.e. 2027.0.0-alpha-1 or 2027.1.1
-        required: true
-      prerelease:
-        type: boolean
-        description: Is this a pre-release?
-        required: true
-        default: false
+    workflow_dispatch:
+        inputs:
+            version:
+                type: string
+                description: The full version string, i.e. 2027.0.0-alpha-1 or 2027.1.1
+                required: true
+            prerelease:
+                type: boolean
+                description: Is this a pre-release?
+                required: true
+                default: false
 
 jobs:
-  # The version string is typed by hand into the dispatch form and is substituted
-  # into publish.gradle, the maven coordinates, the vendordep JSON and the git tag.
-  # A malformed value used to sail through every one of those and only fail at the
-  # very last step, after the broken artifact was already public on Pages.
-  # Fail in five seconds instead.
-  validate-version:
-    name: "Validate Version"
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Check version format
-        env:
-          VERSION: ${{ github.event.inputs.version }}
-        run: |
-          if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]{4}\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)*$'; then
-            echo "::error::Invalid version '$VERSION'. Expected 2027.1.0 or 2027.0.0-alpha-1 (no spaces)."
-            exit 1
-          fi
-          echo "Version '$VERSION' looks well-formed."
+    # The version string is typed by hand into the dispatch form and is substituted
+    # into publish.gradle, the maven coordinates, the vendordep JSON and the git tag.
+    # A malformed value used to sail through every one of those and only fail at the
+    # very last step, after the broken artifact was already public on Pages.
+    # Fail in five seconds instead.
+    validate-version:
+        name: "Validate Version"
+        runs-on: ubuntu-24.04
+        steps:
+            - name: Check version format
+              env:
+                  VERSION: ${{ github.event.inputs.version }}
+              run: |
+                  if ! printf '%s' "$VERSION" | grep -Eq '^[0-9]{4}\.[0-9]+\.[0-9]+(-[A-Za-z0-9.]+)*$'; then
+                    echo "::error::Invalid version '$VERSION'. Expected 2027.1.0 or 2027.0.0-alpha-1 (no spaces)."
+                    exit 1
+                  fi
+                  echo "Version '$VERSION' looks well-formed."
 
-  build-java:
-    needs: [validate-version]
-    name: "Build - Java"
-    runs-on: ubuntu-24.04
-    container: wpilib/systemcore-cross-debian:trixie
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
-          fetch-depth: 0
+    build-java:
+        needs: [validate-version]
+        name: "Build - Java"
+        runs-on: ubuntu-24.04
+        container: wpilib/systemcore-cross-debian:trixie
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  submodules: true
+                  fetch-depth: 0
 
-      - name: Grant execute permission for gradlew
-        run: chmod +x gradlew
+            - name: Grant execute permission for gradlew
+              run: chmod +x gradlew
 
-      - name: Fetch all history and metadata
-        run: |
-          git config --global --add safe.directory /__w/${{ github.event.repository.name }}/${{ github.event.repository.name }}
+            - name: Fetch all history and metadata
+              run: |
+                  git config --global --add safe.directory /__w/${{ github.event.repository.name }}/${{ github.event.repository.name }}
 
-      - name: Set version
-        run: sed -i "s/0.0.0/${{ github.event.inputs.version }}/g" publish.gradle
+            - name: Set version
+              run: sed -i "s/0.0.0/${{ github.event.inputs.version }}/g" publish.gradle
 
-      - name: Ensure spotless is applied
-        run: ./gradlew spotlessApply
+            - name: Ensure spotless is applied
+              run: ./gradlew spotlessApply
 
-      - name: Build with Gradle
-        run: ./gradlew build -PreleaseMode
+            - name: Build with Gradle
+              run: ./gradlew build -PreleaseMode
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: Java
-          path: build/allOutputs
+            - name: Upload artifact
+              uses: actions/upload-artifact@v7
+              with:
+                  name: Java
+                  path: build/allOutputs
 
-  combine:
-    name: Combine
-    needs: [build-java]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          repository: wpilibsuite/build-tools
+    combine:
+        name: Combine
+        needs: [build-java]
+        runs-on: ubuntu-24.04
+        steps:
+            - uses: actions/checkout@v7
+              with:
+                  repository: wpilibsuite/build-tools
 
-      # One merged directory instead of one per artifact, which is the layout the
-      # combiner expects. Replaces a `rsync --delete` flatten step whose source
-      # globbed a subdirectory of its own destination: rsync deleted the source
-      # mid-transfer and exited 23.
-      - uses: actions/download-artifact@v8
-        with:
-          path: combiner/products/build/allOutputs
-          merge-multiple: true
+            # One merged directory instead of one per artifact, which is the layout the
+            # combiner expects. Replaces a `rsync --delete` flatten step whose source
+            # globbed a subdirectory of its own destination: rsync deleted the source
+            # mid-transfer and exited 23.
+            - uses: actions/download-artifact@v8
+              with:
+                  path: combiner/products/build/allOutputs
+                  merge-multiple: true
 
-      - uses: actions/setup-java@v6
-        with:
-          distribution: 'temurin'
-          java-version: 25
+            - uses: actions/setup-java@v6
+              with:
+                  distribution: "temurin"
+                  java-version: 25
 
-      - name: Combine
-        run: ./gradlew publish -Pthirdparty
-        working-directory: combiner
+            - name: Combine
+              run: ./gradlew publish -Pthirdparty
+              working-directory: combiner
 
-      - uses: actions/upload-artifact@v7
-        with:
-          name: OvertureLib-${{ github.event.inputs.version }}
-          path: ~/releases/
+            - uses: actions/upload-artifact@v7
+              with:
+                  name: OvertureLib-${{ github.event.inputs.version }}
+                  path: ~/releases/
 
-      - uses: actions/checkout@v7
-        with:
-          submodules: true
+            - uses: actions/checkout@v7
+              with:
+                  submodules: true
 
-      - name: Set Filename
-        if : ${{ github.event.inputs.prerelease == 'true' }}
-        run: sed -i "s/OutputFile.json/OvertureLib-Beta.json/g" publish.gradle
-        working-directory: ./
+            - name: Set Filename
+              if: ${{ github.event.inputs.prerelease == 'true' }}
+              run: sed -i "s/OutputFile.json/OvertureLib-Beta.json/g" publish.gradle
+              working-directory: ./
 
-      - name: Set Filename
-        if : ${{ github.event.inputs.prerelease == 'false' }}
-        run: sed -i "s/OutputFile.json/OvertureLib.json/g" publish.gradle
-        working-directory: ./
+            - name: Set Filename
+              if: ${{ github.event.inputs.prerelease == 'false' }}
+              run: sed -i "s/OutputFile.json/OvertureLib.json/g" publish.gradle
+              working-directory: ./
 
-      - name: Set version
-        run: sed -i "s/0.0.0/${{ github.event.inputs.version }}/g" publish.gradle
+            - name: Set version
+              run: sed -i "s/0.0.0/${{ github.event.inputs.version }}/g" publish.gradle
 
-      - name: Create Output File
-        run: ./gradlew vendordepJson
+            - name: Create Output File
+              run: ./gradlew vendordepJson
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v7
-        with:
-          name: OvertureLib.json
-          path: build/repos/
+            - name: Upload artifact
+              uses: actions/upload-artifact@v7
+              with:
+                  name: OvertureLib.json
+                  path: build/repos/
 
-  upload:
-    name: Upload to GitHub
-    needs: [combine]
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Clone Pages
-        run: |
-          git clone https://github.com/Overture-7421/overture-7421.github.io.git
+    upload:
+        name: Upload to GitHub
+        needs: [combine]
+        runs-on: ubuntu-24.04
+        steps:
+            - name: Clone Pages
+              run: |
+                  git clone https://github.com/Overture-7421/overture-7421.github.io.git
 
-      - name : Set up git
-        run: |
-          cd overture-7421.github.io
-          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git config --global user.name "github-actions[bot]"
+            - name: Set up git
+              run: |
+                  cd overture-7421.github.io
+                  git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+                  git config --global user.name "github-actions[bot]"
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: OvertureLib-${{ github.event.inputs.version }}
-          path: ~/releases/
+            - uses: actions/download-artifact@v8
+              with:
+                  name: OvertureLib-${{ github.event.inputs.version }}
+                  path: ~/releases/
 
-      - name: Copy artifacts
-        run: cp -r ~/releases/maven/development/com overture-7421.github.io/overturelib/repo/
+            - name: Copy artifacts
+              run: cp -r ~/releases/maven/development/com overture-7421.github.io/overturelib/repo/
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: OvertureLib.json
-          path: ~/overturelib
+            - uses: actions/download-artifact@v8
+              with:
+                  name: OvertureLib.json
+                  path: ~/overturelib
 
-      - name: Update json
-        if : ${{ github.event.inputs.prerelease == 'false' }}
-        run: |
-          cp -r ~/overturelib overture-7421.github.io/
+            - name: Update json
+              if: ${{ github.event.inputs.prerelease == 'false' }}
+              run: |
+                  cp -r ~/overturelib overture-7421.github.io/
 
-      - name: Update json beta
-        if : ${{ github.event.inputs.prerelease == 'true' }}
-        run: |
-          cp -r ~/overturelib overture-7421.github.io/
+            - name: Update json beta
+              if: ${{ github.event.inputs.prerelease == 'true' }}
+              run: |
+                  cp -r ~/overturelib overture-7421.github.io/
 
-      - name: Commit
-        run: |
-          cd overture-7421.github.io
-          git add .
-          git commit -m "Upgrade to ${{ github.event.inputs.version }}"
-      
-      - name: Push changes
-        uses: ad-m/github-push-action@v1.3.0
-        with:
-          repository: overture-7421/overture-7421.github.io
-          github_token: ${{ secrets.ACCESS_TOKEN }}
-          directory: overture-7421.github.io
-  
-  publish-relase:
-    name: Publish Release
-    needs: [upload]
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Download artifacts
-        uses: actions/download-artifact@v8
-        with:
-          name: OvertureLib-${{ github.event.inputs.version }}
+            - name: Commit
+              run: |
+                  cd overture-7421.github.io
+                  git add .
+                  git commit -m "Upgrade to ${{ github.event.inputs.version }}"
 
-      - name: Zip artifacts
-        run: zip -r OvertureLib-${{ github.event.inputs.version }}.zip maven/development/com/overture/lib
-        
-      - name: Create Release
-        if: github.event.inputs.prerelease == 'false'
-        uses: softprops/action-gh-release@v3
-        with:
-          name: OvertureLib ${{ github.event.inputs.version }}
-          files: OvertureLib-${{ github.event.inputs.version }}.zip
-          tag_name: ${{ github.event.inputs.version }}
-          generate_release_notes: true
-          prerelease: false
-          make_latest: true
-        
-      - name: Create Pre-Release
-        if: github.event.inputs.prerelease == 'true'
-        uses: softprops/action-gh-release@v3
-        with:
-          name: OvertureLib ${{ github.event.inputs.version }}
-          files: OvertureLib-${{ github.event.inputs.version }}.zip
-          tag_name: ${{ github.event.inputs.version }}
-          generate_release_notes: true
-          prerelease: true
-          make_latest: false
+            - name: Push changes
+              uses: ad-m/github-push-action@v1.3.0
+              with:
+                  repository: overture-7421/overture-7421.github.io
+                  github_token: ${{ secrets.ACCESS_TOKEN }}
+                  directory: overture-7421.github.io
 
+    publish-relase:
+        name: Publish Release
+        needs: [upload]
+        runs-on: ubuntu-24.04
+        steps:
+            - name: Download artifacts
+              uses: actions/download-artifact@v8
+              with:
+                  name: OvertureLib-${{ github.event.inputs.version }}
+
+            - name: Zip artifacts
+              run: zip -r OvertureLib-${{ github.event.inputs.version }}.zip maven/development/com/overture/lib
+
+            - name: Create Release
+              if: github.event.inputs.prerelease == 'false'
+              uses: softprops/action-gh-release@v3
+              with:
+                  name: OvertureLib ${{ github.event.inputs.version }}
+                  files: OvertureLib-${{ github.event.inputs.version }}.zip
+                  tag_name: ${{ github.event.inputs.version }}
+                  target_commitish: ${{ github.sha }}
+                  generate_release_notes: true
+                  prerelease: false
+                  make_latest: true
+
+            - name: Create Pre-Release
+              if: github.event.inputs.prerelease == 'true'
+              uses: softprops/action-gh-release@v3
+              with:
+                  name: OvertureLib ${{ github.event.inputs.version }}
+                  files: OvertureLib-${{ github.event.inputs.version }}.zip
+                  tag_name: ${{ github.event.inputs.version }}
+                  target_commitish: ${{ github.sha }}
+                  generate_release_notes: true
+                  prerelease: true
+                  make_latest: false
 
