@@ -77,7 +77,8 @@ public class OverPigeon extends Pigeon2 {
   public OverPigeon(int deviceId, CANBus canbus) {
     super(deviceId, canbus);
 
-    String busLabel = (canbus != null && !canbus.getName().isEmpty()) ? ("@" + canbus.getName()) : "";
+    String busLabel =
+        (canbus != null && !canbus.getName().isEmpty()) ? ("@" + canbus.getName()) : "";
     isConnectedAlert =
         new Alert(
             "Devices",

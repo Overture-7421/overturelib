@@ -21,7 +21,7 @@ public final class ChassisProfile {
   /** Standard gravity in meters per second squared. */
   public static final double kGravityMps2 = 9.80665;
 
-  /** Neutral starting tire-carpet coefficient of friction before online grip adaptation. */
+  /** Neutral starting tire-carpet coefficient of friction before online adaptation. */
   public static final double kDefaultCoF = 1.0;
 
   /** Default drivetrain mechanical efficiency (gearbox + bearings). */

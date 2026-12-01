@@ -67,10 +67,9 @@ public final class SwerveSetpointGenerator {
     double mu = Math.clamp(currentCoF, 0.3, 1.8);
     Translation3d com = profile.currentCenterOfMass();
 
-    // First saturate desired speeds to achievable wheel free speed at current battery voltage.
-    double maxSpeed =
-        profile.maxModuleSpeedMetersPerSec()
-            * Math.min(1.0, battV / profile.driveMotor().nominalVoltage);
+    // First saturate desired speeds to mechanical wheel free speed (back-EMF at live battery
+    // voltage is enforced physically by maxMotorForceNewtons below).
+    double maxSpeed = profile.maxModuleSpeedMetersPerSec();
     ChassisVelocities target = desaturateChassisSpeeds(desiredSpeeds, maxSpeed);
 
     // Express the previous setpoint's velocity in the CURRENT robot frame (which rotated by
@@ -107,68 +106,61 @@ public final class SwerveSetpointGenerator {
     double avgRadius = averageWheelRadius();
     double maxPhysicalAlpha =
         (profile.massKg() * maxPhysicalLinearAccel * avgRadius) / Math.max(0.5, profile.moiKgM2());
-    // Reserve at least 65% of the friction budget for translation when translating and turning.
-    double alphaCap = reqLinAccel > 1.0 ? 0.55 * maxPhysicalAlpha : maxPhysicalAlpha;
-    reqAlpha = Math.clamp(reqAlpha, -alphaCap, alphaCap);
+    reqAlpha = Math.clamp(reqAlpha, -maxPhysicalAlpha, maxPhysicalAlpha);
 
     // 2-pass fixed point: pass 1 evaluates weight transfer & limits at trial accel; pass 2
     // refines with the scaled accel so load transfer and force allocation are self-consistent.
-    double scale = 1.0;
-    double lastStepFactor = 1.0;
+    // Translation has priority: linear (ax, ay) gets up to the full tire friction circle, and
+    // angular acceleration alpha is independently trimmed if combined wrench would exceed grip.
+    double linScale = 1.0;
+    double angScale = 1.0;
     double[] loads = prev.wheelNormalLoadsN;
     double[] wheelFx = new double[4];
     double[] wheelFy = new double[4];
-    double estSupplyA = 0.0;
 
     for (int pass = 0; pass < 2; pass++) {
-      double ax = reqAx * scale;
-      double ay = reqAy * scale;
-      double alpha = reqAlpha * scale;
+      double ax = reqAx * linScale;
+      double ay = reqAy * linScale;
+      double alpha = reqAlpha * angScale;
 
       loads = WeightTransferModel.computeNormalLoads(profile, com, ax, ay);
 
-      // Anti-tip margin: if any wheel is near lifting, pull acceleration back proportionally.
+      // Anti-tip margin: if any wheel is near lifting, pull linear acceleration back
+      // proportionally.
       double minFrac = WeightTransferModel.minLoadFraction(loads, profile.massKg());
       if (minFrac < kMinTipLoadFraction && (Math.hypot(ax, ay) > 0.5)) {
         double tipScale = Math.max(0.25, 1.0 - (kMinTipLoadFraction - minFrac));
-        scale *= tipScale;
-        ax = reqAx * scale;
-        ay = reqAy * scale;
-        alpha = reqAlpha * scale;
+        linScale *= tipScale;
+        ax = reqAx * linScale;
+        ay = reqAy * linScale;
         loads = WeightTransferModel.computeNormalLoads(profile, com, ax, ay);
       }
 
-      // Allocate total required planar wrench (m*ax, m*ay, Iz*alpha) across
-      // the 4 wheels weighted proportionally to each wheel's normal load N_i.
+      // First check linear-only wrench against friction & motor limits so yaw torque never starves
+      // linear path tracking.
       double reqFx = profile.massKg() * ax;
       double reqFy = profile.massKg() * ay;
       double reqTau = profile.moiKgM2() * alpha;
-      allocateWrenchByNormalLoad(loads, reqFx, reqFy, reqTau, wheelFx, wheelFy);
+      allocateWrenchByNormalLoad(loads, reqFx, reqFy, 0.0, wheelFx, wheelFy);
 
-      // Compute tightest per-wheel friction + motor-envelope scale factor.
-      double tightestWheelScale = 1.0;
+      double linLimitFactor = 1.0;
       double totalSupplyA = 0.0;
       for (int i = 0; i < 4; i++) {
         double gripTrim = perWheelGripScale != null ? perWheelGripScale[i] : 1.0;
         double fGrip = mu * loads[i] * gripTrim;
         double fMag = Math.hypot(wheelFx[i], wheelFy[i]);
-
-        // Project wheel force onto current wheel heading to distinguish accelerating vs braking.
         Rotation2d heading = prev.moduleStates[i].angle;
         double fLong = wheelFx[i] * heading.getCos() + wheelFy[i] * heading.getSin();
         double wheelVel = prev.moduleStates[i].velocity;
         boolean accelerating = (fLong * wheelVel) >= 0.0;
         double fMotor = profile.maxMotorForceNewtons(wheelVel, battV, accelerating);
 
-        // Friction circle bounds total planar tire force; motor torque/back-EMF bounds only the
-        // longitudinal component along the wheel's rolling axis (lateral cornering comes from the
-        // tire contact patch, not the drive motor).
         if (fMag > fGrip + kEps && fMag > kEps) {
-          tightestWheelScale = Math.min(tightestWheelScale, fGrip / fMag);
+          linLimitFactor = Math.min(linLimitFactor, fGrip / fMag);
         }
         double fLongAbs = Math.abs(fLong);
         if (fLongAbs > fMotor + kEps && fLongAbs > kEps) {
-          tightestWheelScale = Math.min(tightestWheelScale, fMotor / fLongAbs);
+          linLimitFactor = Math.min(linLimitFactor, fMotor / fLongAbs);
         }
         totalSupplyA += profile.estimateSupplyCurrentAmps(fLong, wheelVel, battV);
       }
@@ -176,28 +168,56 @@ public final class SwerveSetpointGenerator {
       // Battery supply current budget: only throttles positive accelerating power draw.
       double batteryScale = 1.0;
       if (Double.isFinite(supplyCurrentBudgetA) && totalSupplyA > supplyCurrentBudgetA + kEps) {
-        // Only apply battery budget when the requested step is actually adding kinetic energy.
         double powerDot = prevVx * reqAx + prevVy * reqAy + 0.25 * prevOmega * reqAlpha;
         if (powerDot >= -0.05) {
-          batteryScale = Math.clamp(supplyCurrentBudgetA / totalSupplyA, 0.15, 1.0);
+          batteryScale = Math.clamp(supplyCurrentBudgetA / totalSupplyA, 0.25, 1.0);
         }
       }
 
-      double stepFactor = Math.min(tightestWheelScale, batteryScale);
-      lastStepFactor = stepFactor;
-      scale = Math.clamp(scale * stepFactor, 0.0, 1.0);
-      estSupplyA = totalSupplyA * stepFactor;
-      if (stepFactor > 0.995) {
+      double stepFactor = Math.min(linLimitFactor, batteryScale);
+      linScale = Math.clamp(linScale * stepFactor, 0.0, 1.0);
+
+      // Now allocate combined (scaled linear + angular) wrench and trim ONLY angScale if needed.
+      allocateWrenchByNormalLoad(
+          loads,
+          profile.massKg() * reqAx * linScale,
+          profile.massKg() * reqAy * linScale,
+          reqTau,
+          wheelFx,
+          wheelFy);
+      double angLimitFactor = 1.0;
+      for (int i = 0; i < 4; i++) {
+        double gripTrim = perWheelGripScale != null ? perWheelGripScale[i] : 1.0;
+        double fGrip = mu * loads[i] * gripTrim;
+        double fMag = Math.hypot(wheelFx[i], wheelFy[i]);
+        if (fMag > fGrip + kEps && fMag > kEps) {
+          angLimitFactor = Math.min(angLimitFactor, Math.max(0.25, fGrip / fMag));
+        }
+      }
+      angScale = Math.clamp(angScale * angLimitFactor, 0.0, 1.0);
+      if (stepFactor > 0.995 && angLimitFactor > 0.995) {
         break;
       }
     }
 
+    // Recompute exact final normal loads and per-wheel wrench at the converged (linScale, angScale)
+    // so feedforward forces are self-consistent and never double-scaled.
+    double finalAx = reqAx * linScale;
+    double finalAy = reqAy * linScale;
+    double finalAlpha = reqAlpha * angScale;
+    loads = WeightTransferModel.computeNormalLoads(profile, com, finalAx, finalAy);
+    allocateWrenchByNormalLoad(
+        loads,
+        profile.massKg() * finalAx,
+        profile.massKg() * finalAy,
+        profile.moiKgM2() * finalAlpha,
+        wheelFx,
+        wheelFy);
+
     // Build the feasible chassis velocity and corresponding module states.
     ChassisVelocities nextChassis =
         new ChassisVelocities(
-            prevVx + reqAx * scale * dt,
-            prevVy + reqAy * scale * dt,
-            prevOmega + reqAlpha * scale * dt);
+            prevVx + finalAx * dt, prevVy + finalAy * dt, prevOmega + finalAlpha * dt);
     SwerveModuleVelocity[] nextModules =
         kinematics.toSwerveModuleVelocities(nextChassis.discretize(dt));
     SwerveDriveKinematics.desaturateWheelVelocities(nextModules, maxSpeed);
@@ -215,10 +235,8 @@ public final class SwerveSetpointGenerator {
       }
 
       // Compute exact longitudinal feedforward force & acceleration along the wheel's rolling axis.
-      // wheelFx/Fy already reflect the trial `scale` entering the last pass; only apply the final
-      // pass's `lastStepFactor` so feedforward is never double-scaled by `scale`.
       Rotation2d ang = nextModules[i].angle;
-      double fLong = (wheelFx[i] * ang.getCos() + wheelFy[i] * ang.getSin()) * lastStepFactor;
+      double fLong = wheelFx[i] * ang.getCos() + wheelFy[i] * ang.getSin();
       ffNewtons[i] = fLong;
       ffAccelMps2[i] = (nextModules[i].velocity - prev.moduleStates[i].velocity) / dt;
       finalSupplyA += profile.estimateSupplyCurrentAmps(fLong, nextModules[i].velocity, battV);

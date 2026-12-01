@@ -17,7 +17,7 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * to catch symmetric 4-wheel slip.
  */
 public final class GripEstimator {
-  private static final double kMinMu = 0.85;
+  private static final double kMinMu = 0.55;
   private static final double kMaxMu = 1.45;
   private static final double kMinNormalLoadN = 40.0;
   private static final double kMinWheelSpeedMps = 0.35;

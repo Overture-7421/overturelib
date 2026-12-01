@@ -26,8 +26,7 @@ public class Chassis extends SwerveChassis {
             .canBus("OverCANivore")
             .pigeonId(13)
             .moduleGeometryMeters(Units.inchesToMeters(22.25), Units.inchesToMeters(21.75))
-            .drivetrain(
-                DCMotor.getKrakenX60Foc(1), 7.03, 287.0 / 11.0, Units.inchesToMeters(4.0))
+            .drivetrain(DCMotor.getKrakenX60Foc(1), 7.03, 287.0 / 11.0, Units.inchesToMeters(4.0))
             .massKg(68.04)
             .centerOfMass(new Translation3d(0.0, 0.0, 0.20))
             .currentLimitsAmps(80.0, 60.0)

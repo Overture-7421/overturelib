@@ -74,7 +74,8 @@ class NoisySensorsStressTest {
       double bgLoad = 50.0 + 15.0 * rng.nextGaussian();
       double trueDriveI = Math.max(0.0, sp.estimatedDrivetrainSupplyCurrentA);
       double noisyBattV =
-          Math.clamp(trueVoc - (bgLoad + trueDriveI) * trueR + 0.15 * rng.nextGaussian(), 7.0, 13.0);
+          Math.clamp(
+              trueVoc - (bgLoad + trueDriveI) * trueR + 0.15 * rng.nextGaussian(), 7.0, 13.0);
       double noisyDriveI = Math.max(0.0, trueDriveI + 2.5 * rng.nextGaussian());
 
       double budgetA = battery.update(noisyBattV, noisyDriveI);
@@ -144,7 +145,8 @@ class NoisySensorsStressTest {
       new SwerveModulePosition()
     };
     SlipAwarePoseEstimator est =
-        new SlipAwarePoseEstimator(kin, Rotation2d.ZERO, positions, new Pose2d(2.0, 4.0, Rotation2d.ZERO));
+        new SlipAwarePoseEstimator(
+            kin, Rotation2d.ZERO, positions, new Pose2d(2.0, 4.0, Rotation2d.ZERO));
 
     double dt = 0.02;
     double trueX = 2.0;
@@ -156,14 +158,18 @@ class NoisySensorsStressTest {
     for (int step = 1; step <= 200; step++) {
       double t = step * dt;
       double prevVx = trueVx;
-      trueVx = (step < 80) ? Math.min(3.0, step * 0.06) : (step < 140 ? 3.0 : Math.max(0.0, 3.0 - (step - 140) * 0.08));
+      trueVx =
+          (step < 80)
+              ? Math.min(3.0, step * 0.06)
+              : (step < 140 ? 3.0 : Math.max(0.0, 3.0 - (step - 140) * 0.08));
       double trueAx = (trueVx - prevVx) / dt;
       trueX += trueVx * dt;
 
       // Wheel odometry with small jitter
       for (int i = 0; i < 4; i++) {
         double dist = positions[i].distance + trueVx * dt + 0.002 * rng.nextGaussian();
-        positions[i] = new SwerveModulePosition(dist, Rotation2d.fromDegrees(0.4 * rng.nextGaussian()));
+        positions[i] =
+            new SwerveModulePosition(dist, Rotation2d.fromDegrees(0.4 * rng.nextGaussian()));
       }
       Rotation2d noisyGyro = Rotation2d.fromDegrees(0.15 * rng.nextGaussian());
       // Noisy IMU accel: 0.45 m/s^2 vibration + 0.2 m/s^2 bias
