@@ -101,26 +101,33 @@ public final class GripEstimator {
       }
     }
 
-    // Symmetric 4-wheel slip check using IMU acceleration when available
-    if (!anySlip && Double.isFinite(imuAccelMagMps2) && imuAccelMagMps2 > 1.5) {
+    // Symmetric 4-wheel slip check using IMU acceleration (only during nearly straight-line motion
+    // so yaw-torque wheel forces cannot be mistaken for linear wheelspin).
+    if (!anySlip
+        && Math.abs(gyroOmegaRadPerSec) < 0.5
+        && Double.isFinite(imuAccelMagMps2)
+        && imuAccelMagMps2 > 2.0) {
       double imuMu = imuAccelMagMps2 / ChassisProfile.kGravityMps2;
-      double totalForceN = 0.0;
+      double sumFx = 0.0;
+      double sumFy = 0.0;
       for (int i = 0; i < 4; i++) {
-        totalForceN += Math.abs(driveStatorCurrentsA[i]) * newtonsPerAmp;
+        double f = driveStatorCurrentsA[i] * newtonsPerAmp;
+        sumFx += f * measuredStates[i].angle.getCos();
+        sumFy += f * measuredStates[i].angle.getSin();
       }
-      double expectedAccel = totalForceN / profile.massKg();
-      if (expectedAccel > imuAccelMagMps2 + 2.5 && imuMu < estimatedMu) {
-        estimatedMu += 0.06 * (Math.clamp(imuMu, kMinMu, kMaxMu) - estimatedMu);
+      double expectedAccel = Math.hypot(sumFx, sumFy) / profile.massKg();
+      if (expectedAccel > imuAccelMagMps2 + 3.0 && imuMu < estimatedMu) {
+        estimatedMu += 0.05 * (Math.clamp(imuMu, kMinMu, kMaxMu) - estimatedMu);
       } else if (imuMu > 0.70 * estimatedMu) {
         double targetMu = Math.clamp(imuMu + 0.12, kMinMu, kMaxMu);
         if (targetMu > estimatedMu) {
-          estimatedMu += 0.015 * (targetMu - estimatedMu);
+          estimatedMu += 0.02 * (targetMu - estimatedMu);
         }
       }
     } else if (!anySlip && maxCleanUtil > 0.70 * estimatedMu) {
       double targetMu = Math.clamp(maxCleanUtil + 0.10, kMinMu, kMaxMu);
       if (targetMu > estimatedMu) {
-        estimatedMu += 0.012 * (targetMu - estimatedMu);
+        estimatedMu += 0.015 * (targetMu - estimatedMu);
       }
     }
 
