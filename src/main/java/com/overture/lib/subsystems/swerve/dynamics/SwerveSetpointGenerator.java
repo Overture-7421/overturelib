@@ -206,17 +206,6 @@ public final class SwerveSetpointGenerator {
         nextModules[i] = new SwerveModuleVelocity(0.0, prev.moduleStates[i].angle);
       } else {
         nextModules[i] = nextModules[i].optimize(prev.moduleStates[i].angle);
-        // Guard azimuth slew: limit angle step per loop so drive torque doesn't fight a sideways
-        // wheel.
-        double dAngle = nextModules[i].angle.minus(prev.moduleStates[i].angle).getRadians();
-        double maxStep = profile.maxAzimuthRadPerSec() * dt;
-        if (Math.abs(dAngle) > maxStep) {
-          Rotation2d limitedAngle =
-              prev.moduleStates[i].angle.plus(new Rotation2d(Math.copySign(maxStep, dAngle)));
-          double cosAlign = Math.max(0.0, Math.cos(dAngle - Math.copySign(maxStep, dAngle)));
-          nextModules[i] =
-              new SwerveModuleVelocity(nextModules[i].velocity * cosAlign, limitedAngle);
-        }
       }
 
       // Compute exact longitudinal feedforward force & acceleration along the wheel's rolling axis.
