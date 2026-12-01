@@ -7,7 +7,6 @@ package com.overture.lib.subsystems.swerve;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.configs.CurrentLimitsConfigs;
 import com.ctre.phoenix6.configs.MotorOutputConfigs;
-import com.ctre.phoenix6.configs.OpenLoopRampsConfigs;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.configs.VoltageConfigs;
 import com.ctre.phoenix6.signals.InvertedValue;
@@ -16,17 +15,32 @@ import com.overture.lib.sensors.CanCoderConfig;
 
 /** Configuration bundle for a {@link SwerveModule}. */
 public class SwerveModuleConfig {
+  /** Drive motor closed-loop control strategy. */
+  public enum DriveControlMode {
+    /**
+     * Uses {@code VelocityTorqueCurrentFOC} when {@link #useFOCDrive} is enabled (direct wheel
+     * force / current feedforward) and falls back to {@code VelocityVoltage} otherwise.
+     */
+    AUTO_TORQUE_CURRENT_FOC,
+    /** Always uses {@code VelocityVoltage} (with optional FOC flag) + acceleration feedforward. */
+    VELOCITY_VOLTAGE,
+    /** Always uses {@code VelocityTorqueCurrentFOC} (requires Phoenix Pro). */
+    VELOCITY_TORQUE_CURRENT_FOC
+  }
+
   /**
    * Configuration of the drive motor.
    *
-   * <p>The drive gains live in its {@code Slot0}, in the Talon's own units: wheel rotations per
-   * second, because {@link SwerveModule} scales the drive sensor to the wheel by {@link
-   * #DriveGearRatio}. A gain tuned in meters per second converts by multiplying by the wheel
-   * circumference, {@code Math.PI * WheelDiameter}. kS and kV are what makes the wheel turn at all,
-   * kP corrects the speed error the Talon measures, and kA acts on the acceleration of the request,
-   * which {@link SwerveModule#setState} derives from one loop to the next.
+   * <p>Voltage velocity gains live in {@code Slot0} (volts per wheel rps). Torque-current velocity
+   * gains live in {@code Slot1} (amps per wheel rps); if left zeroed, {@link SwerveModule} seeds
+   * safe defaults automatically.
    */
   public TalonFXConfiguration DriveMotorConfig = driveInit();
+
+  /**
+   * Drive closed-loop control mode. Defaults to {@link DriveControlMode#AUTO_TORQUE_CURRENT_FOC}.
+   */
+  public DriveControlMode driveControlMode = DriveControlMode.AUTO_TORQUE_CURRENT_FOC;
 
   /** Configuration of the turn motor. */
   public TalonFXConfiguration TurnMotorConfig = turnInit();
@@ -106,6 +120,7 @@ public class SwerveModuleConfig {
     this.turnMotorId = other.turnMotorId;
     this.useFOCDrive = other.useFOCDrive;
     this.useFOCTurn = other.useFOCTurn;
+    this.driveControlMode = other.driveControlMode;
   }
 
   /**
@@ -125,9 +140,6 @@ public class SwerveModuleConfig {
                 .withSupplyCurrentLowerTime(0.5))
         .withVoltage(
             new VoltageConfigs().withPeakForwardVoltage(12.0).withPeakReverseVoltage(-12.0))
-        // Open loop only, so it softens setVoltageDrive and SysId without slowing the closed
-        // velocity loop that setState drives.
-        .withOpenLoopRamps(new OpenLoopRampsConfigs().withVoltageOpenLoopRampPeriod(0.25))
         .withMotorOutput(
             new MotorOutputConfigs()
                 .withInverted(InvertedValue.CounterClockwise_Positive)

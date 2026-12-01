@@ -8,239 +8,261 @@ import static org.wpilib.units.Units.Meters;
 import static org.wpilib.units.Units.MetersPerSecond;
 import static org.wpilib.units.Units.Volts;
 
+import com.ctre.phoenix6.BaseStatusSignal;
 import com.overture.lib.math.ChassisAccels;
 import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.math.VisionMeasurement;
 import com.overture.lib.robots.RobotConstants;
 import com.overture.lib.sensors.OverPigeon;
+import com.overture.lib.subsystems.swerve.SwerveChassisConfig.DynamicsMode;
+import com.overture.lib.subsystems.swerve.dynamics.BatteryBudget;
+import com.overture.lib.subsystems.swerve.dynamics.ChassisProfile;
+import com.overture.lib.subsystems.swerve.dynamics.GripEstimator;
+import com.overture.lib.subsystems.swerve.dynamics.SwerveSetpoint;
+import com.overture.lib.subsystems.swerve.dynamics.SwerveSetpointGenerator;
 import com.overture.lib.utils.Logging;
 import com.overture.lib.utils.UtilityFunctions;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.function.DoubleSupplier;
+import java.util.function.Supplier;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.Commands;
+import org.wpilib.command2.SubsystemBase;
 import org.wpilib.command2.sysid.SysIdRoutine;
-import org.wpilib.driverstation.DriverStationErrors;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveDriveKinematics;
+import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
+import org.wpilib.system.RobotController;
 import org.wpilib.system.Timer;
+import org.wpilib.tunable.Tunables;
 
-/** A swerve drivetrain. Concrete robots extend this and supply the modules and kinematics. */
-public abstract class SwerveChassis extends SwerveBase {
+/**
+ * Traction-, COM-, and battery-aware swerve drivetrain.
+ *
+ * <p>Configure via {@link SwerveChassisConfig}. Every control loop runs the same physical pipeline
+ * regardless of teleop or autonomous:
+ *
+ * <ol>
+ *   <li>Refresh all module and IMU sensors in a single batched CAN call per bus.
+ *   <li>Update pose, velocity, acceleration, slip, collision, online grip, and battery budget.
+ *   <li>Resolve this loop's desired speeds and self-expiring {@link SpeedModifier}s.
+ *   <li>Constrain the step through {@link SwerveSetpointGenerator} and command the four modules.
+ *   <li>Publish telemetry and device-connection alerts automatically, then clear per-loop intents.
+ * </ol>
+ */
+public class SwerveChassis extends SubsystemBase {
+  private static final Rotation2d[] kXModeAngles = {
+    Rotation2d.fromDegrees(45),
+    Rotation2d.fromDegrees(-45),
+    Rotation2d.fromDegrees(-45),
+    Rotation2d.fromDegrees(45)
+  };
+
+  private final ChassisProfile profile;
+  private final DynamicsMode dynamicsMode;
+  private final SwerveModule[] modules;
+  private final BaseStatusSignal[][] signalGroups;
+  private final OverPigeon pigeon;
+  private final AccelerationSource accelerationSource;
+  private final SwerveDriveKinematics kinematics;
+  private final SlipAwarePoseEstimator odometry;
+  private final CollisionDetector collisionDetector = new CollisionDetector(1.5, 0.25);
+  private final SwerveSetpointGenerator setpointGenerator;
+  private final GripEstimator gripEstimator;
+  private final BatteryBudget batteryBudget;
+  private final HeadingController headingController;
+
+  private final SwerveModulePosition[] modulePositions = {
+    new SwerveModulePosition(),
+    new SwerveModulePosition(),
+    new SwerveModulePosition(),
+    new SwerveModulePosition()
+  };
+  private final SwerveModuleVelocity[] moduleStates = {
+    new SwerveModuleVelocity(),
+    new SwerveModuleVelocity(),
+    new SwerveModuleVelocity(),
+    new SwerveModuleVelocity()
+  };
+  private final SwerveModuleVelocity[] targetStates = new SwerveModuleVelocity[4];
+  private final double[] driveStatorCurrents = new double[4];
+
   private Pose2d latestPose = new Pose2d();
-
-  private ChassisVelocities desiredSpeeds = new ChassisVelocities();
-  private double lastPeriodicTimestamp = Timer.getMonotonicTimestamp();
   private ChassisVelocities currentSpeeds = new ChassisVelocities();
   private ChassisVelocities lastSpeeds = new ChassisVelocities();
   private ChassisAccels currentAccels = new ChassisAccels();
+  private SwerveSetpoint currentSetpoint;
 
-  // Reused every loop for the TargetStates log, in front-left, front-right, back-left, back-right
-  // order like every other list of four.
-  private final SwerveModuleVelocity[] targetStates = new SwerveModuleVelocity[4];
+  // Per-loop intents: automatically cleared at the end of every periodic() so interrupted commands
+  // can never leave stuck velocities, X-mode, or heading locks behind.
+  private ChassisVelocities pendingSpeeds = new ChassisVelocities();
+  private boolean pendingXMode = false;
+  private final List<SpeedModifier> pendingModifiers = new ArrayList<>(4);
 
-  // Thresholds are a starting point, not a tuned value: 1.3 means the fastest
-  // module may read 30%
-  // above the slowest before anyone is accused, and below 0.3 m/s of translation
-  // there is not
-  // enough motion for the ratio to mean anything.
-  private final SkidDetector skidDetector = new SkidDetector(1.3, 0.3);
-  private SkidDetector.Result skidResult = SkidDetector.Result.none();
-
-  // 1.5 g is above what a swerve pulls on its own and below the Pigeon 2 rail at
-  // 2 g. Held for a
-  // quarter second, because a hit is over in a loop or two and nothing downstream
-  // samples that
-  // fast.
-  private final CollisionDetector collisionDetector = new CollisionDetector(1.5, 0.25);
-
-  private Optional<SpeedsHelper> speedsHelper = Optional.empty();
-  private boolean acceptingVisionMeasurements = false;
-  private boolean xModeEnabled = false;
-  private boolean warnedMissingImuAcceleration = false;
-
+  private boolean acceptingVisionMeasurements = true;
   private boolean characterizing = false;
+  private double lastPeriodicTimestamp = Timer.getMonotonicTimestamp();
+  private double lastAlertTimestamp = 0.0;
 
-  private final SysIdRoutine sysIdRoutine =
-      new SysIdRoutine(
-          new SysIdRoutine.Config(),
-          new SysIdRoutine.Mechanism(
-              driveVoltage -> sysIdVoltage(driveVoltage.in(Volts)),
-              log -> {
-                log.motor("frontRight")
-                    .voltage(Volts.of(getFrontRightModule().getVoltageDrive()))
-                    .linearPosition(Meters.of(getFrontRightModule().getPosition().distance))
-                    .linearVelocity(MetersPerSecond.of(getFrontRightModule().getState().velocity));
-                log.motor("frontLeft")
-                    .voltage(Volts.of(getFrontLeftModule().getVoltageDrive()))
-                    .linearPosition(Meters.of(getFrontLeftModule().getPosition().distance))
-                    .linearVelocity(MetersPerSecond.of(getFrontLeftModule().getState().velocity));
-                log.motor("backRight")
-                    .voltage(Volts.of(getBackRightModule().getVoltageDrive()))
-                    .linearPosition(Meters.of(getBackRightModule().getPosition().distance))
-                    .linearVelocity(MetersPerSecond.of(getBackRightModule().getState().velocity));
-                log.motor("backLeft")
-                    .voltage(Volts.of(getBackLeftModule().getVoltageDrive()))
-                    .linearPosition(Meters.of(getBackLeftModule().getPosition().distance))
-                    .linearVelocity(MetersPerSecond.of(getBackLeftModule().getState().velocity));
-              },
-              this));
+  private final SysIdRoutine sysIdRoutine;
 
-  /** Builds a swerve chassis. */
-  public SwerveChassis() {
-    super();
+  public SwerveChassis(SwerveChassisConfig config) {
+    Objects.requireNonNull(config, "config");
+    this.profile = config.profile;
+    this.dynamicsMode = config.dynamicsMode;
+    this.pigeon = config.pigeon;
+    this.accelerationSource = config.accelerationSource;
+    this.headingController = config.headingController;
+
+    this.modules =
+        new SwerveModule[] {
+          new SwerveModule(config.frontLeft),
+          new SwerveModule(config.frontRight),
+          new SwerveModule(config.backLeft),
+          new SwerveModule(config.backRight)
+        };
+    this.sysIdRoutine =
+        new SysIdRoutine(
+            new SysIdRoutine.Config(),
+            new SysIdRoutine.Mechanism(
+                volts -> sysIdVoltage(volts.in(Volts)),
+                log -> {
+                  String[] names = {"frontLeft", "frontRight", "backLeft", "backRight"};
+                  for (int i = 0; i < 4; i++) {
+                    log.motor(names[i])
+                        .voltage(Volts.of(this.modules[i].getVoltageDrive()))
+                        .linearPosition(Meters.of(this.modules[i].getPosition().distance))
+                        .linearVelocity(MetersPerSecond.of(this.modules[i].getState().velocity));
+                  }
+                },
+                this));
+    this.signalGroups = buildSignalGroups(this.modules);
+
+    this.kinematics = new SwerveDriveKinematics(profile.moduleLocations());
+    this.setpointGenerator = new SwerveSetpointGenerator(profile, kinematics);
+    this.gripEstimator = new GripEstimator(profile);
+    this.batteryBudget =
+        new BatteryBudget(
+            config.batteryVoltageFloorV,
+            config.minDrivetrainBudgetAmps,
+            config.maxDrivetrainBudgetAmps);
+
+    readSensors();
+    Rotation2d initialGyro = Objects.requireNonNullElse(getRotation2d(), Rotation2d.ZERO);
+    this.odometry =
+        new SlipAwarePoseEstimator(
+            kinematics, initialGyro, modulePositions, new Pose2d(), config.estimatorConfig);
+    Tunables.publish("/Swerve/Chassis/PoseEstimator", odometry);
+
+    Rotation2d[] initAngles = {
+      moduleStates[0].angle, moduleStates[1].angle, moduleStates[2].angle, moduleStates[3].angle
+    };
+    this.currentSetpoint = SwerveSetpoint.stationary(initAngles, profile.massKg());
   }
 
-  /** Disables the active speeds helper. */
-  public void disableSpeedHelper() {
-    speedsHelper = Optional.empty();
-  }
-
-  /**
-   * Enables a speeds helper, which rewrites the requested speeds every loop.
-   *
-   * @param speedsHelper the helper to enable
-   */
-  public void enableSpeedHelper(SpeedsHelper speedsHelper) {
-    speedsHelper.initialize();
-    this.speedsHelper = Optional.of(speedsHelper);
-  }
-
-  @Override
-  public ChassisVelocities getCurrentSpeeds() {
-    return currentSpeeds;
-  }
-
-  /**
-   * Returns the robot accelerations.
-   *
-   * @return the current accelerations
-   */
-  public ChassisAccels getCurrentAccels() {
-    return currentAccels;
-  }
-
-  /**
-   * Returns what the skid detector last saw.
-   *
-   * @return the latest skid result
-   */
-  public SkidDetector.Result getSkidResult() {
-    return skidResult;
-  }
-
-  /**
-   * Returns how fast the robot is turning, for the skid detector.
-   *
-   * <p>Defaults to the kinematics answer, which is honest but circular: it is derived from the same
-   * four modules the detector is trying to catch lying. Override it with the gyro's angular
-   * velocity, the one measurement a sliding wheel cannot corrupt, and the detector gets sharper.
-   *
-   * @return the angular velocity, in radians per second
-   */
-  protected double getAngularVelocityRadiansPerSecond() {
-    return currentSpeeds.omega;
-  }
-
-  /**
-   * Returns the gravity-compensated forward (+X) linear acceleration in the robot frame for {@link
-   * SlipAwarePoseEstimator}, in meters per second squared.
-   *
-   * <p>Returns {@link Double#NaN} by default, which causes the estimator to degrade gracefully to
-   * wheel/gyro odometry without slip detection and emit a one-time warning. Override with {@link
-   * OverPigeon#getLinearAccelerationXMetersPerSecondSquared()}:
-   *
-   * <pre>{@code
-   * @Override
-   * protected double getMeasuredAccelerationXMetersPerSecondSquared() {
-   *   return pigeon.getLinearAccelerationXMetersPerSecondSquared();
-   * }
-   * }</pre>
-   *
-   * @return forward linear acceleration in {@code m/s^2}, or {@link Double#NaN} when unavailable
-   */
-  protected double getMeasuredAccelerationXMetersPerSecondSquared() {
-    return Double.NaN;
-  }
-
-  /**
-   * Returns the gravity-compensated leftward (+Y) linear acceleration in the robot frame for {@link
-   * SlipAwarePoseEstimator}, in meters per second squared.
-   *
-   * <p>Returns {@link Double#NaN} by default. Override alongside {@link
-   * #getMeasuredAccelerationXMetersPerSecondSquared()} using {@link
-   * OverPigeon#getLinearAccelerationYMetersPerSecondSquared()}.
-   *
-   * @return leftward linear acceleration in {@code m/s^2}, or {@link Double#NaN} when unavailable
-   */
-  protected double getMeasuredAccelerationYMetersPerSecondSquared() {
-    return Double.NaN;
-  }
-
-  /**
-   * Returns how hard the robot is being accelerated in the floor plane, for the collision detector.
-   *
-   * <p>Derived automatically from {@link #getMeasuredAccelerationXMetersPerSecondSquared()} and
-   * {@link #getMeasuredAccelerationYMetersPerSecondSquared()} when overridden; otherwise zero,
-   * leaving collision detection switched off unless overridden directly.
-   *
-   * @return the acceleration magnitude, in g
-   */
-  protected double getMeasuredAccelerationGs() {
-    double ax = getMeasuredAccelerationXMetersPerSecondSquared();
-    double ay = getMeasuredAccelerationYMetersPerSecondSquared();
-    if (Double.isFinite(ax) && Double.isFinite(ay)) {
-      return Math.hypot(ax, ay) / OverPigeon.kStandardGravityMetersPerSecondSquared;
+  private static BaseStatusSignal[][] buildSignalGroups(SwerveModule[] mods) {
+    boolean oneBus = true;
+    for (int i = 1; i < mods.length; i++) {
+      oneBus &= mods[i].getCanBus().equals(mods[0].getCanBus());
     }
-    return 0.0;
+    if (oneBus) {
+      BaseStatusSignal[] all =
+          Arrays.stream(mods)
+              .flatMap(m -> Arrays.stream(m.getInputSignals()))
+              .toArray(BaseStatusSignal[]::new);
+      return new BaseStatusSignal[][] {all};
+    }
+    BaseStatusSignal[][] groups = new BaseStatusSignal[mods.length][];
+    for (int i = 0; i < mods.length; i++) {
+      groups[i] = mods[i].getInputSignals();
+    }
+    return groups;
   }
 
-  /**
-   * Returns whether the robot has been hit recently.
-   *
-   * @return whether the collision flag is raised
-   */
-  public boolean isColliding() {
-    return collisionDetector.isColliding(Timer.getMonotonicTimestamp());
-  }
+  /* ============================= Public State & Geometry API ============================= */
 
-  @Override
   public Pose2d getEstimatedPose() {
     return latestPose;
   }
 
-  @Override
-  public void resetOdometry(Pose2d initPose) {
-    odometry.resetPosition(getRotation2d(), modulesPositions, initPose);
-    // Refresh the cache getEstimatedPose() serves. Without this the estimator knows the new pose
-    // but every reader keeps seeing the old one until the next periodic(), and CommandScheduler
-    // runs subsystem periodics BEFORE it initializes commands. A path follower is handed
-    // resetPose, which lands here, as its reset consumer and getEstimatedPose as its pose
-    // supplier, so a reset-then-follow scheduled from a trigger would start the path from the
-    // pre-reset pose.
-    latestPose = odometry.getEstimatedPosition();
-  }
-
-  /**
-   * Samples the pose estimator at a past timestamp.
-   *
-   * @param timestampSeconds the FPGA timestamp to sample at
-   * @return the estimated pose at that time, empty if it is outside the estimator's buffer
-   */
   public Optional<Pose2d> getEstimatedPoseAt(double timestampSeconds) {
     return odometry.sampleAt(timestampSeconds);
   }
 
-  /**
-   * Feeds a structured AprilTag vision measurement into {@link SlipAwarePoseEstimator}, if vision
-   * measurements are currently being accepted.
-   *
-   * @param measurement the vision measurement to fuse
-   * @return {@code true} if the measurement was accepted and fused; {@code false} if ignored or
-   *     rejected by gating
-   */
+  public ChassisVelocities getCurrentSpeeds() {
+    return currentSpeeds;
+  }
+
+  public ChassisAccels getCurrentAccels() {
+    return currentAccels;
+  }
+
+  public Rotation2d getRotation2d() {
+    return pigeon.getRotation2d();
+  }
+
+  public double getMaxModuleSpeed() {
+    return profile.maxModuleSpeedMetersPerSec();
+  }
+
+  public ChassisProfile getProfile() {
+    return profile;
+  }
+
+  public boolean isColliding() {
+    return collisionDetector.isColliding(Timer.getMonotonicTimestamp());
+  }
+
+  public double getEstimatedGripMu() {
+    return gripEstimator.getEstimatedMu();
+  }
+
+  public double getEstimatedBatteryResistanceOhm() {
+    return batteryBudget.getEstimatedResistanceOhm();
+  }
+
+  public double getCurrentDrivetrainBudgetAmps() {
+    return batteryBudget.getCurrentBudgetA();
+  }
+
+  /* ============================ Pose & Vision Integration ============================ */
+
+  public void resetPose(Pose2d pose) {
+    odometry.resetPosition(getRotation2d(), modulePositions, pose);
+    latestPose = odometry.getEstimatedPosition();
+  }
+
+  public void resetOdometry(Pose2d pose) {
+    resetPose(pose);
+  }
+
+  /** Resets only the estimated heading, preserving X/Y position and latency history. */
+  public void resetHeading(double angleDegrees) {
+    odometry.resetRotation(Rotation2d.fromDegrees(angleDegrees));
+    latestPose = odometry.getEstimatedPosition();
+  }
+
+  public void resetHeading() {
+    resetHeading(0.0);
+  }
+
+  /** Evaluates alliance at command execution time (not construction time). */
+  public Command resetHeadingCommand() {
+    return Commands.runOnce(() -> resetHeading(UtilityFunctions.isRedAlliance() ? 180.0 : 0.0));
+  }
+
+  public void setAcceptingVisionMeasurements(boolean accepting) {
+    this.acceptingVisionMeasurements = accepting;
+  }
+
   public boolean addVisionMeasurement(VisionMeasurement measurement) {
     if (!acceptingVisionMeasurements) {
       return false;
@@ -252,324 +274,317 @@ public abstract class SwerveChassis extends SwerveBase {
     return fused;
   }
 
-  /**
-   * Returns the learned robot-frame mounting offset for {@code cameraId}, or {@link
-   * SlipAwarePoseEstimator.CameraOffset#ZERO} if unavailable.
-   *
-   * @param cameraId camera index
-   * @return learned camera mounting offset
-   */
   public SlipAwarePoseEstimator.CameraOffset getLearnedCameraOffset(int cameraId) {
-    return odometry == null
-        ? SlipAwarePoseEstimator.CameraOffset.ZERO
-        : odometry.getLearnedCameraOffset(cameraId);
+    return odometry.getLearnedCameraOffset(cameraId);
   }
 
-  /**
-   * Sets whether vision measurements are fused into the estimator.
-   *
-   * @param acceptingVisionMeasurements whether to accept vision measurements
-   */
-  public void setAcceptingVisionMeasurements(boolean acceptingVisionMeasurements) {
-    this.acceptingVisionMeasurements = acceptingVisionMeasurements;
-  }
+  /* ============================ Per-Loop Intent & Modifiers ============================ */
 
-  /** Sets the odometry heading to zero, keeping the translation. */
-  public void resetHeading() {
-    resetHeading(0);
-  }
-
-  /**
-   * Sets the odometry heading, keeping the translation.
-   *
-   * @param angleDegrees the desired heading, in degrees
-   */
-  public void resetHeading(double angleDegrees) {
-    Pose2d actualOdometry = getEstimatedPose();
-    Pose2d newOdometry =
-        new Pose2d(
-            actualOdometry.getX(), actualOdometry.getY(), Rotation2d.fromDegrees(angleDegrees));
-    resetOdometry(newOdometry);
-  }
-
-  public Command resetHeadingCommand() {
-    double headingDegrees = UtilityFunctions.isRedAlliance() ? 180.0 : 0.0;
-    return Commands.runOnce(() -> this.resetHeading(headingDegrees));
-  }
-
-  /**
-   * Points the wheels into an X so the robot resists being pushed.
-   *
-   * @param enabled whether X mode is engaged
-   */
-  public void setXMode(boolean enabled) {
-    if (enabled == xModeEnabled) {
-      return;
-    }
-    xModeEnabled = enabled;
-
-    // Braked through the drive requests rather than the neutral mode config. Writing the config
-    // blocked the loop on four motor acknowledgements every time X mode toggled.
-    getFrontLeftModule().setDriveBrakeOverride(enabled);
-    getFrontRightModule().setDriveBrakeOverride(enabled);
-    getBackLeftModule().setDriveBrakeOverride(enabled);
-    getBackRightModule().setDriveBrakeOverride(enabled);
-  }
-
-  @Override
+  /** Requests robot-relative speeds for this loop only (auto-clears after periodic). */
   public void setTargetSpeeds(ChassisVelocities speeds) {
-    // Copied rather than aliased. A caller usually owns one ChassisVelocities it
-    // refills every loop,
-    // and periodic() hands a speeds helper something it may rewrite in place.
-    desiredSpeeds = new ChassisVelocities(speeds.vx, speeds.vy, speeds.omega);
+    pendingSpeeds = new ChassisVelocities(speeds.vx, speeds.vy, speeds.omega);
+  }
+
+  /** Requests X-mode braking for this loop only (auto-clears after periodic). */
+  public void requestXMode() {
+    pendingXMode = true;
+  }
+
+  /** Adds a self-expiring speed modifier for this loop only. */
+  public void addSpeedModifier(SpeedModifier modifier) {
+    pendingModifiers.add(Objects.requireNonNull(modifier, "modifier"));
+  }
+
+  /** Drives field-relative from velocity suppliers (m/s, m/s, rad/s). */
+  public Command driveFieldRelative(
+      DoubleSupplier vxMps, DoubleSupplier vyMps, DoubleSupplier omegaRadPerSec) {
+    return run(() -> {
+      ChassisVelocities robotRel =
+          new ChassisVelocities(
+                  vxMps.getAsDouble(), vyMps.getAsDouble(), omegaRadPerSec.getAsDouble())
+              .toRobotRelative(getEstimatedPose().getRotation());
+      setTargetSpeeds(robotRel);
+    });
+  }
+
+  /** Holds the wheels in an X formation for as long as the command runs; auto-releases on end. */
+  public Command holdXMode() {
+    return run(this::requestXMode);
   }
 
   /**
-   * Returns how long it has been since the last periodic call, for discretizing the speeds.
-   *
-   * <p>Measured rather than taken from {@link RobotConstants#kLoopTime}, because that constant only
-   * describes reality if robot code drives the CommandScheduler at exactly that rate. A robot that
-   * leaves the scheduler on the default TimedRobot period gets half the compensation it needs, and
-   * nothing says so.
-   *
-   * @return the elapsed time, in seconds
+   * Layers heading-lock onto whatever is driving the chassis (teleop or auto path). Does not
+   * require the chassis and auto-expires the instant the command ends.
    */
-  private double getPeriodicPeriod() {
-    double now = Timer.getMonotonicTimestamp();
-    double period = now - lastPeriodicTimestamp;
-    lastPeriodicTimestamp = now;
-
-    // First call, and the gap either side of a SysId routine, land outside anything
-    // plausible. Fall
-    // back to the configured period instead of discretizing by zero, which is a
-    // silent no-op.
-    return period > 0.0 && period < 0.5 ? period : RobotConstants.kLoopTime;
+  public Command aimAt(Supplier<Rotation2d> targetHeading) {
+    return aimAt(targetHeading, () -> 0.0);
   }
 
-  private void setModuleStates(SwerveModuleVelocity[] desiredStates) {
-    getFrontLeftModule().setState(desiredStates[0]);
-    getFrontRightModule().setState(desiredStates[1]);
-    getBackLeftModule().setState(desiredStates[2]);
-    getBackRightModule().setState(desiredStates[3]);
+  /** Layers heading-lock with target angular-rate feedforward (e.g. from TargetingWhileMoving). */
+  public Command aimAt(
+      Supplier<Rotation2d> targetHeading, DoubleSupplier targetOmegaFeedforwardRadPerSec) {
+    return Commands.run(() ->
+        addSpeedModifier((desired, state) ->
+            desired.omega =
+                headingController.calculate(
+                    state.pose().getRotation(),
+                    state.measuredSpeeds().omega,
+                    targetHeading.get(),
+                    targetOmegaFeedforwardRadPerSec.getAsDouble())));
+  }
+
+  /** Layers a translation speed multiplier (e.g. slow mode); auto-expires on release. */
+  public Command scaleSpeed(double translationScale) {
+    return Commands.run(() ->
+        addSpeedModifier((desired, state) -> {
+          desired.vx *= translationScale;
+          desired.vy *= translationScale;
+        }));
   }
 
   /**
-   * Returns the SysId quasistatic command.
-   *
-   * @param direction the direction to characterize in
-   * @return the command
+   * Helper for commands (such as Launch/VisionAlign) to compute heading omega using the chassis
+   * controller.
    */
-  public Command sysIdQuadstatic(SysIdRoutine.Direction direction) {
+  public double calculateHeadingOmega(
+      ChassisState state, Rotation2d targetHeading, double targetOmegaFeedforwardRadPerSec) {
+    return headingController.calculate(
+        state.pose().getRotation(),
+        state.measuredSpeeds().omega,
+        targetHeading,
+        targetOmegaFeedforwardRadPerSec);
+  }
+
+  /* =============================== SysId Characterization =============================== */
+
+  public Command sysIdQuasistatic(SysIdRoutine.Direction direction) {
     return Commands.sequence(
             Commands.runOnce(() -> {
               characterizing = true;
-              sysIdVoltage(0);
+              sysIdVoltage(0.0);
             }),
             Commands.waitSeconds(0.5),
             sysIdRoutine.quasistatic(direction))
         .finallyDo(() -> characterizing = false);
   }
 
-  /**
-   * Returns the SysId dynamic command.
-   *
-   * @param direction the direction to characterize in
-   * @return the command
-   */
-  public Command sysIdDinamic(SysIdRoutine.Direction direction) {
+  public Command sysIdDynamic(SysIdRoutine.Direction direction) {
     return Commands.sequence(
             Commands.runOnce(() -> {
               characterizing = true;
-              sysIdVoltage(0);
+              sysIdVoltage(0.0);
             }),
             Commands.waitSeconds(0.5),
             sysIdRoutine.dynamic(direction))
         .finallyDo(() -> characterizing = false);
   }
 
-  /**
-   * Applies a raw voltage to every drive motor, used by SysId.
-   *
-   * @param voltage the voltage to apply
-   */
-  public void sysIdVoltage(double voltage) {
-    getFrontLeftModule().setVoltageDrive(voltage);
-    getFrontRightModule().setVoltageDrive(voltage);
-    getBackRightModule().setVoltageDrive(voltage);
-    getBackLeftModule().setVoltageDrive(voltage);
+  public void sysIdVoltage(double volts) {
+    for (SwerveModule m : modules) {
+      m.setVoltageDriveStraight(volts);
+    }
   }
 
-  private void updateOdometry(double periodSeconds) {
-    double now = Timer.getMonotonicTimestamp();
-    double imuAx = getMeasuredAccelerationXMetersPerSecondSquared();
-    double imuAy = getMeasuredAccelerationYMetersPerSecondSquared();
-    if ((!Double.isFinite(imuAx) || !Double.isFinite(imuAy)) && !warnedMissingImuAcceleration) {
-      warnedMissingImuAcceleration = true;
-      DriverStationErrors.reportWarning(
-          "SwerveChassis: getMeasuredAccelerationX/YMetersPerSecondSquared() not overridden; "
-              + "SlipAwarePoseEstimator is running without IMU slip detection.",
-          false);
+  /* =============================== Control Loop (Intent) =============================== */
+
+  @Override
+  public void periodic() {
+    readSensors();
+    double dt = measurePeriod();
+    ChassisState state = updateOdometry(dt);
+
+    if (!characterizing) {
+      ChassisVelocities desired = resolveIntent(state);
+      SwerveSetpoint setpoint = constrainDynamics(desired, state);
+      applySetpoint(setpoint);
     }
 
-    double accelGs =
-        (Double.isFinite(imuAx) && Double.isFinite(imuAy))
-            ? Math.hypot(imuAx, imuAy) / OverPigeon.kStandardGravityMetersPerSecondSquared
-            : getMeasuredAccelerationGs();
-    collisionDetector.update(accelGs, now);
-
-    odometry.updateWithTime(now, getRotation2d(), modulesPositions, imuAx, imuAy);
-    latestPose = odometry.getEstimatedPosition();
-    currentSpeeds = getKinematics().toChassisVelocities(modulesStates);
-
-    // Differentiated over the period actually measured. The two argument
-    // constructor assumes 20 ms,
-    // so on a robot scheduling its loop faster every reported acceleration came out
-    // scaled by the
-    // ratio -- half, at a 10 ms loop -- and TargetingWhileMoving under-corrected by
-    // the same
-    // factor.
-    currentAccels = new ChassisAccels(currentSpeeds, lastSpeeds, periodSeconds);
-
-    // Measured only, for now: nothing downstream acts on it. Watch
-    // /Swerve/Chassis/SkidRatio on a
-    // real log first, because the threshold that separates a slipping wheel from a
-    // carpet seam is
-    // a property of your carpet and your wheels, not something to guess in a
-    // library.
-    skidResult =
-        skidDetector.detect(
-            modulesStates, getKinematics().getModules(), getAngularVelocityRadiansPerSecond());
-
-    Logging.logDouble(
-        "/Swerve/Chassis/SkidRatio", skidResult.ratio, "", Logging.Destination.LOG_ONLY);
-    Logging.logBoolean(
-        "/Swerve/Chassis/Skidding", skidResult.skidding, Logging.Destination.LOG_ONLY);
-    Logging.logDouble(
-        "/Swerve/Chassis/PoseEstimator/SlipMagnitude",
-        odometry.getSlipMagnitudeMetersPerSecondSquared(),
-        "m/s^2",
-        Logging.Destination.LOG_ONLY);
-    Logging.logDouble(
-        "/Swerve/Chassis/PoseEstimator/AcceptedVisionFrames",
-        odometry.getAcceptedVisionMeasurements(),
-        "",
-        Logging.Destination.LOG_ONLY);
-    Logging.logDouble(
-        "/Swerve/Chassis/PoseEstimator/RejectedVisionFrames",
-        odometry.getRejectedVisionMeasurements(),
-        "",
-        Logging.Destination.LOG_ONLY);
-    lastSpeeds = currentSpeeds;
+    publishTelemetryAndAlerts(state.timestampSeconds());
+    clearLoopIntents();
   }
 
-  /**
-   * Publishes chassis telemetry, recorded and live.
-   *
-   * <p>Three separate sets of signals used to carry the same numbers: LinearX/Y/Angular,
-   * SpeedX/Y/Omega and the DesiredSpeeds array were all the requested speeds, spelled three ways.
-   * They are one ChassisVelocities struct now, and the measured speeds are published beside them,
-   * which is what you actually want when the robot is not going where it was asked to.
-   */
-  public void shuffleboardPeriodic() {
+  private void readSensors() {
+    for (BaseStatusSignal[] group : signalGroups) {
+      BaseStatusSignal.refreshAll(group);
+    }
+    for (int i = 0; i < 4; i++) {
+      modules[i].readInputs();
+      modulePositions[i] = modules[i].getPosition();
+      moduleStates[i] = modules[i].getState();
+      driveStatorCurrents[i] = modules[i].getDriveStatorCurrentAmps();
+    }
+  }
+
+  private double measurePeriod() {
+    double now = Timer.getMonotonicTimestamp();
+    double dt = now - lastPeriodicTimestamp;
+    lastPeriodicTimestamp = now;
+    return (dt > 0.0 && dt < 0.5) ? dt : RobotConstants.kLoopTime;
+  }
+
+  private ChassisState updateOdometry(double dt) {
+    double now = Timer.getMonotonicTimestamp();
+    Translation2d imuAccel = accelerationSource.getLinearAccelerationMetersPerSecondSquared();
+    double ax = imuAccel.getX();
+    double ay = imuAccel.getY();
+    double accelMag =
+        (Double.isFinite(ax) && Double.isFinite(ay)) ? Math.hypot(ax, ay) : Double.NaN;
+
+    if (Double.isFinite(accelMag)) {
+      collisionDetector.update(accelMag / OverPigeon.kStandardGravityMetersPerSecondSquared, now);
+    }
+
+    odometry.updateWithTime(now, getRotation2d(), modulePositions, ax, ay);
+    latestPose = odometry.getEstimatedPosition();
+    currentSpeeds = kinematics.toChassisVelocities(moduleStates);
+    currentAccels = new ChassisAccels(currentSpeeds, lastSpeeds, dt);
+    lastSpeeds = currentSpeeds;
+
+    if (dynamicsMode == DynamicsMode.TRACTION_AND_ONLINE) {
+      double gyroOmega = pigeon.getAngularVelocityZRadiansPerSecond();
+      gripEstimator.update(
+          moduleStates,
+          driveStatorCurrents,
+          currentSetpoint.wheelNormalLoadsN,
+          gyroOmega,
+          accelMag,
+          dt);
+      double totalDriveSupplyA = 0.0;
+      for (SwerveModule m : modules) {
+        totalDriveSupplyA += Math.max(0.0, m.getDriveSupplyCurrentAmps());
+      }
+      batteryBudget.update(RobotController.getBatteryVoltage(), totalDriveSupplyA);
+    }
+
+    return new ChassisState(latestPose, currentSpeeds, currentAccels, dt, now);
+  }
+
+  private ChassisVelocities resolveIntent(ChassisState state) {
+    ChassisVelocities target =
+        new ChassisVelocities(pendingSpeeds.vx, pendingSpeeds.vy, pendingSpeeds.omega);
+    for (int i = 0; i < pendingModifiers.size(); i++) {
+      pendingModifiers.get(i).apply(target, state);
+    }
+    return target;
+  }
+
+  private SwerveSetpoint constrainDynamics(ChassisVelocities desired, ChassisState state) {
+    if (pendingXMode) {
+      SwerveModuleVelocity[] xStates = new SwerveModuleVelocity[4];
+      for (int i = 0; i < 4; i++) {
+        xStates[i] = new SwerveModuleVelocity(0.0, kXModeAngles[i]);
+      }
+      currentSetpoint =
+          new SwerveSetpoint(
+              new ChassisVelocities(),
+              xStates,
+              new double[4],
+              new double[4],
+              currentSetpoint.wheelNormalLoadsN,
+              0.0);
+      return currentSetpoint;
+    }
+
+    if (dynamicsMode == DynamicsMode.LEGACY_KINEMATIC) {
+      SwerveModuleVelocity[] states =
+          kinematics.toSwerveModuleVelocities(desired.discretize(state.dtSeconds()));
+      SwerveDriveKinematics.desaturateWheelVelocities(states, getMaxModuleSpeed());
+      double[] ffAccels = new double[4];
+      for (int i = 0; i < 4; i++) {
+        ffAccels[i] =
+            (states[i].velocity - currentSetpoint.moduleStates[i].velocity) / state.dtSeconds();
+      }
+      currentSetpoint =
+          new SwerveSetpoint(
+              desired, states, new double[4], ffAccels, currentSetpoint.wheelNormalLoadsN, 0.0);
+      return currentSetpoint;
+    }
+
+    double battV = RobotController.getBatteryVoltage();
+    double mu =
+        dynamicsMode == DynamicsMode.TRACTION_AND_ONLINE
+            ? gripEstimator.getEstimatedMu()
+            : profile.defaultCoF();
+    double budgetA =
+        dynamicsMode == DynamicsMode.TRACTION_AND_ONLINE
+            ? batteryBudget.getCurrentBudgetA()
+            : Double.POSITIVE_INFINITY;
+    double[] gripScale =
+        dynamicsMode == DynamicsMode.TRACTION_AND_ONLINE ? gripEstimator.getWheelGripScale() : null;
+
+    currentSetpoint =
+        setpointGenerator.generate(
+            currentSetpoint, desired, state.dtSeconds(), battV, mu, budgetA, gripScale);
+    return currentSetpoint;
+  }
+
+  private void applySetpoint(SwerveSetpoint setpoint) {
+    double ampsPerNewton = profile.statorAmpsPerNewton();
+    for (int i = 0; i < 4; i++) {
+      double ffAmps = setpoint.wheelFeedforwardNewtons[i] * ampsPerNewton;
+      modules[i].setState(
+          setpoint.moduleStates[i], setpoint.wheelFeedforwardAccelMps2[i], ffAmps, pendingXMode);
+    }
+  }
+
+  private void publishTelemetryAndAlerts(double now) {
+    Logging.logPose("/Swerve/Chassis/Pose", latestPose, Logging.Destination.BOTH);
     Logging.logChassisSpeeds(
-        "/Swerve/Chassis/DesiredSpeeds", desiredSpeeds, Logging.Destination.BOTH);
+        "/Swerve/Chassis/DesiredSpeeds", currentSetpoint.chassisSpeeds, Logging.Destination.BOTH);
     Logging.logChassisSpeeds(
         "/Swerve/Chassis/CurrentSpeeds", currentSpeeds, Logging.Destination.BOTH);
 
     Logging.logDouble(
-        "/Swerve/Chassis/Accel/X",
-        currentAccels.axMetersPerSecondSquared,
-        "m/s^2",
+        "/Swerve/Chassis/Dynamics/EstimatedMu",
+        gripEstimator.getEstimatedMu(),
+        "",
         Logging.Destination.BOTH);
     Logging.logDouble(
-        "/Swerve/Chassis/Accel/Y",
-        currentAccels.ayMetersPerSecondSquared,
-        "m/s^2",
+        "/Swerve/Chassis/Dynamics/EstimatedBatteryR",
+        batteryBudget.getEstimatedResistanceOhm(),
+        "ohm",
         Logging.Destination.BOTH);
     Logging.logDouble(
-        "/Swerve/Chassis/Accel/Omega",
-        currentAccels.omegaRadiansPerSecondSquared,
-        "rad/s^2",
+        "/Swerve/Chassis/Dynamics/CurrentBudgetA",
+        batteryBudget.getCurrentBudgetA(),
+        "A",
         Logging.Destination.BOTH);
 
     Logging.logBoolean(
-        "/Swerve/Chassis/AcceptingVision", acceptingVisionMeasurements, Logging.Destination.BOTH);
-    if (odometry != null) {
-      Logging.logBoolean(
-          "/Swerve/Chassis/PoseEstimator/Slipping",
-          odometry.isSlipping(),
-          Logging.Destination.BOTH);
-      Logging.logDouble(
-          "/Swerve/Chassis/PoseEstimator/PositionStdDev",
-          odometry.getPositionStdDevMeters(),
-          "m",
-          Logging.Destination.BOTH);
-      Logging.logDouble(
-          "/Swerve/Chassis/PoseEstimator/HeadingStdDev",
-          odometry.getHeadingStdDevRadians(),
-          "rad",
-          Logging.Destination.BOTH);
-    }
+        "/Swerve/Chassis/PoseEstimator/Slipping", odometry.isSlipping(), Logging.Destination.BOTH);
+    Logging.logDouble(
+        "/Swerve/Chassis/PoseEstimator/PositionStdDev",
+        odometry.getPositionStdDevMeters(),
+        "m",
+        Logging.Destination.LOG_ONLY);
+    Logging.logDouble(
+        "/Swerve/Chassis/PoseEstimator/HeadingStdDev",
+        odometry.getHeadingStdDevRadians(),
+        "rad",
+        Logging.Destination.LOG_ONLY);
 
-    // The arrays of measured and target states are what AdvantageScope's swerve view consumes.
-    Logging.logModuleStates("/Swerve/Modules/States", modulesStates, Logging.Destination.BOTH);
-    targetStates[0] = getFrontLeftModule().getTargetState();
-    targetStates[1] = getFrontRightModule().getTargetState();
-    targetStates[2] = getBackLeftModule().getTargetState();
-    targetStates[3] = getBackRightModule().getTargetState();
+    Logging.logModuleStates("/Swerve/Modules/States", moduleStates, Logging.Destination.BOTH);
+    for (int i = 0; i < 4; i++) {
+      targetStates[i] = modules[i].getTargetState();
+      modules[i].logTelemetry();
+    }
     Logging.logModuleStates("/Swerve/Modules/TargetStates", targetStates, Logging.Destination.BOTH);
     Logging.logModulePositions(
-        "/Swerve/Modules/Positions", modulesPositions, Logging.Destination.LOG_ONLY);
+        "/Swerve/Modules/Positions", modulePositions, Logging.Destination.LOG_ONLY);
 
-    getFrontLeftModule().shuffleboardPeriodic();
-    getFrontRightModule().shuffleboardPeriodic();
-    getBackRightModule().shuffleboardPeriodic();
-    getBackLeftModule().shuffleboardPeriodic();
+    // Poll hardware connection alerts at 2 Hz instead of every 20 ms loop.
+    if (now - lastAlertTimestamp >= 0.5) {
+      lastAlertTimestamp = now;
+      pigeon.updateConnectionAlert();
+      for (SwerveModule m : modules) {
+        m.updateConnectionAlerts();
+      }
+    }
   }
 
-  @Override
-  public void periodic() {
-    if (!configuredChassis) {
-      throw new IllegalStateException("Have not called SwerveBase.configureSwerveBase!!!");
-    }
-
-    updateModuleInputs();
-
-    if (characterizing) {
-      return;
-    }
-
-    double periodSeconds = getPeriodicPeriod();
-
-    ChassisVelocities targetSpeeds =
-        new ChassisVelocities(desiredSpeeds.vx, desiredSpeeds.vy, desiredSpeeds.omega);
-    speedsHelper.ifPresent(helper -> helper.alterSpeed(targetSpeeds));
-
-    modulesPositions[0] = getFrontLeftModule().getPosition();
-    modulesPositions[1] = getFrontRightModule().getPosition();
-    modulesPositions[2] = getBackLeftModule().getPosition();
-    modulesPositions[3] = getBackRightModule().getPosition();
-
-    modulesStates[0] = getFrontLeftModule().getState();
-    modulesStates[1] = getFrontRightModule().getState();
-    modulesStates[2] = getBackLeftModule().getState();
-    modulesStates[3] = getBackRightModule().getState();
-
-    SwerveModuleVelocity[] desiredStates =
-        getKinematics().toSwerveModuleVelocities(targetSpeeds.discretize(periodSeconds));
-    SwerveDriveKinematics.desaturateWheelVelocities(desiredStates, getMaxModuleSpeed());
-
-    if (xModeEnabled) {
-      desiredStates[0] = new SwerveModuleVelocity(0, Rotation2d.fromDegrees(45));
-      desiredStates[1] = new SwerveModuleVelocity(0, Rotation2d.fromDegrees(-45));
-      desiredStates[2] = new SwerveModuleVelocity(0, Rotation2d.fromDegrees(-45));
-      desiredStates[3] = new SwerveModuleVelocity(0, Rotation2d.fromDegrees(45));
-    }
-
-    updateOdometry(periodSeconds);
-
-    Logging.logPose("/Swerve/Chassis/Pose", latestPose, Logging.Destination.BOTH);
-
-    setModuleStates(desiredStates);
+  private void clearLoopIntents() {
+    pendingSpeeds = new ChassisVelocities();
+    pendingXMode = false;
+    pendingModifiers.clear();
   }
 }

@@ -271,6 +271,7 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     PhotonSource photon;
     Transform3d lastPushedTransform;
     boolean lastRobotEnabled;
+    int lastThrottle = -1;
     int yawErrorStreak;
     double lastWatchdogTimestampSeconds = Double.NaN;
     double lastConsumedTimestampSeconds = Double.NaN;
@@ -633,7 +634,11 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
       slot.yawErrorStreak = 0;
     }
 
-    slot.limelight.setThrottle(throttleDisabled ? kDisabledThrottleFrames : 0);
+    int wantedThrottle = throttleDisabled ? kDisabledThrottleFrames : 0;
+    if (wantedThrottle != slot.lastThrottle) {
+      slot.limelight.setThrottle(wantedThrottle);
+      slot.lastThrottle = wantedThrottle;
+    }
 
     double robotYawDeg = chassis.getEstimatedPose().getRotation().getDegrees();
     slot.limelight.setRobotOrientation(robotYawDeg);

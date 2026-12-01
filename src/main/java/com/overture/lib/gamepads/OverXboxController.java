@@ -4,7 +4,6 @@
 
 package com.overture.lib.gamepads;
 
-import com.overture.lib.math.Utils;
 import com.overture.lib.utils.Logging;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.Commands;
@@ -53,14 +52,7 @@ public class OverXboxController extends CommandXboxController {
    * @return the left stick direction, or zero when the stick is centered
    */
   public Rotation2d getLeftStickDirection() {
-    double x = Utils.applyAxisFilter(-getLeftY(), stickDeadzone);
-    double y = Utils.applyAxisFilter(-getLeftX(), stickDeadzone);
-
-    if (Math.hypot(x, y) < 1e-6) {
-      return Rotation2d.fromDegrees(0);
-    }
-
-    return new Rotation2d(x, y);
+    return radialStickDirection(-getLeftY(), -getLeftX());
   }
 
   /**
@@ -69,13 +61,13 @@ public class OverXboxController extends CommandXboxController {
    * @return the right stick direction, or zero when the stick is centered
    */
   public Rotation2d getRightStickDirection() {
-    double x = Utils.applyAxisFilter(-getRightY(), stickDeadzone);
-    double y = Utils.applyAxisFilter(-getRightX(), stickDeadzone);
+    return radialStickDirection(-getRightY(), -getRightX());
+  }
 
-    if (Math.hypot(x, y) < 1e-6) {
-      return Rotation2d.fromDegrees(0);
+  private Rotation2d radialStickDirection(double x, double y) {
+    if (Math.hypot(x, y) < stickDeadzone) {
+      return Rotation2d.ZERO;
     }
-
     return new Rotation2d(x, y);
   }
 
@@ -140,11 +132,17 @@ public class OverXboxController extends CommandXboxController {
    * @return the command
    */
   public Command getRumbleCommand(double intensity) {
-    // WPILib 2027 dropped the combined kBothRumble, so both motors are driven explicitly.
-    return Commands.runOnce(() -> {
-      getHID().setRumble(GenericHID.RumbleType.LEFT_RUMBLE, intensity);
-      getHID().setRumble(GenericHID.RumbleType.RIGHT_RUMBLE, intensity);
-    });
+    // startEnd stops rumble automatically when the button is released or the command is
+    // interrupted.
+    return Commands.startEnd(
+        () -> {
+          getHID().setRumble(GenericHID.RumbleType.LEFT_RUMBLE, intensity);
+          getHID().setRumble(GenericHID.RumbleType.RIGHT_RUMBLE, intensity);
+        },
+        () -> {
+          getHID().setRumble(GenericHID.RumbleType.LEFT_RUMBLE, 0.0);
+          getHID().setRumble(GenericHID.RumbleType.RIGHT_RUMBLE, 0.0);
+        });
   }
 
   /**
