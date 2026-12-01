@@ -29,11 +29,11 @@ public final class BatteryBudget {
   private double prevDriveCurrentA = Double.NaN;
 
   /**
-   * Builds a battery budgeter with FRC-safe defaults (10.2 V sag floor, 40–160 A drivetrain supply
-   * current envelope).
+   * Builds a battery budgeter with FRC-safe defaults (8.8 V sag floor — 2.0 V above brownout — and
+   * 70–160 A drivetrain supply current envelope).
    */
   public BatteryBudget() {
-    this(10.2, 40.0, 160.0);
+    this(8.8, 70.0, 160.0);
   }
 
   public BatteryBudget(double voltageFloorV, double minBudgetA, double maxBudgetA) {

@@ -70,9 +70,11 @@ public final class GripEstimator {
     double maxCleanUtil = 0.0;
 
     for (int i = 0; i < 4; i++) {
-      double diff = Math.abs(transSpeeds[i] - medianSpeed);
-      double threshold = Math.max(0.28, 0.20 * medianSpeed);
+      double excessSpeed = transSpeeds[i] - medianSpeed;
+      double diff = Math.abs(excessSpeed);
+      double threshold = Math.max(0.30, 0.22 * medianSpeed);
       boolean slipping = medianSpeed > kMinWheelSpeedMps && diff > threshold;
+      boolean wheelSpinningUp = medianSpeed > kMinWheelSpeedMps && excessSpeed > threshold;
       wheelSlipping[i] = slipping;
 
       double loadN = normalLoadsN[i];
@@ -81,16 +83,18 @@ public final class GripEstimator {
       if (slipping) {
         anySlip = true;
         // Immediate TCS trim on the slipping wheel
-        wheelGripScale[i] = Math.max(0.65, wheelGripScale[i] - 1.8 * dt);
-        if (loadN > kMinNormalLoadN && wheelForceN > 10.0) {
+        wheelGripScale[i] = Math.max(0.70, wheelGripScale[i] - 1.5 * dt);
+        // Only lower carpet mu on genuine wheelspin (wheel faster than chassis under real torque),
+        // never when a bump or game piece briefly slows a wheel down.
+        if (wheelSpinningUp && loadN > kMinNormalLoadN && wheelForceN > 0.45 * loadN) {
           double observedMu = Math.clamp(wheelForceN / loadN, kMinMu, kMaxMu);
           if (observedMu < estimatedMu) {
-            estimatedMu += 0.08 * (observedMu - estimatedMu);
+            estimatedMu += 0.06 * (observedMu - estimatedMu);
           }
         }
       } else {
         // Smooth recovery back to 1.0 once wheel regains traction
-        wheelGripScale[i] = Math.min(1.0, wheelGripScale[i] + 1.5 * dt);
+        wheelGripScale[i] = Math.min(1.0, wheelGripScale[i] + 2.0 * dt);
         if (loadN > kMinNormalLoadN && wheelForceN > 20.0) {
           maxCleanUtil = Math.max(maxCleanUtil, wheelForceN / loadN);
         }

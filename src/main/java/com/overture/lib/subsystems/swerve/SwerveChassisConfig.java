@@ -72,7 +72,7 @@ public final class SwerveChassisConfig {
       }
       // Seed clean torque-current velocity defaults in Slot1 when untouched (amps per wheel rps).
       if (m.DriveMotorConfig.Slot1.kP == 0.0 && m.DriveMotorConfig.Slot1.kS == 0.0) {
-        m.DriveMotorConfig.Slot1.kP = 6.0;
+        m.DriveMotorConfig.Slot1.kP = 10.0;
         m.DriveMotorConfig.Slot1.kS = 2.0;
       }
     }
@@ -117,8 +117,8 @@ public final class SwerveChassisConfig {
     private SlipAwarePoseEstimator.Config estimatorConfig = new SlipAwarePoseEstimator.Config();
     private HeadingController headingController;
     private DynamicsMode dynamicsMode = DynamicsMode.TRACTION_AND_ONLINE;
-    private double batteryVoltageFloorV = 10.2;
-    private double minDrivetrainBudgetAmps = 40.0;
+    private double batteryVoltageFloorV = 8.8;
+    private double minDrivetrainBudgetAmps = 70.0;
     private double maxDrivetrainBudgetAmps = 160.0;
 
     public Builder canBus(String name) {
