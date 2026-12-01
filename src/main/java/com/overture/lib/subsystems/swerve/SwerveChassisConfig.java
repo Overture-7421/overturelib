@@ -70,9 +70,15 @@ public final class SwerveChassisConfig {
       if (m.DriveMotorConfig.Slot0.kP == 0.0) {
         m.DriveMotorConfig.Slot0.kP = 0.3;
       }
-      // Seed torque-current velocity defaults in Slot1 when untouched (amps per wheel rps).
+      // Seed torque-current velocity defaults in Slot1 when untouched (amps per wheel rps),
+      // matching VelocityVoltage's natural back-EMF stiffness (kV / R_motor).
       if (m.DriveMotorConfig.Slot1.kP == 0.0 && m.DriveMotorConfig.Slot1.kS == 0.0) {
-        m.DriveMotorConfig.Slot1.kP = 12.0;
+        double motorROhms =
+            Math.max(
+                0.01,
+                profile.driveMotor().nominalVoltage
+                    / Math.max(1.0, profile.driveMotor().stallCurrent));
+        m.DriveMotorConfig.Slot1.kP = Math.clamp(derivedKV / motorROhms, 20.0, 45.0);
         m.DriveMotorConfig.Slot1.kS = 2.0;
       }
     }
