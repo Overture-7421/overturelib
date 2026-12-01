@@ -134,9 +134,16 @@ class SwerveDynamicsTest {
     long t0 = System.nanoTime();
     for (int i = 0; i < 100; i++) {
       sp = gen.generate(sp, new ChassisVelocities(-3.5, 0.0, 0.0), 0.02, 12.0, 1.0, 140.0, null);
+      // 180-degree reversal must invert drive velocity rather than spinning azimuths 180 degrees.
+      for (int m = 0; m < 4; m++) {
+        assertTrue(
+            Math.abs(sp.moduleStates[m].angle.getDegrees()) < 5.0,
+            "Module " + m + " spun azimuth to " + sp.moduleStates[m].angle.getDegrees() + " deg");
+      }
     }
     double avgUs = (System.nanoTime() - t0) / 100_000.0;
     assertEquals(-3.5, sp.chassisSpeeds.vx, 0.15);
+    assertTrue(sp.moduleStates[0].velocity < -3.0);
     assertTrue(avgUs < 200.0, "Setpoint step took too long: " + avgUs + " us");
   }
 }

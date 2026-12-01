@@ -192,7 +192,7 @@ public final class SwerveSetpointGenerator {
       if (Math.abs(nextModules[i].velocity) < 1e-3) {
         nextModules[i] = new SwerveModuleVelocity(0.0, prev.moduleStates[i].angle);
       } else {
-        nextModules[i].optimize(prev.moduleStates[i].angle);
+        nextModules[i] = nextModules[i].optimize(prev.moduleStates[i].angle);
         // Guard azimuth slew: limit angle step per loop so drive torque doesn't fight a sideways
         // wheel.
         double dAngle = nextModules[i].angle.minus(prev.moduleStates[i].angle).getRadians();

@@ -153,10 +153,10 @@ public class SwerveModule {
       boolean brakeOverride) {
     SwerveModuleVelocity cmd = new SwerveModuleVelocity(state.velocity, state.angle);
     Rotation2d originalAngle = cmd.angle;
-    cmd.optimize(latestState.angle);
+    cmd = cmd.optimize(latestState.angle);
     boolean flipped = Math.abs(cmd.angle.minus(originalAngle).getRadians()) > Math.PI / 2.0;
     double sign = flipped ? -1.0 : 1.0;
-    cmd.cosineScale(latestState.angle);
+    cmd = cmd.cosineScale(latestState.angle);
     targetState = cmd;
 
     // Only release azimuth inside deadband when stationary so lateral loads while driving cannot
