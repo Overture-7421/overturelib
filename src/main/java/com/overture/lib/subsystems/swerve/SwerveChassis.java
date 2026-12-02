@@ -890,7 +890,7 @@ public class SwerveChassis extends SubsystemBase {
       double kpBrakeAmpsPerRps = MathUtil.clamp(1.45 * derivedKV / motorROhms, 38.0, 52.0);
       double statorCeilingA = profile.statorCurrentLimitAmps();
       // Compute real-time normal loads from actual measured acceleration (weight transfer follows
-      // true acceleration, not commanded acceleration — so if one axle saturates, the other axle
+      // true acceleration, not commanded acceleration -- so if one axle saturates, the other axle
       // automatically knows its real remaining normal load and picks up the slack).
       double[] liveLoadsN =
           WeightTransferModel.computeNormalLoads(

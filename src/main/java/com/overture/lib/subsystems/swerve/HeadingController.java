@@ -22,7 +22,7 @@ public final class HeadingController {
   private final double toleranceRadians;
 
   /**
-   * Creates a heading controller with responsive FRC defaults (kP=6.0, kD=0.4, max=9 rad/s, 1°).
+   * Creates a heading controller with responsive FRC defaults (kP=6.0, kD=0.4, max=9 rad/s, 1 deg).
    */
   public HeadingController() {
     this(6.0, 0.4, 9.0, Units.degreesToRadians(1.0));
