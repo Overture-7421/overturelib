@@ -1,0 +1,183 @@
+// Copyright (c) FIRST and other WPILib contributors.
+// Open Source Software; you can modify and/or share it under the terms of
+// the WPILib BSD license file in the root directory of this project.
+
+package com.overture.lib.math;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.overture.lib.tunables.MockTunableBackend;
+import com.overture.lib.tunables.TunableRegistry;
+import com.overture.lib.tunables.Tunables;
+import edu.wpi.first.math.geometry.Pose2d;
+import edu.wpi.first.math.geometry.Rotation2d;
+import edu.wpi.first.math.geometry.Transform2d;
+import edu.wpi.first.math.geometry.Translation2d;
+import edu.wpi.first.math.kinematics.SwerveDriveKinematics;
+import edu.wpi.first.math.kinematics.SwerveModulePosition;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class SlipAwarePoseEstimatorTunablesTest {
+  private static final String kRoot = "/Swerve/Chassis/PoseEstimator";
+
+  private static final SwerveDriveKinematics kKinematics =
+      new SwerveDriveKinematics(
+          new Translation2d(0.28, 0.28),
+          new Translation2d(0.28, -0.28),
+          new Translation2d(-0.28, 0.28),
+          new Translation2d(-0.28, -0.28));
+
+  private MockTunableBackend backend;
+
+  @BeforeEach
+  void setUp() {
+    TunableRegistry.reset();
+    backend = new MockTunableBackend();
+    TunableRegistry.registerBackend("", backend);
+  }
+
+  @AfterEach
+  void tearDown() {
+    TunableRegistry.reset();
+  }
+
+  private static SwerveModulePosition[] zeroPositions() {
+    return new SwerveModulePosition[] {
+      new SwerveModulePosition(),
+      new SwerveModulePosition(),
+      new SwerveModulePosition(),
+      new SwerveModulePosition()
+    };
+  }
+
+  @Test
+  void publishesCoreAdvancedAndReadOnlyStateEntriesAtExpectedPaths() {
+    SlipAwarePoseEstimator est =
+        new SlipAwarePoseEstimator(kKinematics, Rotation2d.kZero, zeroPositions(), Pose2d.kZero);
+    assertTrue(Tunables.publish(kRoot, est));
+    TunableRegistry.update();
+
+    // 12 core entries at top level
+    String[] coreDoubles = {
+      "/Odometry/PositionNoise",
+      "/Odometry/DistanceNoise",
+      "/Slip/ReactionThreshold",
+      "/Slip/AlongSlipGain",
+      "/Vision/TrustScale",
+      "/Vision/MaxSingleTagDistance",
+      "/Gates/MaxMahalanobisSq",
+      "/Gates/PositionGateMin"
+    };
+    for (String suffix : coreDoubles) {
+      assertNotNull(backend.getTunable(kRoot + suffix), "Missing core tunable: " + suffix);
+    }
+    assertFalse(backend.getBoolean(kRoot + "/ImuBlend/Enabled"));
+    assertTrue(backend.getBoolean(kRoot + "/CameraOffsets/Learn"));
+    assertTrue(backend.getBoolean(kRoot + "/CameraOffsets/Apply"));
+    assertNotNull(backend.getTunable(kRoot + "/CameraOffsets/Reset"));
+
+    // Spot-check Advanced entries across all 6 groups
+    assertEquals(0.0004, backend.getDouble(kRoot + "/Advanced/Odometry/HeadingNoise"), 1e-12);
+    assertEquals(0.65, backend.getDouble(kRoot + "/Advanced/Slip/FilterSmoothing"), 1e-12);
+    assertEquals(3.0, backend.getDouble(kRoot + "/Advanced/ImuBlend/Threshold"), 1e-12);
+    assertEquals(0.025, backend.getDouble(kRoot + "/Advanced/Vision/RangeNoiseBase"), 1e-12);
+    assertEquals(3.24, backend.getDouble(kRoot + "/Advanced/Gates/SoftMahalanobisSq"), 1e-12);
+    assertEquals(3, backend.getInteger(kRoot + "/Advanced/Gates/RecoveryRejects"));
+    assertEquals(0.25, backend.getDouble(kRoot + "/Advanced/CameraOffsets/LearningGain"), 1e-12);
+
+    // 4 read-only State entries
+    assertFalse(backend.getTunable(kRoot + "/State/SlipMagnitude").getConfig().isMutable());
+    assertFalse(backend.getTunable(kRoot + "/State/Slipping").getConfig().isMutable());
+    assertFalse(backend.getTunable(kRoot + "/State/PositionStdDev").getConfig().isMutable());
+    assertFalse(backend.getTunable(kRoot + "/State/HeadingStdDev").getConfig().isMutable());
+  }
+
+  @Test
+  void dashboardEditsUpdateConfigClampOutOfBoundsIgnoreNanAndTriggerResetAction() {
+    SlipAwarePoseEstimator est =
+        new SlipAwarePoseEstimator(kKinematics, Rotation2d.kZero, zeroPositions(), Pose2d.kZero);
+    Tunables.publish(kRoot, est);
+    TunableRegistry.update();
+
+    // Valid edit reaches config
+    backend.setDouble(kRoot + "/Slip/ReactionThreshold", 4.5);
+    backend.setBoolean(kRoot + "/ImuBlend/Enabled", true);
+    backend.setDouble(kRoot + "/Vision/TrustScale", 2.5);
+    TunableRegistry.update();
+
+    SlipAwarePoseEstimator.Config snap = est.getConfigSnapshot();
+    assertEquals(4.5, snap.slipReactionThresholdMetersPerSecondSquared, 1e-12);
+    assertTrue(snap.imuVelocityBlendEnabled);
+    assertEquals(2.5, snap.visionTrustScale, 1e-12);
+
+    // Out-of-bounds values clamp cleanly instead of throwing
+    backend.setDouble(kRoot + "/Slip/ReactionThreshold", 999.0);
+    backend.setDouble(kRoot + "/Vision/TrustScale", -5.0);
+    backend.setInt(kRoot + "/Advanced/Gates/RecoveryRejects", 0);
+    TunableRegistry.update();
+
+    snap = est.getConfigSnapshot();
+    assertEquals(10.0, snap.slipReactionThresholdMetersPerSecondSquared, 1e-12);
+    assertEquals(0.1, snap.visionTrustScale, 1e-12);
+    assertEquals(1, snap.recoveryConsecutiveRejects);
+
+    // NaN / Infinity are ignored without corrupting the current value
+    backend.setDouble(kRoot + "/Vision/TrustScale", Double.NaN);
+    backend.setDouble(kRoot + "/Slip/ReactionThreshold", Double.POSITIVE_INFINITY);
+    TunableRegistry.update();
+
+    snap = est.getConfigSnapshot();
+    assertEquals(0.1, snap.visionTrustScale, 1e-12);
+    assertEquals(10.0, snap.slipReactionThresholdMetersPerSecondSquared, 1e-12);
+
+    // Restore nominal vision trust before testing camera offset learning, freeze, and reset.
+    backend.setDouble(kRoot + "/Vision/TrustScale", 1.0);
+    TunableRegistry.update();
+
+    // Learn an offset on camera 0, then freeze learning, then trigger CameraOffsets/Reset
+    est.updateWithTime(0.02, Rotation2d.kZero, zeroPositions(), 0.0, 0.0);
+    est.addVisionMeasurement(
+        new VisionMeasurement(
+            new Pose2d(0.05, 0.0, Rotation2d.kZero),
+            0.02,
+            0,
+            Transform2d.kZero,
+            3,
+            1.5,
+            0.01,
+            new Translation2d(2.0, 0.0),
+            true,
+            0.0,
+            1.0));
+    double learnedBeforeFreeze = est.getLearnedCameraOffset(0).xMeters();
+    assertTrue(learnedBeforeFreeze > 0.001);
+
+    backend.setBoolean(kRoot + "/CameraOffsets/Learn", false);
+    TunableRegistry.update();
+    est.updateWithTime(0.04, Rotation2d.kZero, zeroPositions(), 0.0, 0.0);
+    est.addVisionMeasurement(
+        new VisionMeasurement(
+            new Pose2d(0.08, 0.0, Rotation2d.kZero),
+            0.04,
+            0,
+            Transform2d.kZero,
+            3,
+            1.5,
+            0.01,
+            new Translation2d(2.0, 0.0),
+            true,
+            0.0,
+            1.0));
+    assertEquals(learnedBeforeFreeze, est.getLearnedCameraOffset(0).xMeters(), 1e-12);
+
+    // Reset button zeros all learned camera offsets
+    backend.setBoolean(kRoot + "/CameraOffsets/Reset", true);
+    TunableRegistry.update();
+    assertEquals(0.0, est.getLearnedCameraOffset(0).xMeters(), 1e-12);
+  }
+}

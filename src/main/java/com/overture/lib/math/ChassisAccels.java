@@ -19,8 +19,11 @@ public class ChassisAccels {
   /** Angular acceleration, in radians per second squared. */
   public double omegaRadiansPerSecondSquared;
 
-  /** Accelerations are clamped to this magnitude to reject differentiation noise. */
-  private static final double kMaxAccel = 6.0;
+  /** Linear accelerations are clamped to this magnitude to reject differentiation spikes. */
+  private static final double kMaxLinearAccel = 25.0;
+
+  /** Angular accelerations are clamped to this magnitude to reject differentiation spikes. */
+  private static final double kMaxAngularAccel = 60.0;
 
   /** Constructs a ChassisAccels with zero acceleration. */
   public ChassisAccels() {
@@ -59,17 +62,22 @@ public class ChassisAccels {
    */
   public ChassisAccels(ChassisSpeeds currentSpeed, ChassisSpeeds lastSpeed, double periodSeconds) {
     axMetersPerSecondSquared =
-        clamp((currentSpeed.vxMetersPerSecond - lastSpeed.vxMetersPerSecond) / periodSeconds);
+        clamp(
+            (currentSpeed.vxMetersPerSecond - lastSpeed.vxMetersPerSecond) / periodSeconds,
+            kMaxLinearAccel);
     ayMetersPerSecondSquared =
-        clamp((currentSpeed.vyMetersPerSecond - lastSpeed.vyMetersPerSecond) / periodSeconds);
+        clamp(
+            (currentSpeed.vyMetersPerSecond - lastSpeed.vyMetersPerSecond) / periodSeconds,
+            kMaxLinearAccel);
     omegaRadiansPerSecondSquared =
         clamp(
-            (currentSpeed.omegaRadiansPerSecond - lastSpeed.omegaRadiansPerSecond) / periodSeconds);
+            (currentSpeed.omegaRadiansPerSecond - lastSpeed.omegaRadiansPerSecond) / periodSeconds,
+            kMaxAngularAccel);
   }
 
-  private static double clamp(double accel) {
-    if (Math.abs(accel) > kMaxAccel) {
-      return Math.copySign(kMaxAccel, accel);
+  private static double clamp(double accel, double limit) {
+    if (Math.abs(accel) > limit) {
+      return Math.copySign(limit, accel);
     }
     return accel;
   }

@@ -42,19 +42,19 @@ class ChassisAccelsTest {
   }
 
   @Test
-  void clampsMagnitudeToSixAndKeepsSign() {
-    // 1 m/s in 20 ms would be 50 m/s^2; the C++ clamped to +/-6.
+  void clampsMagnitudeToPhysicalBoundsAndKeepsSign() {
+    // 2 m/s in 20 ms is 100 m/s^2 (clamped to 25); 2 rad/s in 20 ms is 100 rad/s^2 (clamped to 60).
     ChassisAccels forward =
-        new ChassisAccels(new ChassisSpeeds(1.0, 1.0, 1.0), new ChassisSpeeds(0, 0, 0));
-    assertEquals(6.0, forward.axMetersPerSecondSquared, kEpsilon);
-    assertEquals(6.0, forward.ayMetersPerSecondSquared, kEpsilon);
-    assertEquals(6.0, forward.omegaRadiansPerSecondSquared, kEpsilon);
+        new ChassisAccels(new ChassisSpeeds(2.0, 2.0, 2.0), new ChassisSpeeds(0, 0, 0));
+    assertEquals(25.0, forward.axMetersPerSecondSquared, kEpsilon);
+    assertEquals(25.0, forward.ayMetersPerSecondSquared, kEpsilon);
+    assertEquals(60.0, forward.omegaRadiansPerSecondSquared, kEpsilon);
 
     ChassisAccels reverse =
-        new ChassisAccels(new ChassisSpeeds(-1.0, -1.0, -1.0), new ChassisSpeeds(0, 0, 0));
-    assertEquals(-6.0, reverse.axMetersPerSecondSquared, kEpsilon);
-    assertEquals(-6.0, reverse.ayMetersPerSecondSquared, kEpsilon);
-    assertEquals(-6.0, reverse.omegaRadiansPerSecondSquared, kEpsilon);
+        new ChassisAccels(new ChassisSpeeds(-2.0, -2.0, -2.0), new ChassisSpeeds(0, 0, 0));
+    assertEquals(-25.0, reverse.axMetersPerSecondSquared, kEpsilon);
+    assertEquals(-25.0, reverse.ayMetersPerSecondSquared, kEpsilon);
+    assertEquals(-60.0, reverse.omegaRadiansPerSecondSquared, kEpsilon);
   }
 
   @Test

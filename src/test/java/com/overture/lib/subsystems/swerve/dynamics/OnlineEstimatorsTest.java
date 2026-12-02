@@ -1,0 +1,89 @@
+// Copyright (c) FIRST and other WPILib contributors.
+// Open Source Software; you can modify and/or share it under the terms of
+// the WPILib BSD license file in the root directory of this project.
+
+package com.overture.lib.subsystems.swerve.dynamics;
+
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import edu.wpi.first.math.geometry.Rotation2d;
+import edu.wpi.first.math.geometry.Translation2d;
+import edu.wpi.first.math.kinematics.SwerveModuleState;
+import edu.wpi.first.math.system.plant.DCMotor;
+import edu.wpi.first.math.util.Units;
+import org.junit.jupiter.api.Test;
+
+class OnlineEstimatorsTest {
+  private static ChassisProfile profile() {
+    double tx = Units.inchesToMeters(11.125);
+    double ty = Units.inchesToMeters(10.875);
+    return ChassisProfile.builder()
+        .massKg(68.0)
+        .moduleLocations(
+            new Translation2d(tx, ty),
+            new Translation2d(tx, -ty),
+            new Translation2d(-tx, ty),
+            new Translation2d(-tx, -ty))
+        .wheelDiameterMeters(Units.inchesToMeters(4.0))
+        .driveGearRatio(7.03)
+        .driveMotor(DCMotor.getKrakenX60Foc(1))
+        .build();
+  }
+
+  @Test
+  void gripEstimatorAdaptsDownOnSlipAndRecoversOnHighGrip() {
+    ChassisProfile p = profile();
+    GripEstimator est = new GripEstimator(p);
+    double[] loads = {167.0, 167.0, 167.0, 167.0};
+
+    // Simulate FL wheel spinning fast on slick carpet (low force 40 A -> ~102 N / 167 N = 0.61 mu)
+    SwerveModuleState[] slipStates = {
+      new SwerveModuleState(3.2, Rotation2d.kZero),
+      new SwerveModuleState(2.0, Rotation2d.kZero),
+      new SwerveModuleState(2.0, Rotation2d.kZero),
+      new SwerveModuleState(2.0, Rotation2d.kZero)
+    };
+    double[] slipCurrents = {40.0, 40.0, 40.0, 40.0};
+    for (int i = 0; i < 30; i++) {
+      est.update(slipStates, slipCurrents, loads, 0.0, 6.0, 0.02);
+    }
+    assertTrue(est.getEstimatedMu() < 0.85, "Expected mu to drop on slip: " + est.getEstimatedMu());
+    assertTrue(est.getWheelGripScale()[0] < 0.85, "Expected TCS trim on slipping FL wheel");
+
+    // Simulate clean high-grip acceleration (1.1 g) -> mu should recover upward
+    SwerveModuleState[] cleanStates = {
+      new SwerveModuleState(2.5, Rotation2d.kZero),
+      new SwerveModuleState(2.5, Rotation2d.kZero),
+      new SwerveModuleState(2.5, Rotation2d.kZero),
+      new SwerveModuleState(2.5, Rotation2d.kZero)
+    };
+    double[] highCurrents = {70.0, 70.0, 70.0, 70.0};
+    for (int i = 0; i < 80; i++) {
+      est.update(cleanStates, highCurrents, loads, 0.0, 10.5, 0.02);
+    }
+    assertTrue(est.getEstimatedMu() > 0.95, "Expected mu to recover: " + est.getEstimatedMu());
+    assertTrue(est.getWheelGripScale()[0] > 0.98, "Expected TCS trim to recover");
+  }
+
+  @Test
+  void batteryBudgetIdentifiesResistanceUnderBackgroundLoadAndPreventsSag() {
+    BatteryBudget budget = new BatteryBudget(10.2, 40.0, 160.0);
+    double trueR = 0.015;
+    double vNom = 12.6;
+    double backgroundI = 50.0; // e.g., shooter idling
+
+    // Alternate drivetrain pulses between 10 A and 90 A
+    for (int i = 0; i < 60; i++) {
+      double iDrv = (i % 2 == 0) ? 10.0 : 90.0;
+      double v = vNom - (backgroundI + iDrv) * trueR;
+      budget.update(v, iDrv);
+    }
+    assertTrue(
+        Math.abs(budget.getEstimatedResistanceOhm() - trueR) < 0.004,
+        "Estimated R was " + budget.getEstimatedResistanceOhm());
+
+    // Heavy mechanism load sags battery to 9.8 V -> budget should tighten sharply
+    double sagBudget = budget.update(9.8, 30.0);
+    assertTrue(sagBudget < 120.0, "Expected tightened budget during sag: " + sagBudget);
+  }
+}
