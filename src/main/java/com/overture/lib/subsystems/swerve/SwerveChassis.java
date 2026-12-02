@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.DoubleSupplier;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.Commands;
@@ -102,10 +103,15 @@ public class SwerveChassis extends SubsystemBase {
   private ChassisAccels currentAccels = new ChassisAccels();
   private SwerveSetpoint currentSetpoint;
 
+  private static final Translation2d kOrigin = new Translation2d();
+
   // Per-loop intents: automatically cleared at the end of every periodic() so interrupted commands
-  // can never leave stuck velocities, X-mode, or heading locks behind.
+  // can never leave stuck velocities, X-mode, heading locks, or off-center pivots behind.
   private ChassisVelocities pendingSpeeds = new ChassisVelocities();
   private boolean pendingXMode = false;
+  private Translation2d pendingCenterOfRotation = kOrigin;
+  private Function<ChassisVelocities, Translation2d> pendingCenterOfRotationResolver = null;
+  private Translation2d activeCenterOfRotation = kOrigin;
   private final List<SpeedModifier> pendingModifiers = new ArrayList<>(4);
 
   private boolean acceptingVisionMeasurements = true;
@@ -197,12 +203,105 @@ public class SwerveChassis extends SubsystemBase {
     return latestPose;
   }
 
+  /**
+   * Returns the field-frame pose of an arbitrary robot-frame point (e.g. an arm end-effector,
+   * corner turret, or swerve module), sharing the robot's heading.
+   *
+   * <p>Pass {@code () -> chassis.getPoseOf(armTip)} and {@code () -> chassis.getSpeedsOf(armTip)}
+   * to a path follower or alignment controller while running {@link #pivotAround(Translation2d)} to
+   * drive that point along paths as if it were the robot center.
+   */
+  public Pose2d getPoseOf(Translation2d pointInRobotMeters) {
+    Objects.requireNonNull(pointInRobotMeters, "pointInRobotMeters");
+    return new Pose2d(
+        latestPose.getTranslation().plus(pointInRobotMeters.rotateBy(latestPose.getRotation())),
+        latestPose.getRotation());
+  }
+
   public Optional<Pose2d> getEstimatedPoseAt(double timestampSeconds) {
     return odometry.sampleAt(timestampSeconds);
   }
 
   public ChassisVelocities getCurrentSpeeds() {
     return currentSpeeds;
+  }
+
+  /**
+   * Returns the measured robot-relative velocities of an arbitrary robot-frame point (e.g. an arm
+   * tip or off-center turret), accounting for {@code omega x r}.
+   */
+  public ChassisVelocities getSpeedsOf(Translation2d pointInRobotMeters) {
+    Objects.requireNonNull(pointInRobotMeters, "pointInRobotMeters");
+    return toPointSpeeds(currentSpeeds, pointInRobotMeters);
+  }
+
+  /** Returns the active center of rotation in robot coordinates (meters) from the latest loop. */
+  public Translation2d getCenterOfRotation() {
+    return activeCenterOfRotation;
+  }
+
+  /**
+   * Transforms robot-relative velocities expressed at {@code centerOfRotationMeters} into exact
+   * chassis-center velocities ({@code v_0 = v_p - omega x p}).
+   */
+  public static ChassisVelocities toChassisCenterSpeeds(
+      ChassisVelocities pointSpeeds, Translation2d centerOfRotationMeters) {
+    double px = centerOfRotationMeters.getX();
+    double py = centerOfRotationMeters.getY();
+    return new ChassisVelocities(
+        pointSpeeds.vx + pointSpeeds.omega * py,
+        pointSpeeds.vy - pointSpeeds.omega * px,
+        pointSpeeds.omega);
+  }
+
+  /**
+   * Transforms robot-relative chassis-center velocities into the velocity of {@code
+   * pointInRobotMeters} ({@code v_p = v_0 + omega x p}).
+   */
+  public static ChassisVelocities toPointSpeeds(
+      ChassisVelocities centerSpeeds, Translation2d pointInRobotMeters) {
+    double px = pointInRobotMeters.getX();
+    double py = pointInRobotMeters.getY();
+    return new ChassisVelocities(
+        centerSpeeds.vx - centerSpeeds.omega * py,
+        centerSpeeds.vy + centerSpeeds.omega * px,
+        centerSpeeds.omega);
+  }
+
+  /**
+   * Picks the corner swerve module best suited as a defender-dodge pivot for the given
+   * robot-relative motion: the leading module on the inside of the turn.
+   */
+  public static Translation2d selectPivotModule(
+      Translation2d[] moduleLocations, ChassisVelocities robotRelativeMotion) {
+    if (moduleLocations == null || moduleLocations.length == 0) {
+      return kOrigin;
+    }
+    double speed = Math.hypot(robotRelativeMotion.vx, robotRelativeMotion.vy);
+    double dx = speed > 0.15 ? robotRelativeMotion.vx / speed : 1.0;
+    double dy = speed > 0.15 ? robotRelativeMotion.vy / speed : 0.0;
+
+    // Inside-of-turn normal: left of travel for CCW (+omega), right of travel for CW (-omega).
+    double nx = 0.0;
+    double ny = 0.0;
+    if (Math.abs(robotRelativeMotion.omega) > 0.15) {
+      double turnSign = Math.signum(robotRelativeMotion.omega);
+      nx = -turnSign * dy;
+      ny = turnSign * dx;
+    }
+    double qx = dx + nx;
+    double qy = dy + ny;
+
+    Translation2d best = moduleLocations[0];
+    double bestScore = Double.NEGATIVE_INFINITY;
+    for (Translation2d loc : moduleLocations) {
+      double score = loc.getX() * qx + loc.getY() * qy;
+      if (score > bestScore) {
+        bestScore = score;
+        best = loc;
+      }
+    }
+    return best;
   }
 
   public ChassisAccels getCurrentAccels() {
@@ -297,6 +396,66 @@ public class SwerveChassis extends SubsystemBase {
   /** Adds a self-expiring speed modifier for this loop only. */
   public void addSpeedModifier(SpeedModifier modifier) {
     pendingModifiers.add(Objects.requireNonNull(modifier, "modifier"));
+  }
+
+  /**
+   * Sets the robot-frame center of rotation (in meters) for this loop only (auto-resets to chassis
+   * center after periodic).
+   */
+  public void setCenterOfRotation(Translation2d centerOfRotationMeters) {
+    pendingCenterOfRotation =
+        Objects.requireNonNull(centerOfRotationMeters, "centerOfRotationMeters");
+    pendingCenterOfRotationResolver = null;
+  }
+
+  /**
+   * Shifts the center of rotation to a fixed robot-frame point (e.g. a corner turret or swerve
+   * module) for as long as the command runs; does not require the chassis and auto-resets on end.
+   */
+  public Command pivotAround(Translation2d centerOfRotationMeters) {
+    Objects.requireNonNull(centerOfRotationMeters, "centerOfRotationMeters");
+    return Commands.run(() -> setCenterOfRotation(centerOfRotationMeters));
+  }
+
+  /**
+   * Shifts the center of rotation dynamically (e.g. a moving arm end-effector) for as long as the
+   * command runs; does not require the chassis and auto-resets on end.
+   */
+  public Command pivotAround(Supplier<Translation2d> centerOfRotationSupplier) {
+    Objects.requireNonNull(centerOfRotationSupplier, "centerOfRotationSupplier");
+    return Commands.run(() -> setCenterOfRotation(centerOfRotationSupplier.get()));
+  }
+
+  /**
+   * Teleop defender-dodge pivot: dynamically picks the leading-inside swerve module from the
+   * driver's motion/spin direction, latches that module for a clean whip spin, and auto-resets to
+   * chassis center the instant the button is released. Does not require the chassis and is
+   * independent of command execution order relative to the drive command.
+   */
+  public Command pivotAroundCornerModule() {
+    Translation2d[] moduleLocs = profile.moduleLocations();
+    Translation2d[] latched = {null};
+    double[] latchedSpinSign = {0.0};
+    return Commands.startRun(
+        () -> {
+          latched[0] = null;
+          latchedSpinSign[0] = 0.0;
+        },
+        () ->
+            pendingCenterOfRotationResolver =
+                desired -> {
+                  boolean hasDesired =
+                      Math.hypot(desired.vx, desired.vy) > 0.15 || Math.abs(desired.omega) > 0.15;
+                  ChassisVelocities motion = hasDesired ? desired : currentSpeeds;
+                  double spinSign = Math.abs(motion.omega) > 0.5 ? Math.signum(motion.omega) : 0.0;
+                  if (latched[0] == null
+                      || (spinSign != 0.0 && latchedSpinSign[0] == 0.0)
+                      || (spinSign != 0.0 && spinSign != latchedSpinSign[0])) {
+                    latched[0] = selectPivotModule(moduleLocs, motion);
+                    latchedSpinSign[0] = spinSign;
+                  }
+                  return latched[0];
+                });
   }
 
   /** Drives field-relative from velocity suppliers (m/s, m/s, rad/s). */
@@ -444,10 +603,16 @@ public class SwerveChassis extends SubsystemBase {
     currentAccels = new ChassisAccels(currentSpeeds, lastSpeeds, dt);
     lastSpeeds = currentSpeeds;
 
-    // Track filtered actual horizontal acceleration (IMU when available, else wheel-derived)
-    // for real-time weight-transfer normal load estimation.
-    double rawAx = Double.isFinite(ax) ? ax : currentAccels.axMetersPerSecondSquared;
-    double rawAy = Double.isFinite(ay) ? ay : currentAccels.ayMetersPerSecondSquared;
+    // Track filtered actual horizontal acceleration (IMU when available, else wheel-derived
+    // including the centripetal omega x v term so off-center pivoting models real load transfer).
+    double rawAx =
+        Double.isFinite(ax)
+            ? ax
+            : currentAccels.axMetersPerSecondSquared - currentSpeeds.omega * currentSpeeds.vy;
+    double rawAy =
+        Double.isFinite(ay)
+            ? ay
+            : currentAccels.ayMetersPerSecondSquared + currentSpeeds.omega * currentSpeeds.vx;
     double accelAlpha = Math.clamp(dt / (0.02 + dt), 0.25, 0.75);
     filteredAccelX += accelAlpha * (rawAx - filteredAccelX);
     filteredAccelY += accelAlpha * (rawAy - filteredAccelY);
@@ -479,6 +644,15 @@ public class SwerveChassis extends SubsystemBase {
     for (int i = 0; i < pendingModifiers.size(); i++) {
       pendingModifiers.get(i).apply(target, state);
     }
+    if (pendingCenterOfRotationResolver != null) {
+      Translation2d resolved = pendingCenterOfRotationResolver.apply(target);
+      activeCenterOfRotation = resolved != null ? resolved : kOrigin;
+    } else {
+      activeCenterOfRotation = pendingCenterOfRotation;
+    }
+    if (activeCenterOfRotation.getNorm() > 1e-6) {
+      target = toChassisCenterSpeeds(target, activeCenterOfRotation);
+    }
     return target;
   }
 
@@ -500,8 +674,15 @@ public class SwerveChassis extends SubsystemBase {
     }
 
     if (dynamicsMode == DynamicsMode.LEGACY_KINEMATIC) {
-      SwerveModuleVelocity[] states =
-          kinematics.toSwerveModuleVelocities(desired.discretize(state.dtSeconds()));
+      ChassisVelocities wheelSpeeds;
+      if (activeCenterOfRotation.getNorm() > 1e-4) {
+        ChassisVelocities discPivot =
+            toPointSpeeds(desired, activeCenterOfRotation).discretize(state.dtSeconds());
+        wheelSpeeds = toChassisCenterSpeeds(discPivot, activeCenterOfRotation);
+      } else {
+        wheelSpeeds = desired.discretize(state.dtSeconds());
+      }
+      SwerveModuleVelocity[] states = kinematics.toSwerveModuleVelocities(wheelSpeeds);
       SwerveDriveKinematics.desaturateWheelVelocities(states, getMaxModuleSpeed());
       double[] ffAccels = new double[4];
       for (int i = 0; i < 4; i++) {
@@ -577,7 +758,14 @@ public class SwerveChassis extends SubsystemBase {
 
     currentSetpoint =
         setpointGenerator.generate(
-            seedSetpoint, desired, state.dtSeconds(), battV, mu, budgetA, gripScale);
+            seedSetpoint,
+            desired,
+            state.dtSeconds(),
+            battV,
+            mu,
+            budgetA,
+            gripScale,
+            activeCenterOfRotation);
     return currentSetpoint;
   }
 
@@ -732,6 +920,16 @@ public class SwerveChassis extends SubsystemBase {
         batteryBudget.getCurrentBudgetA(),
         "A",
         Logging.Destination.BOTH);
+    Logging.logDouble(
+        "/Swerve/Chassis/CenterOfRotation/X",
+        activeCenterOfRotation.getX(),
+        "m",
+        Logging.Destination.BOTH);
+    Logging.logDouble(
+        "/Swerve/Chassis/CenterOfRotation/Y",
+        activeCenterOfRotation.getY(),
+        "m",
+        Logging.Destination.BOTH);
 
     Logging.logBoolean(
         "/Swerve/Chassis/PoseEstimator/Slipping", odometry.isSlipping(), Logging.Destination.BOTH);
@@ -768,6 +966,8 @@ public class SwerveChassis extends SubsystemBase {
   private void clearLoopIntents() {
     pendingSpeeds = new ChassisVelocities();
     pendingXMode = false;
+    pendingCenterOfRotation = kOrigin;
+    pendingCenterOfRotationResolver = null;
     pendingModifiers.clear();
   }
 }
