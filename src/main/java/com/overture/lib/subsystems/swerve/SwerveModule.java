@@ -48,6 +48,7 @@ public class SwerveModule {
   private final StatusSignal<Current> driveStatorCurrentSignal;
   private final StatusSignal<Current> driveSupplyCurrentSignal;
   private final StatusSignal<Angle> turnAngleSignal;
+  private final StatusSignal<AngularVelocity> turnVelocitySignal;
   private final BaseStatusSignal[] inputSignals;
 
   private SwerveModuleVelocity targetState = new SwerveModuleVelocity();
@@ -96,10 +97,11 @@ public class SwerveModule {
     driveStatorCurrentSignal = driveMotor.getTorqueCurrent(false);
     driveSupplyCurrentSignal = driveMotor.getSupplyCurrent(false);
     turnAngleSignal = canCoder.getAbsolutePosition(false);
+    turnVelocitySignal = canCoder.getVelocity(false);
 
     // High-rate odometry & control signals on the signals actually read.
     BaseStatusSignal.setUpdateFrequencyForAll(
-        200.0, drivePositionSignal, driveVelocitySignal, turnAngleSignal);
+        200.0, drivePositionSignal, driveVelocitySignal, turnAngleSignal, turnVelocitySignal);
     BaseStatusSignal.setUpdateFrequencyForAll(
         100.0, driveStatorCurrentSignal, driveSupplyCurrentSignal, driveVoltageSignal);
     driveFeedForwardSignal.setUpdateFrequency(50.0);
@@ -112,7 +114,8 @@ public class SwerveModule {
           driveFeedForwardSignal,
           driveStatorCurrentSignal,
           driveSupplyCurrentSignal,
-          turnAngleSignal
+          turnAngleSignal,
+          turnVelocitySignal
         };
 
     String base = "/Swerve/Modules/" + this.config.ModuleName;
@@ -153,13 +156,15 @@ public class SwerveModule {
   }
 
   /**
-   * Optimizes and cosine-scales a setpoint state against this module's live azimuth. Returns the
-   * conditioned state; check {@link #wasAngleFlipped(Rotation2d, Rotation2d)} for feedforward sign.
+   * Optimizes and cubic-cosine-scales ({@code cos^3}) a setpoint state against this module's live
+   * azimuth. Preserves >98.8% thrust within 5 deg while cutting sideways shove in half during large
+   * azimuth snaps; check {@link #wasAngleFlipped(Rotation2d, Rotation2d)} for feedforward sign.
    */
   public SwerveModuleVelocity conditionTargetState(SwerveModuleVelocity state) {
     SwerveModuleVelocity cmd = new SwerveModuleVelocity(state.velocity, state.angle);
     cmd = cmd.optimize(latestState.angle);
-    cmd = cmd.cosineScale(latestState.angle);
+    double cosErr = Math.max(0.0, cmd.angle.minus(latestState.angle).getCos());
+    cmd.velocity *= cosErr * cosErr * cosErr;
     return cmd;
   }
 
@@ -169,29 +174,35 @@ public class SwerveModule {
 
   /**
    * Commands the module with direct grip- and battery-clamped {@link TorqueCurrentFOC} stator
-   * current plus an anti-overspeed duty-cycle ceiling (so bump-lifted wheels cannot run away).
+   * current, analytical azimuth velocity feedforward, and an anti-overspeed duty-cycle ceiling (so
+   * bump-lifted wheels cannot run away).
    */
   public void setDirectTorqueCurrentState(
       SwerveModuleVelocity conditionedTarget,
+      double azimuthVelocityRadPerSec,
       double statorCurrentAmps,
       double maxAbsDutyCycle,
       boolean brakeOverride) {
     targetState = conditionedTarget;
 
+    double azimuthVelRps = azimuthVelocityRadPerSec / (2.0 * Math.PI);
     double azimuthErrorDeg =
         Math.abs(conditionedTarget.angle.minus(latestState.angle).getDegrees());
     if (azimuthErrorDeg <= config.TurnDeadbandDegrees
-        && Math.abs(conditionedTarget.velocity) < 0.05) {
+        && Math.abs(conditionedTarget.velocity) < 0.05
+        && Math.abs(azimuthVelRps) < 0.02) {
       turnMotor.setControl(turnVoltageOut.withOutput(0.0));
     } else {
       turnMotor.setControl(
           turnVoltage
               .withPosition(conditionedTarget.angle.getRotations())
+              .withVelocity(azimuthVelRps)
               .withEnableFOC(config.useFOCTurn)
               .withSlot(0));
     }
 
-    if (brakeOverride && Math.abs(conditionedTarget.velocity) < 0.02) {
+    if ((brakeOverride && Math.abs(conditionedTarget.velocity) < 0.02)
+        || (Math.abs(conditionedTarget.velocity) < 0.03 && Math.abs(latestState.velocity) < 0.08)) {
       driveMotor.setControl(
           driveVelocityTorqueCurrent.withVelocity(0.0).withFeedForward(0.0).withSlot(1));
     } else {
@@ -209,27 +220,27 @@ public class SwerveModule {
    */
   public void setState(
       SwerveModuleVelocity state,
+      double azimuthVelocityRadPerSec,
       double feedforwardAccelMps2,
       double feedforwardStatorAmps,
       double feedforwardVolts,
       boolean brakeOverride) {
-    SwerveModuleVelocity cmd = new SwerveModuleVelocity(state.velocity, state.angle);
-    Rotation2d originalAngle = cmd.angle;
-    cmd = cmd.optimize(latestState.angle);
-    boolean flipped = Math.abs(cmd.angle.minus(originalAngle).getRadians()) > Math.PI / 2.0;
+    SwerveModuleVelocity cmd = conditionTargetState(state);
+    boolean flipped = wasAngleFlipped(state.angle, cmd.angle);
     double sign = flipped ? -1.0 : 1.0;
-    cmd = cmd.cosineScale(latestState.angle);
     targetState = cmd;
 
-    // Only release azimuth inside deadband when stationary so lateral loads while driving cannot
-    // twist the wheel out of alignment.
+    double azimuthVelRps = azimuthVelocityRadPerSec / (2.0 * Math.PI);
     double azimuthErrorDeg = Math.abs(cmd.angle.minus(latestState.angle).getDegrees());
-    if (azimuthErrorDeg <= config.TurnDeadbandDegrees && Math.abs(cmd.velocity) < 0.05) {
+    if (azimuthErrorDeg <= config.TurnDeadbandDegrees
+        && Math.abs(cmd.velocity) < 0.05
+        && Math.abs(azimuthVelRps) < 0.02) {
       turnMotor.setControl(turnVoltageOut.withOutput(0.0));
     } else {
       turnMotor.setControl(
           turnVoltage
               .withPosition(cmd.angle.getRotations())
+              .withVelocity(azimuthVelRps)
               .withEnableFOC(config.useFOCTurn)
               .withSlot(0));
     }
@@ -276,10 +287,15 @@ public class SwerveModule {
   }
 
   void readInputs() {
-    Rotation2d angle = Rotation2d.fromRotations(turnAngleSignal.getValueAsDouble());
+    double compensatedTurnRot =
+        BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnAngleSignal, turnVelocitySignal);
+    double compensatedDriveRot =
+        BaseStatusSignal.getLatencyCompensatedValueAsDouble(
+            drivePositionSignal, driveVelocitySignal);
+    Rotation2d angle = Rotation2d.fromRotations(compensatedTurnRot);
     latestState.velocity = driveVelocitySignal.getValueAsDouble() * wheelCircumferenceMeters;
     latestState.angle = angle;
-    latestPosition.distance = drivePositionSignal.getValueAsDouble() * wheelCircumferenceMeters;
+    latestPosition.distance = compensatedDriveRot * wheelCircumferenceMeters;
     latestPosition.angle = angle;
   }
 

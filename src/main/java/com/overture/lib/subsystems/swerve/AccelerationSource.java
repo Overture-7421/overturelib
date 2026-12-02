@@ -30,10 +30,44 @@ public interface AccelerationSource {
     return pigeon::getLinearAccelerationMetersPerSecondSquared;
   }
 
-  /** Reads acceleration from WPILib 2027's built-in {@link OnboardIMU}. */
+  /**
+   * Reads gravity-compensated planar acceleration from WPILib 2027's built-in {@link OnboardIMU}.
+   *
+   * <p>Returns {@code (NaN, NaN)} when the simulated onboard IMU is unmapped (reading exact {@code
+   * (0, 0, 0)} proper acceleration instead of {@code ~1 g}), so callers fall back cleanly to
+   * wheel/gyro kinematics instead of mistaking {@code 0} for zero physical acceleration.
+   */
   static AccelerationSource fromOnboardImu(OnboardIMU imu) {
     Objects.requireNonNull(imu, "imu");
-    return () -> new Translation2d(imu.getAccelX(), imu.getAccelY());
+    boolean[] live = {false};
+    return () -> {
+      double ax = imu.getAccelX();
+      double ay = imu.getAccelY();
+      double az = imu.getAccelZ();
+      if (!live[0]) {
+        if (Math.abs(ax) > 1e-6
+            || Math.abs(ay) > 1e-6
+            || Math.abs(imu.getGyroRateZ()) > 1e-6
+            || Math.abs(imu.getYawRadians()) > 1e-6) {
+          live[0] = true;
+        } else {
+          return new Translation2d(Double.NaN, Double.NaN);
+        }
+      }
+      double normSq = ax * ax + ay * ay + az * az;
+      if (!Double.isFinite(normSq) || normSq < 1.0) {
+        return new Translation2d(Double.NaN, Double.NaN);
+      }
+      // Subtract 3D gravity in body coordinates from roll (angleX) and pitch (angleY):
+      // R^T * [0, 0, g] = [-g * sin(pitch), g * cos(pitch) * sin(roll), g * cos(pitch) * cos(roll)]
+      // (HALSIM populates Euler angles rather than the quaternion).
+      double roll = imu.getAngleX();
+      double pitch = imu.getAngleY();
+      double g = OverPigeon.kStandardGravityMetersPerSecondSquared;
+      double gravityBodyX = -g * Math.sin(pitch);
+      double gravityBodyY = g * Math.cos(pitch) * Math.sin(roll);
+      return new Translation2d(ax - gravityBodyX, ay - gravityBodyY);
+    };
   }
 
   /** Uses {@link OverPigeon} on real hardware and {@link OnboardIMU} (flat) in simulation. */

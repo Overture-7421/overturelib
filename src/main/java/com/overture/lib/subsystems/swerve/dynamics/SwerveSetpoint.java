@@ -19,6 +19,7 @@ public final class SwerveSetpoint {
   public final double[] wheelFeedforwardAccelMps2;
   public final double[] wheelNormalLoadsN;
   public final double estimatedDrivetrainSupplyCurrentA;
+  public final double[] azimuthVelocitiesRadPerSec;
 
   public SwerveSetpoint(
       ChassisVelocities chassisSpeeds,
@@ -27,12 +28,31 @@ public final class SwerveSetpoint {
       double[] wheelFeedforwardAccelMps2,
       double[] wheelNormalLoadsN,
       double estimatedDrivetrainSupplyCurrentA) {
+    this(
+        chassisSpeeds,
+        moduleStates,
+        wheelFeedforwardNewtons,
+        wheelFeedforwardAccelMps2,
+        wheelNormalLoadsN,
+        estimatedDrivetrainSupplyCurrentA,
+        new double[moduleStates.length]);
+  }
+
+  public SwerveSetpoint(
+      ChassisVelocities chassisSpeeds,
+      SwerveModuleVelocity[] moduleStates,
+      double[] wheelFeedforwardNewtons,
+      double[] wheelFeedforwardAccelMps2,
+      double[] wheelNormalLoadsN,
+      double estimatedDrivetrainSupplyCurrentA,
+      double[] azimuthVelocitiesRadPerSec) {
     this.chassisSpeeds = chassisSpeeds;
     this.moduleStates = moduleStates;
     this.wheelFeedforwardNewtons = wheelFeedforwardNewtons;
     this.wheelFeedforwardAccelMps2 = wheelFeedforwardAccelMps2;
     this.wheelNormalLoadsN = wheelNormalLoadsN;
     this.estimatedDrivetrainSupplyCurrentA = estimatedDrivetrainSupplyCurrentA;
+    this.azimuthVelocitiesRadPerSec = azimuthVelocitiesRadPerSec;
   }
 
   /** Creates a stationary setpoint with modules pointed along the given angles. */

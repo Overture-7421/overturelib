@@ -36,7 +36,7 @@ package is `com.overture.lib`:
 | `robots` | `RobotConstants` |
 | `sensors` | `OverCANCoder`, `OverPigeon` |
 | `subsystems.leds` | `LedsManager` and its effects |
-| `subsystems.swerve` | Swerve chassis, modules and speed helpers |
+| `subsystems.swerve` | `SwerveChassis`, `SwerveChassisConfig`, `SwerveModule`, `SwerveDodge`, `dynamics` |
 | `subsystems.vision` | `OverVision`, `CameraConfig`, `LimelightHelpers` |
 | `utils` | Logging, alliance flipping, assorted helpers |
 
@@ -53,8 +53,8 @@ package is `com.overture.lib`:
   constructor, and drive the motor with Phoenix control requests.
 - **There is no simulation layer.** A simulator that runs the unmodified robot code is used
   instead.
-- **`SwerveBase` extends `SubsystemBase`**, so the hierarchy is `SubsystemBase` →
-  `SwerveBase` → `SwerveChassis` → your drivetrain.
+- **`SwerveChassis` extends `SubsystemBase`**, configured declaratively from CAD facts via
+  `SwerveChassisConfig`.
 - **Path following is wired up in the robot project.** The library does not configure a
   path follower or depend on one, so a robot can follow paths with
   PathPlanner, BLine or anything else.

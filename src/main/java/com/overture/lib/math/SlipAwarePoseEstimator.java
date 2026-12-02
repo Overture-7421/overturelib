@@ -691,8 +691,12 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     } else {
       double alpha = config.slipFilterSmoothing;
       double oneMinusAlpha = 1.0 - alpha;
-      filtNuAx = alpha * filtNuAx + oneMinusAlpha * (imuAxMetersPerSecondSquared - wheelAx);
-      filtNuAy = alpha * filtNuAy + oneMinusAlpha * (imuAyMetersPerSecondSquared - wheelAy);
+      // Bound single-step residual to +/-25 m/s^2 (~2.5 g) so asynchronous CAN sample-boundary
+      // quantization spikes cancel symmetrically instead of falsely triggering wheel slip.
+      double nuAx = Math.clamp(imuAxMetersPerSecondSquared - wheelAx, -25.0, 25.0);
+      double nuAy = Math.clamp(imuAyMetersPerSecondSquared - wheelAy, -25.0, 25.0);
+      filtNuAx = alpha * filtNuAx + oneMinusAlpha * nuAx;
+      filtNuAy = alpha * filtNuAy + oneMinusAlpha * nuAy;
       slipMagnitude = Math.hypot(filtNuAx, filtNuAy);
     }
 

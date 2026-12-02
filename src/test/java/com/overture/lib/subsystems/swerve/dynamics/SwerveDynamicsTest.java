@@ -197,8 +197,68 @@ class SwerveDynamicsTest {
       sp = gen.generate(sp, desiredRobot, dt, 11.8, 1.1, 110.0, null);
       headingRad += sp.chassisSpeeds.omega * dt;
     }
-    assertTrue(
+    assertEquals(
         Math.abs(sp.chassisSpeeds.omega) < 0.5,
+        true,
         "Spin braking while moving was sluggish: omega=" + sp.chassisSpeeds.omega);
+  }
+
+  @Test
+  void azimuthVelocityFeedforwardMatchesOppositeOfChassisSpinWhileTranslating() {
+    ChassisProfile p = shelbyProfile();
+    SwerveSetpointGenerator gen = new SwerveSetpointGenerator(p, kinematicsOf(p));
+    Rotation2d[] zeros = {Rotation2d.ZERO, Rotation2d.ZERO, Rotation2d.ZERO, Rotation2d.ZERO};
+    SwerveSetpoint sp = SwerveSetpoint.stationary(zeros, p.massKg());
+
+    // Bring chassis into steady field-relative translation + CCW spin (+4.0 rad/s).
+    double omega = 4.0;
+    double heading = 0.0;
+    Rotation2d[] anglesMinus1 = new Rotation2d[4];
+    double[] midAzVel = new double[4];
+    for (int i = 0; i < 35; i++) {
+      heading += sp.chassisSpeeds.omega * 0.02;
+      ChassisVelocities desired =
+          new ChassisVelocities(2.4, 0.0, omega).toRobotRelative(new Rotation2d(heading));
+      sp = gen.generate(sp, desired, 0.02, 12.0, 1.1, 140.0, null);
+      if (i == 32) {
+        for (int m = 0; m < 4; m++) {
+          anglesMinus1[m] = sp.moduleStates[m].angle;
+        }
+      } else if (i == 33) {
+        midAzVel = sp.azimuthVelocitiesRadPerSec.clone();
+      }
+    }
+
+    // Centered finite-difference d(theta_m)/dt at step 33 must match analytical azimuth velocity
+    // FF.
+    for (int m = 0; m < 4; m++) {
+      double centeredDiffRate = sp.moduleStates[m].angle.minus(anglesMinus1[m]).getRadians() / 0.04;
+      assertEquals(centeredDiffRate, midAzVel[m], 0.35);
+    }
+    assertTrue(
+        p.derivedTurnKVVoltsPerAzimuthRps() > 1.5 && p.derivedTurnKVVoltsPerAzimuthRps() < 3.5);
+  }
+
+  @Test
+  void topSpeedCentripetalCorneringIsNotChokedByLongitudinalBackEmf() {
+    ChassisProfile p = shelbyProfile();
+    SwerveSetpointGenerator gen = new SwerveSetpointGenerator(p, kinematicsOf(p));
+    Rotation2d[] zeros = {Rotation2d.ZERO, Rotation2d.ZERO, Rotation2d.ZERO, Rotation2d.ZERO};
+    SwerveSetpoint sp = SwerveSetpoint.stationary(zeros, p.massKg());
+
+    double maxSpeed = p.maxModuleSpeedMetersPerSec();
+    // Accelerate to near voltage-limited free speed at 11.4 V (~4.17 m/s).
+    for (int i = 0; i < 45; i++) {
+      sp =
+          gen.generate(sp, new ChassisVelocities(maxSpeed, 0.0, 0.0), 0.02, 11.4, 1.1, 120.0, null);
+    }
+    assertTrue(sp.chassisSpeeds.vx > 4.0);
+
+    // Command a pure 90-degree centripetal turn (+vy = 1.0 m/s while cruising near +vx max).
+    SwerveSetpoint next =
+        gen.generate(
+            sp, new ChassisVelocities(sp.chassisSpeeds.vx, 1.5, 0.0), 0.02, 11.4, 1.1, 120.0, null);
+    double ay = (next.chassisSpeeds.vy - sp.chassisSpeeds.vy) / 0.02;
+    assertTrue(ay > 6.0, "Expected crisp centripetal cornering accel at top speed, got ay=" + ay);
   }
 }

@@ -131,6 +131,17 @@ public class OverXboxController extends CommandXboxController {
   }
 
   /**
+   * Sets symmetric controller rumble intensity immediately ({@code 0.0} stops rumble).
+   *
+   * @param intensity rumble intensity in {@code [0, 1]}
+   */
+  public void setRumble(double intensity) {
+    double clamped = Math.clamp(intensity, 0.0, 1.0);
+    getHID().setRumble(GenericHID.RumbleType.LEFT_RUMBLE, clamped);
+    getHID().setRumble(GenericHID.RumbleType.RIGHT_RUMBLE, clamped);
+  }
+
+  /**
    * Returns a command that rumbles the controller.
    *
    * @param intensity the rumble intensity, from 0 to 1
@@ -139,15 +150,7 @@ public class OverXboxController extends CommandXboxController {
   public Command getRumbleCommand(double intensity) {
     // startEnd stops rumble automatically when the button is released or the command is
     // interrupted.
-    return Commands.startEnd(
-        () -> {
-          getHID().setRumble(GenericHID.RumbleType.LEFT_RUMBLE, intensity);
-          getHID().setRumble(GenericHID.RumbleType.RIGHT_RUMBLE, intensity);
-        },
-        () -> {
-          getHID().setRumble(GenericHID.RumbleType.LEFT_RUMBLE, 0.0);
-          getHID().setRumble(GenericHID.RumbleType.RIGHT_RUMBLE, 0.0);
-        });
+    return Commands.startEnd(() -> setRumble(intensity), () -> setRumble(0.0));
   }
 
   /**

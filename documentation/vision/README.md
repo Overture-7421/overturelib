@@ -31,8 +31,7 @@ OverVision vision = new OverVision(tagLayout, chassis, defaults, cameras);
 Notes on `CameraConfig`:
 
 - **`robotToCamera` is required for every camera**, using WPILib's robot coordinate system
-  (`+X` forward, `+Y` left, `+Z` up). Numbers used with the old `AprilTags`
-  `cameraToRobotSupplier` copy over unchanged. For Limelights, `OverVision` converts the
+  (`+X` forward, `+Y` left, `+Z` up). For Limelights, `OverVision` converts the
   axes and pushes the pose down to the camera automatically, so code is the single source
   of truth.
 - **Moving cameras (turrets, elevators)** pass a `Supplier<Transform3d>` instead of a fixed

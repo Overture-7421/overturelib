@@ -16,23 +16,10 @@ import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.system.DCMotor;
 
 /**
- * Declarative configuration for {@link SwerveChassis}.
- *
- * <p>Replaces subclassing boilerplate with a single readable configuration block built from CAD
- * facts (module locations, wheel diameter, gear ratios, motor model, mass, and optional dynamic
- * center of mass).
+ * Declarative configuration for {@link SwerveChassis}, built from CAD facts (module locations,
+ * wheel diameter, gear ratios, motor models, mass, and center of mass).
  */
 public final class SwerveChassisConfig {
-  /** Which layers of the physics control loop are active. */
-  public enum DynamicsMode {
-    /** Pure kinematic discretization and wheel desaturation (legacy baseline). */
-    LEGACY_KINEMATIC,
-    /** COM / weight-transfer traction and motor-envelope setpoint limiting (fixed default CoF). */
-    TRACTION_ONLY,
-    /** Full physics loop: COM/weight-transfer + online carpet grip + online battery budget. */
-    TRACTION_AND_ONLINE
-  }
-
   public final SwerveModuleConfig frontLeft;
   public final SwerveModuleConfig frontRight;
   public final SwerveModuleConfig backLeft;
@@ -42,7 +29,6 @@ public final class SwerveChassisConfig {
   public final ChassisProfile profile;
   public final SlipAwarePoseEstimator.Config estimatorConfig;
   public final HeadingController headingController;
-  public final DynamicsMode dynamicsMode;
   public final double batteryVoltageFloorV;
   public final double minDrivetrainBudgetAmps;
   public final double maxDrivetrainBudgetAmps;
@@ -55,6 +41,7 @@ public final class SwerveChassisConfig {
 
     this.profile = b.profileBuilder.build();
     double derivedKV = this.profile.derivedKVVoltsPerWheelRps();
+    double derivedTurnKV = this.profile.derivedTurnKVVoltsPerAzimuthRps();
 
     // Propagate shared drivetrain facts and auto-derived kV onto each module if not overridden.
     for (SwerveModuleConfig m :
@@ -73,17 +60,25 @@ public final class SwerveChassisConfig {
       if (m.DriveMotorConfig.Slot0.kP == 0.0) {
         m.DriveMotorConfig.Slot0.kP = 0.6;
       }
+      // Seed azimuth velocity feedforward kV (volts per mechanism rps) so continuous module
+      // rotation during spin-while-moving has zero back-EMF lag.
+      if (m.TurnMotorConfig.Slot0.kV == 0.0) {
+        m.TurnMotorConfig.Slot0.kV = derivedTurnKV;
+      }
+      if (m.TurnMotorConfig.Slot0.kP == 0.0) {
+        m.TurnMotorConfig.Slot0.kP = 75.0;
+        m.TurnMotorConfig.Slot0.kD = 0.40;
+        m.TurnMotorConfig.Slot0.kS = 0.15;
+      }
       // Seed torque-current velocity defaults in Slot1 when untouched (amps per wheel rps).
-      // Half the raw back-EMF slope (0.5 * kV / R_motor) gives crisp tracking without locking up
-      // lightly loaded inside wheels during hard braking/cornering.
       if (m.DriveMotorConfig.Slot1.kP == 0.0 && m.DriveMotorConfig.Slot1.kS == 0.0) {
         double motorROhms =
             Math.max(
                 0.01,
                 profile.driveMotor().nominalVoltage
                     / Math.max(1.0, profile.driveMotor().stallCurrent));
-        m.DriveMotorConfig.Slot1.kP = Math.clamp(0.75 * derivedKV / motorROhms, 18.0, 28.0);
-        m.DriveMotorConfig.Slot1.kV = 0.5;
+        m.DriveMotorConfig.Slot1.kP = Math.clamp(0.85 * derivedKV / motorROhms, 22.0, 32.0);
+        m.DriveMotorConfig.Slot1.kV = 0.45;
         m.DriveMotorConfig.Slot1.kS = 2.0;
       }
     }
@@ -101,7 +96,6 @@ public final class SwerveChassisConfig {
     this.estimatorConfig = new SlipAwarePoseEstimator.Config(b.estimatorConfig);
     this.headingController =
         b.headingController != null ? b.headingController : new HeadingController();
-    this.dynamicsMode = b.dynamicsMode;
     this.batteryVoltageFloorV = b.batteryVoltageFloorV;
     this.minDrivetrainBudgetAmps = b.minDrivetrainBudgetAmps;
     this.maxDrivetrainBudgetAmps = b.maxDrivetrainBudgetAmps;
@@ -127,7 +121,6 @@ public final class SwerveChassisConfig {
     private final ChassisProfile.Builder profileBuilder = ChassisProfile.builder();
     private SlipAwarePoseEstimator.Config estimatorConfig = new SlipAwarePoseEstimator.Config();
     private HeadingController headingController;
-    private DynamicsMode dynamicsMode = DynamicsMode.TRACTION_AND_ONLINE;
     private double batteryVoltageFloorV = 9.4;
     private double minDrivetrainBudgetAmps = 55.0;
     private double maxDrivetrainBudgetAmps = 115.0;
@@ -185,7 +178,23 @@ public final class SwerveChassisConfig {
       profileBuilder
           .driveMotor(driveMotor)
           .driveGearRatio(driveGearRatio)
+          .turnGearRatio(turnGearRatio)
           .wheelDiameterMeters(wheelDiameterMeters);
+      return this;
+    }
+
+    public Builder drivetrain(
+        DCMotor driveMotor,
+        DCMotor turnMotor,
+        double driveGearRatio,
+        double turnGearRatio,
+        double wheelDiameterMeters) {
+      profileBuilder.turnMotor(turnMotor);
+      return drivetrain(driveMotor, driveGearRatio, turnGearRatio, wheelDiameterMeters);
+    }
+
+    public Builder turnMotor(DCMotor turnMotor) {
+      profileBuilder.turnMotor(turnMotor);
       return this;
     }
 
@@ -230,11 +239,6 @@ public final class SwerveChassisConfig {
 
     public Builder driveControlMode(DriveControlMode mode) {
       this.driveControlMode = Objects.requireNonNull(mode, "mode");
-      return this;
-    }
-
-    public Builder dynamicsMode(DynamicsMode mode) {
-      this.dynamicsMode = Objects.requireNonNull(mode, "mode");
       return this;
     }
 

@@ -12,10 +12,12 @@ import com.ctre.phoenix6.configs.MountPoseConfigs;
 import com.ctre.phoenix6.configs.Pigeon2Configuration;
 import com.ctre.phoenix6.hardware.Pigeon2;
 import java.util.Objects;
+import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.util.Units;
+import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 import org.wpilib.units.measure.LinearAcceleration;
 import org.wpilib.util.Alert;
@@ -35,9 +37,12 @@ public class OverPigeon extends Pigeon2 {
   public static final double kStandardGravityMetersPerSecondSquared = 9.80665;
 
   private static final double kDefaultMotionSignalHz = 100.0;
+  private static final double kDefaultOdometrySignalHz = 200.0;
 
+  private final CANBus canBus;
   private final Alert isConnectedAlert;
 
+  private final StatusSignal<Angle> yawSignal;
   private final StatusSignal<LinearAcceleration> accelerationXSignal;
   private final StatusSignal<LinearAcceleration> accelerationYSignal;
   private final StatusSignal<LinearAcceleration> accelerationZSignal;
@@ -46,6 +51,7 @@ public class OverPigeon extends Pigeon2 {
   private final StatusSignal<Double> gravityVectorZSignal;
   private final StatusSignal<AngularVelocity> angularVelocityZWorldSignal;
   private final BaseStatusSignal[] linearAccelSignals;
+  private final BaseStatusSignal[] odometrySignals;
 
   // Cached 3x3 rotation matrix mapping Pigeon-frame vectors into robot-frame (+X fwd, +Y left, +Z
   // up) vectors. Defaults to identity (flat mount, arrow forward).
@@ -76,6 +82,7 @@ public class OverPigeon extends Pigeon2 {
    */
   public OverPigeon(int deviceId, CANBus canbus) {
     super(deviceId, canbus);
+    this.canBus = canbus != null ? canbus : new CANBus("");
 
     String busLabel =
         (canbus != null && !canbus.getName().isEmpty()) ? ("@" + canbus.getName()) : "";
@@ -86,6 +93,7 @@ public class OverPigeon extends Pigeon2 {
             "Pigeon " + deviceId + busLabel + " is not connected",
             Alert.Level.MEDIUM);
 
+    yawSignal = getYaw(false);
     accelerationXSignal = getAccelerationX(false);
     accelerationYSignal = getAccelerationY(false);
     accelerationZSignal = getAccelerationZ(false);
@@ -102,6 +110,11 @@ public class OverPigeon extends Pigeon2 {
           gravityVectorYSignal,
           gravityVectorZSignal
         };
+    odometrySignals = new BaseStatusSignal[] {yawSignal, angularVelocityZWorldSignal};
+
+    // High-rate yaw and yaw-rate for zero-lag odometry and heading latency compensation.
+    BaseStatusSignal.setUpdateFrequencyForAll(
+        kDefaultOdometrySignalHz, yawSignal, angularVelocityZWorldSignal);
 
     // On CAN 2.0 these default to 10 Hz, which is too slow to catch wheel slip or collisions.
     BaseStatusSignal.setUpdateFrequencyForAll(
@@ -111,8 +124,7 @@ public class OverPigeon extends Pigeon2 {
         accelerationZSignal,
         gravityVectorXSignal,
         gravityVectorYSignal,
-        gravityVectorZSignal,
-        angularVelocityZWorldSignal);
+        gravityVectorZSignal);
 
     refreshMountPose();
   }
@@ -336,5 +348,30 @@ public class OverPigeon extends Pigeon2 {
    */
   public double getAngularVelocityZRadiansPerSecond() {
     return Units.degreesToRadians(angularVelocityZWorldSignal.refresh().getValueAsDouble());
+  }
+
+  /** Returns the CAN bus this Pigeon lives on. */
+  public CANBus getCanBus() {
+    return canBus;
+  }
+
+  /** Returns the 200 Hz yaw and world-Z angular velocity signals for batched refresh. */
+  public BaseStatusSignal[] getOdometrySignals() {
+    return odometrySignals;
+  }
+
+  /**
+   * Returns the latency-compensated heading from the most recently refreshed yaw and yaw-rate
+   * signals.
+   */
+  public Rotation2d getLatencyCompensatedRotation2d() {
+    double yawDeg =
+        BaseStatusSignal.getLatencyCompensatedValueAsDouble(yawSignal, angularVelocityZWorldSignal);
+    return Rotation2d.fromDegrees(yawDeg);
+  }
+
+  /** Returns the cached world-Z angular velocity in rad/s from the most recent batched refresh. */
+  public double getCachedAngularVelocityZRadiansPerSecond() {
+    return Units.degreesToRadians(angularVelocityZWorldSignal.getValueAsDouble());
   }
 }

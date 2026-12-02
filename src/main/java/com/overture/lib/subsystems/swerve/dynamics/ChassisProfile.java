@@ -32,8 +32,10 @@ public final class ChassisProfile {
   private final Translation2d[] moduleLocations;
   private final double wheelRadiusMeters;
   private final double driveGearRatio;
+  private final double turnGearRatio;
   private final double driveEfficiency;
   private final DCMotor driveMotor;
+  private final DCMotor turnMotor;
   private final double statorCurrentLimitAmps;
   private final double supplyCurrentLimitAmps;
   private final double defaultCoF;
@@ -46,12 +48,17 @@ public final class ChassisProfile {
     this.moiKgM2 = b.moiKgM2 > 0.0 ? b.moiKgM2 : estimateMoi(b.massKg, this.moduleLocations);
     this.wheelRadiusMeters = b.wheelRadiusMeters;
     this.driveGearRatio = b.driveGearRatio;
+    this.turnGearRatio = b.turnGearRatio;
     this.driveEfficiency = b.driveEfficiency;
     this.driveMotor = b.driveMotor;
+    this.turnMotor = b.turnMotor;
     this.statorCurrentLimitAmps = b.statorCurrentLimitAmps;
     this.supplyCurrentLimitAmps = b.supplyCurrentLimitAmps;
     this.defaultCoF = b.defaultCoF;
-    this.maxAzimuthRadPerSec = b.maxAzimuthRadPerSec;
+    this.maxAzimuthRadPerSec =
+        b.maxAzimuthRadPerSec > 0.0
+            ? b.maxAzimuthRadPerSec
+            : Math.max(8.0, this.turnMotor.freeSpeed / this.turnGearRatio);
     this.centerOfMassSupplier = b.centerOfMassSupplier;
   }
 
@@ -100,12 +107,20 @@ public final class ChassisProfile {
     return driveGearRatio;
   }
 
+  public double turnGearRatio() {
+    return turnGearRatio;
+  }
+
   public double driveEfficiency() {
     return driveEfficiency;
   }
 
   public DCMotor driveMotor() {
     return driveMotor;
+  }
+
+  public DCMotor turnMotor() {
+    return turnMotor;
   }
 
   public double statorCurrentLimitAmps() {
@@ -139,6 +154,12 @@ public final class ChassisProfile {
   public double derivedKVVoltsPerWheelRps() {
     double freeWheelRps = (driveMotor.freeSpeed / driveGearRatio) / (2.0 * Math.PI);
     return driveMotor.nominalVoltage / freeWheelRps;
+  }
+
+  /** Derived nominal voltage feedforward kV in volts per module azimuth rotation per second. */
+  public double derivedTurnKVVoltsPerAzimuthRps() {
+    double freeAzimuthRps = (turnMotor.freeSpeed / turnGearRatio) / (2.0 * Math.PI);
+    return turnMotor.nominalVoltage / Math.max(1e-3, freeAzimuthRps);
   }
 
   /** Motor stator current (A) needed to produce 1 Newton of longitudinal tire force. */
@@ -204,12 +225,14 @@ public final class ChassisProfile {
         };
     private double wheelRadiusMeters = 0.0508;
     private double driveGearRatio = 6.75;
+    private double turnGearRatio = 21.428571428571427;
     private double driveEfficiency = kDefaultEfficiency;
     private DCMotor driveMotor = DCMotor.getKrakenX60Foc(1);
+    private DCMotor turnMotor = DCMotor.getKrakenX44Foc(1);
     private double statorCurrentLimitAmps = 80.0;
     private double supplyCurrentLimitAmps = 60.0;
     private double defaultCoF = kDefaultCoF;
-    private double maxAzimuthRadPerSec = 12.0;
+    private double maxAzimuthRadPerSec = 0.0;
     private Supplier<Translation3d> centerOfMassSupplier = () -> new Translation3d(0.0, 0.0, 0.25);
 
     public Builder massKg(double massKg) {
@@ -241,6 +264,11 @@ public final class ChassisProfile {
       return this;
     }
 
+    public Builder turnGearRatio(double ratio) {
+      this.turnGearRatio = Math.max(0.5, ratio);
+      return this;
+    }
+
     public Builder driveEfficiency(double efficiency) {
       this.driveEfficiency = Math.clamp(efficiency, 0.5, 1.0);
       return this;
@@ -248,6 +276,11 @@ public final class ChassisProfile {
 
     public Builder driveMotor(DCMotor motor) {
       this.driveMotor = Objects.requireNonNull(motor, "motor");
+      return this;
+    }
+
+    public Builder turnMotor(DCMotor motor) {
+      this.turnMotor = Objects.requireNonNull(motor, "motor");
       return this;
     }
 

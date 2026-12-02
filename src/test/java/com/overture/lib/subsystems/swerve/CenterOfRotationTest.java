@@ -251,26 +251,4 @@ class CenterOfRotationTest {
         dt);
     assertTrue(grip.isAnyWheelSlipping(), "Real BR wheelspin during corner spin must be detected");
   }
-
-  @Test
-  void selectPivotModuleChoosesLeadingInsideCornerForAllManeuvers() {
-    Translation2d[] locs = profile().moduleLocations();
-    Translation2d fl = locs[0];
-    Translation2d fr = locs[1];
-    Translation2d bl = locs[2];
-    Translation2d br = locs[3];
-
-    // Forward + CCW spin -> Front-Left
-    assertEquals(fl, SwerveChassis.selectPivotModule(locs, new ChassisVelocities(2.0, 0.0, 3.0)));
-    // Forward + CW spin -> Front-Right
-    assertEquals(fr, SwerveChassis.selectPivotModule(locs, new ChassisVelocities(2.0, 0.0, -3.0)));
-    // Reverse + CCW spin -> Back-Right (inside of left turn while reversing)
-    assertEquals(br, SwerveChassis.selectPivotModule(locs, new ChassisVelocities(-2.0, 0.0, 3.0)));
-    // Reverse + CW spin -> Back-Left
-    assertEquals(bl, SwerveChassis.selectPivotModule(locs, new ChassisVelocities(-2.0, 0.0, -3.0)));
-    // Stationary + CCW spin -> Front-Left
-    assertEquals(fl, SwerveChassis.selectPivotModule(locs, new ChassisVelocities(0.0, 0.0, 3.0)));
-    // Stationary + CW spin -> Front-Right
-    assertEquals(fr, SwerveChassis.selectPivotModule(locs, new ChassisVelocities(0.0, 0.0, -3.0)));
-  }
 }
