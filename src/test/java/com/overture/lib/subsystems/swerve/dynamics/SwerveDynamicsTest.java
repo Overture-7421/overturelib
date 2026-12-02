@@ -146,4 +146,59 @@ class SwerveDynamicsTest {
     assertTrue(sp.moduleStates[0].velocity < -3.0);
     assertTrue(avgUs < 200.0, "Setpoint step took too long: " + avgUs + " us");
   }
+
+  @Test
+  void turningWhileMovingIsResponsiveAndStopsCrisply() {
+    ChassisProfile p = shelbyProfile();
+    SwerveSetpointGenerator gen = new SwerveSetpointGenerator(p, kinematicsOf(p));
+    Rotation2d[] zeros = {Rotation2d.ZERO, Rotation2d.ZERO, Rotation2d.ZERO, Rotation2d.ZERO};
+    SwerveSetpoint sp = SwerveSetpoint.stationary(zeros, p.massKg());
+
+    // Accelerate to full forward speed (~4.3 m/s) along +X field.
+    double maxSpeed = p.maxModuleSpeedMetersPerSec();
+    double dt = 0.02;
+    for (int i = 0; i < 40; i++) {
+      sp = gen.generate(sp, new ChassisVelocities(maxSpeed, 0.0, 0.0), dt, 12.0, 1.1, 110.0, null);
+    }
+    assertTrue(sp.chassisSpeeds.vx > 4.0);
+
+    // Snap full right stick (1.5 rot/s = 9.42 rad/s) while keeping full forward field-relative
+    // left stick (identical to DriveCommand): must ramp briskly (> 3.0 rad/s in 0.30 s) and reach
+    // > 5.0 rad/s steady state without artificial floor throttling.
+    double fullTurnCmd = 1.5 * 2.0 * Math.PI;
+    double headingRad = 0.0;
+    for (int i = 0; i < 15; i++) {
+      ChassisVelocities desiredRobot =
+          new ChassisVelocities(maxSpeed, 0.0, fullTurnCmd)
+              .toRobotRelative(new Rotation2d(headingRad));
+      sp = gen.generate(sp, desiredRobot, dt, 11.8, 1.1, 110.0, null);
+      headingRad += sp.chassisSpeeds.omega * dt;
+    }
+    assertTrue(
+        sp.chassisSpeeds.omega > 3.0,
+        "Turn-in while moving at full speed was sluggish: omega=" + sp.chassisSpeeds.omega);
+
+    for (int i = 0; i < 12; i++) {
+      ChassisVelocities desiredRobot =
+          new ChassisVelocities(maxSpeed, 0.0, fullTurnCmd)
+              .toRobotRelative(new Rotation2d(headingRad));
+      sp = gen.generate(sp, desiredRobot, dt, 11.8, 1.1, 110.0, null);
+      headingRad += sp.chassisSpeeds.omega * dt;
+    }
+    assertTrue(
+        sp.chassisSpeeds.omega > 5.0,
+        "Steady turn rate while moving full speed too low: omega=" + sp.chassisSpeeds.omega);
+
+    // Release right stick while continuing field-relative forward: spin must brake back below
+    // 0.5 rad/s within 0.28 s (14 steps) so heading does not drift/overshoot.
+    for (int i = 0; i < 14; i++) {
+      ChassisVelocities desiredRobot =
+          new ChassisVelocities(maxSpeed, 0.0, 0.0).toRobotRelative(new Rotation2d(headingRad));
+      sp = gen.generate(sp, desiredRobot, dt, 11.8, 1.1, 110.0, null);
+      headingRad += sp.chassisSpeeds.omega * dt;
+    }
+    assertTrue(
+        Math.abs(sp.chassisSpeeds.omega) < 0.5,
+        "Spin braking while moving was sluggish: omega=" + sp.chassisSpeeds.omega);
+  }
 }
