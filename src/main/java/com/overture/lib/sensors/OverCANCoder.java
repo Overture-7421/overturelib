@@ -13,8 +13,7 @@ import org.wpilib.util.Alert;
 public class OverCANCoder extends CANcoder {
   private final CANcoderConfiguration canCoderConfiguration = new CANcoderConfiguration();
 
-  private final Alert isConnectedAlert =
-      new Alert("Devices", "CANCoder is not connected", Alert.Level.MEDIUM);
+  private final Alert isConnectedAlert;
 
   /**
    * Constructs an OverCANCoder and applies the given configuration.
@@ -32,7 +31,13 @@ public class OverCANCoder extends CANcoder {
 
     getConfigurator().apply(canCoderConfiguration);
 
-    isConnectedAlert.setText("CANCoder " + config.CanCoderId + " is not connected");
+    String busLabel = (bus != null && !bus.getName().isEmpty()) ? ("@" + bus.getName()) : "";
+    isConnectedAlert =
+        new Alert(
+            "Devices",
+            "CANCoder-" + config.CanCoderId + busLabel,
+            "CANCoder " + config.CanCoderId + busLabel + " is not connected",
+            Alert.Level.MEDIUM);
   }
 
   /**

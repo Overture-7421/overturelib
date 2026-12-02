@@ -4,8 +4,9 @@ Guides for using the library from a robot project, with the example code they re
 
 | Guide | What it covers |
 | ----- | -------------- |
-| [swerve](swerve/README.md) | Building a drivetrain on `SwerveChassis` and following paths with it, using PathPlanner or BLine |
-| [vision](vision/README.md) | Feeding the chassis from Limelights with `AprilTags`, and the dashboard switch for tuning a camera while disabled |
+| [swerve](swerve/README.md) | Building a drivetrain on `SwerveChassis`, wiring IMU hooks, and following paths with PathPlanner or BLine |
+| [vision](vision/README.md) | Configuring all Limelight and PhotonVision cameras in one `OverVision` subsystem, plus disabled camera throttling |
+| [pose-estimator](pose-estimator/README.md) | Plain-English guide to `SlipAwarePoseEstimator`: how it works, what its logs mean, and every live `/Tunables` knob |
 | [alliance-flip](alliance-flip/README.md) | Writing field positions once, in blue coordinates, and getting the red ones from them |
 
 ## About the examples

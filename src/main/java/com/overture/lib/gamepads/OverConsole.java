@@ -18,8 +18,7 @@ import org.wpilib.util.Alert;
 public class OverConsole {
   private final CommandGenericHID hid;
 
-  private final Alert isConnectedAlert =
-      new Alert("Controllers", "Console is not connected", Alert.Level.MEDIUM);
+  private final Alert isConnectedAlert;
 
   /**
    * Constructs an OverConsole.
@@ -28,6 +27,12 @@ public class OverConsole {
    */
   public OverConsole(int port) {
     hid = new CommandGenericHID(port);
+    isConnectedAlert =
+        new Alert(
+            "Controllers",
+            "Console-" + port,
+            "Console " + port + " is not connected",
+            Alert.Level.MEDIUM);
   }
 
   /**

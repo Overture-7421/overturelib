@@ -98,6 +98,7 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     testRuntimeOnly 'us.hebi.quickbuf:quickbuf-runtime:1.4'
+    testRuntimeOnly 'io.avaje:avaje-jsonb:3.14'
 
     // Desktop natives for the test JVM, so tests can bring the HAL up and drive classes that touch
     // real WPILib devices instead of leaving them with no coverage at all. WPILib publishes no

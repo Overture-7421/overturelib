@@ -4,9 +4,12 @@
 
 package frc.robot.Subsystems.Chassis;
 
-import frc.robot.lib.BLine.FollowPath;
-import frc.robot.lib.BLine.Path;
+import bline.commands.FollowPathV2;
+import bline.following.DriveType;
+import bline.path.Path;
+import java.util.Set;
 import org.wpilib.command2.Command;
+import org.wpilib.command2.Commands;
 import org.wpilib.math.controller.PIDController;
 
 /**
@@ -17,7 +20,7 @@ import org.wpilib.math.controller.PIDController;
  */
 public final class BLinePaths {
   private final Chassis chassis;
-  private final FollowPath.Builder builder;
+  private final FollowPathV2.Builder builder;
 
   /**
    * Wires BLine to the chassis.
@@ -27,21 +30,17 @@ public final class BLinePaths {
   public BLinePaths(Chassis chassis) {
     this.chassis = chassis;
 
-    // The gains are BLine's own starting values, not ones tuned on Shelby.
     builder =
-        new FollowPath.Builder(
+        new FollowPathV2.Builder(
+                DriveType.SWERVE,
                 chassis,
                 chassis::getEstimatedPose,
-                // Robot relative, both the speeds read and the speeds commanded.
+                chassis::resetPose,
                 chassis::getCurrentSpeeds,
                 chassis::setTargetSpeeds,
-                // Translation: how hard to drive at what is left of the path.
-                new PIDController(5.0, 0.0, 0.0),
-                // Rotation: how hard to turn towards the heading the path asks for.
-                new PIDController(3.0, 0.0, 0.0),
-                // Cross track: how hard to pull back onto the line between two points.
-                new PIDController(2.0, 0.0, 0.0))
-            // Paths are drawn on the blue side and flipped when we are red.
+                new PIDController(3.5, 0.0, 0.15),
+                new PIDController(6.0, 0.0, 0.3),
+                new PIDController(4.0, 0.0, 0.0))
             .withDefaultShouldFlip();
   }
 
@@ -52,23 +51,18 @@ public final class BLinePaths {
    * @return the command
    */
   public Command follow(String pathName) {
-    // The builder remembers its pose reset between builds, so it is set on every build rather
-    // than left to whichever method happened to run last.
-    return builder.withPoseReset(pose -> {}).build(new Path(pathName));
+    Path path = new Path(pathName);
+    return Commands.defer(() -> builder.build(path), Set.of(chassis));
   }
 
   /**
    * Places the robot at the start of a path, then follows it. For the first path of an auto.
    *
-   * <p>Only the first. BLine resets the pose every time a command built with a reset starts, so
-   * using this for a later path throws away whatever odometry and vision worked out on the way
-   * there.
-   *
    * @param pathName the path file in deploy/autos/paths, without the .json
    * @return the command
    */
   public Command resetAndFollow(String pathName) {
-    // resetPose rather than resetOdometry: placing the robot is a reset, not a correction.
-    return builder.withPoseReset(chassis::resetPose).build(new Path(pathName));
+    Path path = new Path(pathName);
+    return Commands.defer(() -> builder.build(path).withPoseReset(), Set.of(chassis));
   }
 }

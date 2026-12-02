@@ -31,13 +31,13 @@ package is `com.overture.lib`:
 | Package | What is in it |
 | ------- | ------------- |
 | `gamepads` | `OverXboxController`, `OverConsole` |
-| `math` | Interpolation, targeting while moving, axis filters |
+| `math` | `SlipAwarePoseEstimator`, `VisionMeasurement`, interpolation, targeting while moving, axis filters |
 | `motorcontrollers` | `OverTalonFX` |
 | `robots` | `RobotConstants` |
 | `sensors` | `OverCANCoder`, `OverPigeon` |
 | `subsystems.leds` | `LedsManager` and its effects |
-| `subsystems.swerve` | Swerve chassis, modules and speed helpers |
-| `subsystems.vision` | `AprilTags`, `LimelightHelpers` |
+| `subsystems.swerve` | `SwerveChassis`, `SwerveChassisConfig`, `SwerveModule`, `SwerveDodge`, `dynamics` |
+| `subsystems.vision` | `OverVision`, `CameraConfig`, `LimelightHelpers` |
 | `utils` | Logging, alliance flipping, assorted helpers |
 
 ## Conventions
@@ -53,14 +53,16 @@ package is `com.overture.lib`:
   constructor, and drive the motor with Phoenix control requests.
 - **There is no simulation layer.** A simulator that runs the unmodified robot code is used
   instead.
-- **`SwerveBase` extends `SubsystemBase`**, so the hierarchy is `SubsystemBase` →
-  `SwerveBase` → `SwerveChassis` → your drivetrain.
+- **`SwerveChassis` extends `SubsystemBase`**, configured declaratively from CAD facts via
+  `SwerveChassisConfig`.
 - **Path following is wired up in the robot project.** The library does not configure a
   path follower or depend on one, so a robot can follow paths with
   PathPlanner, BLine or anything else.
   [documentation/swerve](documentation/swerve/README.md) has a worked Java example of each.
-- **Standard deviations are `Matrix<N3, N1>`** (built with `VecBuilder.fill`), because
-  that is what the WPILib pose estimator takes.
+- **Vision measurement noise is computed from geometry.** `SlipAwarePoseEstimator` shapes
+  range, cross-range, and heading covariance automatically from tag count, distance,
+  ambiguity, and Limelight yaw lag; tune overall camera weight with `trustScale` rather
+  than hand-crafted standard-deviation matrices.
 - `LimelightHelpers.java` is vendored from
   [limelightlib-wpijava](https://github.com/LimelightVision/limelightlib-wpijava) (v1.14).
   Only its `package` declaration and one malformed Javadoc tag were changed.
@@ -151,9 +153,22 @@ changed underneath it:
 - **`ChassisSpeeds` is `ChassisVelocities` and `SwerveModuleState` is
   `SwerveModuleVelocity`**, so every library method that took or returned one now uses
   the new type. Their fields are `vx`, `vy`, `omega` and `velocity`.
-- **`AprilTags` takes an `org.wpilib.fields.Field`** where it took an
-  `AprilTagFieldLayout`, which no longer exists. Load one with
-  `Field.loadField(Fields.FRC_2026_REBUILT_WELDED)`.
+- **Vision is now a single `OverVision` subsystem instead of one `AprilTags` per camera.**
+  `AprilTags` is gone. Pass `Field.loadField(Fields.FRC_2026_REBUILT_WELDED)`, the chassis,
+  and a `List<CameraConfig>` (each with its camera name, `CameraKind.LIMELIGHT` or
+  `CameraKind.PHOTON_VISION`, and required `robotToCamera` transform — using the exact same
+  robot-to-camera numbers `cameraToRobotSupplier` took before) to one `OverVision`
+  instance. See [documentation/vision](documentation/vision/README.md).
+- **`SwerveBase` uses `SlipAwarePoseEstimator` instead of `SwerveDrivePoseEstimator`.**
+  `SwerveBase.odometry` changed type, and `SwerveChassis.addVisionMeasurement(Pose2d,
+  double, Matrix)` was replaced by `addVisionMeasurement(VisionMeasurement)`, which
+  `OverVision` feeds automatically. Override
+  `getMeasuredAccelerationXMetersPerSecondSquared()` and
+  `getMeasuredAccelerationYMetersPerSecondSquared()` on your `Chassis` using
+  `OverPigeon.getLinearAccelerationX/YMetersPerSecondSquared()` so slip and collision
+  detection are active (without them the estimator degrades gracefully to wheels + gyro +
+  vision with a one-time warning). See
+  [documentation/pose-estimator](documentation/pose-estimator/README.md).
 - **`OverRobot` is gone.** It only existed to drive the simulation. Extend `TimedRobot`
   and call `Logging.startLogging()` in the constructor, as shown above.
 - **`OverContainer` is gone** along with it. Drop `implements OverContainer` from
@@ -178,7 +193,7 @@ changed underneath it:
 - **`SwerveModule.setDriveNeutralMode` and `restoreDriveNeutralMode` are gone.** X mode
   brakes through the drive request, so nothing used them.
 - **The C++ library is gone.** Only `OvertureLib-java` is published.
-- **The `simulation` package is gone**, and `AprilTags` no longer creates simulated
+- **The `simulation` package is gone**, and `OverVision` does not create simulated
   cameras.
 - **`OverConsole` wraps a `CommandGenericHID` instead of extending it**, because WPILib
   made that class final, and it now exposes buttons only: `button(int)`, `isConnected()`

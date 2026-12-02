@@ -19,8 +19,7 @@ import org.wpilib.util.Alert;
  * motor with Phoenix control requests.
  */
 public class OverTalonFX extends TalonFX {
-  private final Alert isConnectedAlert =
-      new Alert("Devices", "TalonFX is not connected", Alert.Level.HIGH);
+  private final Alert isConnectedAlert;
 
   /**
    * Constructs an OverTalonFX and applies the given configuration.
@@ -36,7 +35,13 @@ public class OverTalonFX extends TalonFX {
 
     getConfigurator().apply(config);
 
-    isConnectedAlert.setText("Motor " + id + " is not connected");
+    String busLabel = (bus != null && !bus.getName().isEmpty()) ? ("@" + bus.getName()) : "";
+    isConnectedAlert =
+        new Alert(
+            "Devices",
+            "Motor-" + id + busLabel,
+            "Motor " + id + busLabel + " is not connected",
+            Alert.Level.HIGH);
   }
 
   /**
