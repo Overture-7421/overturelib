@@ -274,6 +274,125 @@ class SwerveDodgeTest {
         "Flick-after Wave X=" + waveAfter.getX() + " vs Matador X=" + matadorAfter.getX());
   }
 
+  @Test
+  void wideHumanSweepBeforeAndAfterRbTriggersReliably() {
+    Pose2d waveEarly = simulateFlickAndTap(30.0, -11);
+    Pose2d matadorEarly = simulateFlickAndTap(90.0, -11);
+    Pose2d waveLate = simulateFlickAndTap(30.0, 6);
+    Pose2d matadorLate = simulateFlickAndTap(90.0, 6);
+
+    assertTrue(
+        waveEarly.getX() > matadorEarly.getX() + 0.45,
+        "220ms-early Wave X=" + waveEarly.getX() + " vs Matador X=" + matadorEarly.getX());
+    assertTrue(
+        waveLate.getX() > matadorLate.getX() + 0.40,
+        "120ms-late Wave X=" + waveLate.getX() + " vs Matador X=" + matadorLate.getX());
+  }
+
+  @Test
+  void standstillAndSlowRollBurstDirectlyTowardLeftStickInsteadOfPerpendicular() {
+    ChassisProfile profile = shelbyProfile();
+    SwerveDriveKinematics kin = new SwerveDriveKinematics(profile.moduleLocations());
+    SwerveSetpointGenerator gen = new SwerveSetpointGenerator(profile, kin);
+    SwerveDodge.Config cfg = new SwerveDodge.Config();
+    SwerveDodge.InputHistory hist = new SwerveDodge.InputHistory();
+    SwerveDodge.Engine dodge =
+        new SwerveDodge.Engine(
+            profile.moduleLocations(), profile.maxModuleSpeedMetersPerSec(), cfg, hist);
+
+    Pose2d pose = new Pose2d(4.0, 4.035, Rotation2d.ZERO);
+    SwerveSetpoint sp =
+        SwerveSetpoint.stationary(
+            new Rotation2d[] {Rotation2d.ZERO, Rotation2d.ZERO, Rotation2d.ZERO, Rotation2d.ZERO},
+            profile.massKg());
+    double dt = 0.02;
+
+    dodge.start(pose.getRotation());
+    for (int step = 0; step < 25; step++) {
+      ChassisVelocities stickField =
+          step < 3 ? new ChassisVelocities() : new ChassisVelocities(0.0, 3.0, 0.0);
+      ChassisVelocities measField = sp.chassisSpeeds.toFieldRelative(pose.getRotation());
+      hist.record(stickField.vx, stickField.vy, measField.vx, measField.vy);
+
+      ChassisVelocities cmdRobot = stickField.toRobotRelative(pose.getRotation());
+      ChassisState st =
+          new ChassisState(pose, sp.chassisSpeeds, new ChassisAccels(), dt, step * dt);
+      SwerveDodge.DodgeStep ds = dodge.step(cmdRobot, st, false, step < 2);
+      assertFalse(dodge.isContactParry(), "Standstill launch must NOT false-trigger Contact Parry");
+      Translation2d cor = ds.centerOfRotationRobot();
+      ChassisVelocities centerCmd =
+          cor.getNorm() > 1e-6
+              ? SwerveChassis.toChassisCenterSpeeds(ds.fulcrumSpeedsRobot(), cor)
+              : ds.fulcrumSpeedsRobot();
+      sp = gen.generate(sp, centerCmd, dt, 12.0, 1.1, 115.0, null, cor);
+      ChassisVelocities body = kin.toChassisVelocities(sp.moduleStates);
+      pose = integrateTwist(pose, body.vx * dt, body.vy * dt, body.omega * dt);
+    }
+
+    assertTrue(
+        pose.getY() - 4.035 > 0.70,
+        "Expected crisp +Y burst toward Left Stick, got dY=" + (pose.getY() - 4.035));
+    assertEquals(4.0, pose.getX(), 0.15, "Should not drift perpendicular to Left Stick");
+  }
+
+  @Test
+  void launchInertiaAndReversalsDoNotFalseTriggerContactParryWhileTruePinDoes() {
+    SwerveDodge.InputHistory hist = new SwerveDodge.InputHistory();
+    double v = 0.0;
+    for (int i = 0; i < 15; i++) {
+      v = Math.min(4.39, v + 7.0 * 0.02);
+      hist.record(4.39, 0.0, v, 0.0);
+      assertFalse(
+          hist.isPinned(), "Normal launch inertia must never trigger isPinned at step " + i);
+    }
+
+    for (int i = 0; i < 20; i++) {
+      v = Math.max(-4.39, v - 8.5 * 0.02);
+      hist.record(-4.39, 0.0, v, 0.0);
+      assertFalse(
+          hist.isPinned(), "180-deg reversal crossing zero speed must never trigger isPinned");
+    }
+
+    for (int i = 0; i < 11; i++) {
+      hist.record(-4.0, 0.0, -0.10, 0.0);
+    }
+    assertTrue(hist.isPinned(), "Sustained 220 ms defender pin must trigger Contact Parry");
+  }
+
+  @Test
+  void rePressingRbDuringExitBlendOrLateWhipImmediatelyChainsNewDodge() {
+    ChassisProfile profile = shelbyProfile();
+    SwerveDodge.Config cfg = new SwerveDodge.Config();
+    SwerveDodge.InputHistory hist = new SwerveDodge.InputHistory();
+    SwerveDodge.Engine dodge =
+        new SwerveDodge.Engine(
+            profile.moduleLocations(), profile.maxModuleSpeedMetersPerSec(), cfg, hist);
+
+    Rotation2d heading = Rotation2d.ZERO;
+    Pose2d pose = new Pose2d(4.0, 4.0, heading);
+    ChassisVelocities vel = new ChassisVelocities(3.2, 0.0, 0.0);
+    for (int i = 0; i < 6; i++) {
+      hist.record(3.2, 0.0, 3.2, 0.0);
+    }
+
+    dodge.start(heading);
+    for (int step = 0; step < 11; step++) {
+      heading = heading.minus(Rotation2d.fromDegrees(7.0));
+      pose = new Pose2d(4.0 + step * 0.05, 4.0, heading);
+      ChassisState st = new ChassisState(pose, vel, new ChassisAccels(), 0.02, step * 0.02);
+      dodge.step(new ChassisVelocities(3.2, 0.0, 0.0), st, false, step < 2);
+    }
+
+    ChassisVelocities rightStickRobot =
+        new ChassisVelocities(2.0, -3.0, 0.0).toRobotRelative(heading);
+    ChassisState st11 = new ChassisState(pose, vel, new ChassisAccels(), 0.02, 0.22);
+    SwerveDodge.DodgeStep chained = dodge.step(rightStickRobot, st11, false, true);
+    assertFalse(
+        chained.finished(), "Second RB press must chain a new active dodge instead of dropping");
+    assertEquals(
+        0.80, chained.rumbleIntensity(), 1e-6, "Chained dodge must fire fresh initial rumble");
+  }
+
   private static Pose2d simulateFlickAndTap(double flickAngleDeg, int flickOffsetStepsFromRb) {
     ChassisProfile profile = shelbyProfile();
     SwerveDriveKinematics kin = new SwerveDriveKinematics(profile.moduleLocations());
@@ -297,12 +416,12 @@ class SwerveDodgeTest {
             new double[] {166.9, 166.9, 166.9, 166.9},
             0.0);
 
-    int rbStep = 8;
+    int rbStep = 14;
     int flickStart = rbStep + flickOffsetStepsFromRb;
     int flickEnd = flickStart + 4; // 80 ms brief flick, then thumb releases to (0, 0)!
     double flickRad = Units.degreesToRadians(flickAngleDeg);
 
-    for (int step = 0; step < 48; step++) {
+    for (int step = 0; step < 54; step++) {
       ChassisVelocities stickField;
       if (step < Math.min(rbStep, flickStart)) {
         stickField = new ChassisVelocities(3.5, 0.0, 0.0);
