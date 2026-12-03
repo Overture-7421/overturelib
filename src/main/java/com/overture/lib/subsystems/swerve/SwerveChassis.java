@@ -9,6 +9,7 @@ import static org.wpilib.units.Units.MetersPerSecond;
 import static org.wpilib.units.Units.Volts;
 
 import com.ctre.phoenix6.BaseStatusSignal;
+import com.overture.lib.gamepads.OverXboxController;
 import com.overture.lib.math.ChassisAccels;
 import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.math.VisionMeasurement;
@@ -115,7 +116,6 @@ public class SwerveChassis extends SubsystemBase {
   private Translation2d pendingCenterOfRotation = kOrigin;
   private Translation2d activeCenterOfRotation = kOrigin;
   private final List<SpeedModifier> pendingModifiers = new ArrayList<>(4);
-  private final SwerveDodge.InputHistory dodgeInputHistory = new SwerveDodge.InputHistory();
 
   private boolean acceptingVisionMeasurements = true;
   private boolean characterizing = false;
@@ -449,38 +449,47 @@ public class SwerveChassis extends SubsystemBase {
     return Commands.run(() -> setCenterOfRotation(centerOfRotationSupplier.get()));
   }
 
-  SwerveDodge.InputHistory getDodgeInputHistory() {
-    return dodgeInputHistory;
-  }
-
   /**
-   * Videogame-style directional defender dodge (Vault Juke + Contact Bumper Roll-Off + Tap/Hold
-   * Quick-Cut + Slingshot Cancel + Haptic Rumble). Bind with {@code button.onTrue(...)}.
+   * Field-oriented 2D dodge arc: hold {@code holdButton} while keeping Left-Stick driving
+   * uninterrupted, and flick {@code fieldFlickSupplier} in any field direction to dodge toward that
+   * side of the current travel line. Flick strength scales lateral dodge distance; releasing {@code
+   * holdButton} mid-arc stops immediately for a lane change, while keeping it held returns the
+   * robot to its original travel line rotated {@code 180 deg}. Subsequent flicks while {@code
+   * holdButton} remains held chain or cancel into a new dodge immediately. Bind with {@code
+   * button.onTrue(...)}.
    *
    * @param holdButton supplier returning true while the dodge button remains held
+   * @param fieldFlickSupplier alliance-aware 2D field-oriented right-stick vector in {@code [-1,
+   *     1]^2} ({@code +X} = blue-to-red upfield, {@code +Y} = blue-left)
    * @param rumbleOutput optional controller rumble consumer in {@code [0, 1]} (nullable)
    * @param config dodge tuning parameters
-   * @return self-completing dodge command (does not require the chassis)
+   * @return dodge command active for the duration of {@code holdButton}
    */
   public Command dodge(
-      BooleanSupplier holdButton, DoubleConsumer rumbleOutput, SwerveDodge.Config config) {
-    return SwerveDodge.createCommand(this, holdButton, rumbleOutput, config);
+      BooleanSupplier holdButton,
+      Supplier<Translation2d> fieldFlickSupplier,
+      DoubleConsumer rumbleOutput,
+      SwerveDodge.Config config) {
+    return SwerveDodge.createCommand(this, holdButton, fieldFlickSupplier, rumbleOutput, config);
   }
 
   /**
-   * Videogame-style directional defender dodge with default tuning and haptic rumble feedback. Bind
-   * with {@code button.onTrue(...)}.
+   * Alliance-aware 2D field-oriented dodge bound to {@code driver}'s right stick and rumble. Bind
+   * with {@code driver.rightBumper().onTrue(chassis.dodge(driver.rightBumper(), driver, config))}.
    */
-  public Command dodge(BooleanSupplier holdButton, DoubleConsumer rumbleOutput) {
-    return dodge(holdButton, rumbleOutput, new SwerveDodge.Config());
+  public Command dodge(
+      BooleanSupplier holdButton, OverXboxController driver, SwerveDodge.Config config) {
+    Objects.requireNonNull(driver, "driver");
+    return dodge(holdButton, driver::getFieldOrientedRightStick, driver::setRumble, config);
   }
 
   /**
-   * Videogame-style directional defender dodge with default tuning and no rumble output. Bind with
-   * {@code button.onTrue(...)}.
+   * Alliance-aware 2D field-oriented dodge with default tuning bound to {@code driver}'s right
+   * stick and rumble. Bind with {@code
+   * driver.rightBumper().onTrue(chassis.dodge(driver.rightBumper(), driver))}.
    */
-  public Command dodge(BooleanSupplier holdButton) {
-    return dodge(holdButton, null, new SwerveDodge.Config());
+  public Command dodge(BooleanSupplier holdButton, OverXboxController driver) {
+    return dodge(holdButton, driver, new SwerveDodge.Config());
   }
 
   /** Drives field-relative from velocity suppliers (m/s, m/s, rad/s). */
@@ -514,11 +523,34 @@ public class SwerveChassis extends SubsystemBase {
     return Commands.run(() ->
         addSpeedModifier((desired, state) ->
             desired.omega =
-                headingController.calculate(
-                    state.pose().getRotation(),
-                    state.measuredSpeeds().omega,
+                calculateHeadingOmega(
+                    state,
                     targetHeading.get(),
-                    targetOmegaFeedforwardRadPerSec.getAsDouble())));
+                    targetOmegaFeedforwardRadPerSec.getAsDouble(),
+                    0.0)));
+  }
+
+  /**
+   * Layers zero-tuning 2nd-order field-point aiming onto whatever is driving the chassis, pointing
+   * the robot's front ({@code +X}) at {@code fieldTargetMeters} with automatic angular-velocity and
+   * angular-acceleration feedforward while moving.
+   */
+  public Command aimAtPoint(Supplier<Translation2d> fieldTargetMeters) {
+    return aimAtPoint(fieldTargetMeters, Rotation2d.ZERO);
+  }
+
+  /**
+   * Layers zero-tuning 2nd-order field-point aiming onto whatever is driving the chassis, pointing
+   * {@code robotFaceOffset} (e.g. {@code 180 deg} for a rear shooter) at {@code fieldTargetMeters}
+   * with automatic angular-velocity and angular-acceleration feedforward while moving.
+   */
+  public Command aimAtPoint(Supplier<Translation2d> fieldTargetMeters, Rotation2d robotFaceOffset) {
+    Objects.requireNonNull(fieldTargetMeters, "fieldTargetMeters");
+    Objects.requireNonNull(robotFaceOffset, "robotFaceOffset");
+    return Commands.run(() ->
+        addSpeedModifier((desired, state) ->
+            desired.omega =
+                calculateAimPointOmega(state, fieldTargetMeters.get(), robotFaceOffset)));
   }
 
   /** Layers a translation speed multiplier (e.g. slow mode); auto-expires on release. */
@@ -531,16 +563,64 @@ public class SwerveChassis extends SubsystemBase {
   }
 
   /**
-   * Helper for commands (such as Launch/VisionAlign) to compute heading omega using the chassis
-   * controller.
+   * Computes physics-derived PTOS heading omega using the 200 Hz gyro yaw rate, live carpet grip,
+   * and optional 1st-order target angular-rate feedforward.
    */
   public double calculateHeadingOmega(
       ChassisState state, Rotation2d targetHeading, double targetOmegaFeedforwardRadPerSec) {
+    return calculateHeadingOmega(state, targetHeading, targetOmegaFeedforwardRadPerSec, 0.0);
+  }
+
+  /**
+   * Computes physics-derived PTOS heading omega using the 200 Hz gyro yaw rate, live carpet grip,
+   * and both 1st-order ({@code omega_ff}) and 2nd-order ({@code alpha_ff}) target feedforwards.
+   */
+  public double calculateHeadingOmega(
+      ChassisState state,
+      Rotation2d targetHeading,
+      double targetOmegaFeedforwardRadPerSec,
+      double targetAlphaFeedforwardRadPerSec2) {
+    double gyroOmega = getGyroOmegaRadiansPerSecond();
+    double measuredOmega = Double.isFinite(gyroOmega) ? gyroOmega : state.measuredSpeeds().omega;
     return headingController.calculate(
-        state.pose().getRotation(),
-        state.measuredSpeeds().omega,
+        state,
+        measuredOmega,
         targetHeading,
-        targetOmegaFeedforwardRadPerSec);
+        targetOmegaFeedforwardRadPerSec,
+        targetAlphaFeedforwardRadPerSec2,
+        gripEstimator.getEstimatedMu());
+  }
+
+  /**
+   * Computes physics-derived PTOS heading omega to keep {@code robotFaceOffset} (e.g. {@code 0 deg}
+   * front or {@code 180 deg} rear shooter) aimed at {@code fieldTargetMeters}, automatically
+   * supplying exact 1st- and 2nd-order moving-target feedforwards from {@code state}.
+   */
+  public double calculateAimPointOmega(
+      ChassisState state, Translation2d fieldTargetMeters, Rotation2d robotFaceOffset) {
+    Rotation2d heading = state.pose().getRotation();
+    Translation2d pos = state.pose().getTranslation();
+    Translation2d delta = fieldTargetMeters.minus(pos);
+    double r2 = delta.getX() * delta.getX() + delta.getY() * delta.getY();
+    if (r2 < 1e-6) {
+      return 0.0;
+    }
+    Rotation2d targetHeading = delta.getAngle().orElse(Rotation2d.ZERO).plus(robotFaceOffset);
+
+    // Clamp effective range floor (~0.50 m) for derivative feedforwards so close-range passes
+    // never amplify velocity or vision jitter into spin spikes.
+    double effR2 = Math.max(0.25, r2);
+    ChassisVelocities fieldVel = state.measuredSpeeds().toFieldRelative(heading);
+    double vx = fieldVel.vx;
+    double vy = fieldVel.vy;
+    if (Math.hypot(vx, vy) < 0.12) {
+      return calculateHeadingOmega(state, targetHeading, 0.0, 0.0);
+    }
+    double dx = delta.getX();
+    double dy = delta.getY();
+    double omegaFf = (dy * vx - dx * vy) / effR2;
+    double alphaFf = 2.0 * omegaFf * (dx * vx + dy * vy) / effR2;
+    return calculateHeadingOmega(state, targetHeading, omegaFf, alphaFf);
   }
 
   /* =============================== SysId Characterization =============================== */
@@ -610,11 +690,6 @@ public class SwerveChassis extends SubsystemBase {
     latestChassisState = state;
 
     if (!characterizing) {
-      Rotation2d heading = state.pose().getRotation();
-      ChassisVelocities rawStickField = pendingSpeeds.toFieldRelative(heading);
-      ChassisVelocities measField = state.measuredSpeeds().toFieldRelative(heading);
-      dodgeInputHistory.record(rawStickField.vx, rawStickField.vy, measField.vx, measField.vy);
-
       ChassisVelocities desired = resolveIntent(state);
       SwerveSetpoint setpoint = constrainDynamics(desired, state);
       applySetpoint(setpoint);

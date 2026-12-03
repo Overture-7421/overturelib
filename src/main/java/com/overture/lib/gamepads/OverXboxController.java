@@ -5,12 +5,14 @@
 package com.overture.lib.gamepads;
 
 import com.overture.lib.utils.Logging;
+import com.overture.lib.utils.UtilityFunctions;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.Commands;
 import org.wpilib.command2.button.CommandXboxController;
 import org.wpilib.command2.button.Trigger;
 import org.wpilib.driverstation.GenericHID;
 import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.util.Alert;
 
 /** An Xbox controller with deadzone filtering, combined-button triggers and telemetry. */
@@ -67,6 +69,17 @@ public class OverXboxController extends CommandXboxController {
    */
   public Rotation2d getRightStickDirection() {
     return radialStickDirection(-getRightY(), -getRightX());
+  }
+
+  /**
+   * Returns the alliance-aware field-oriented 2D right-stick vector (in {@code [-1, 1]^2}), where
+   * {@code +X} is blue-to-red upfield and {@code +Y} is blue-left (matching field-oriented drive).
+   *
+   * @return field-oriented 2D right-stick vector
+   */
+  public Translation2d getFieldOrientedRightStick() {
+    double alliance = UtilityFunctions.isRedAlliance() ? -1.0 : 1.0;
+    return new Translation2d(alliance * -getRightY(), alliance * -getRightX());
   }
 
   private Rotation2d radialStickDirection(double x, double y) {
