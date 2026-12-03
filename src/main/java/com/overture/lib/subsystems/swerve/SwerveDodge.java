@@ -32,7 +32,8 @@ import java.util.function.Supplier;
  *       both Blue and Red alliances and for any travel angle).
  *   <li><b>Flick Strength -&gt; Lateral Dodge Width:</b> Peak Right-Stick deflection scales peak
  *       lateral offset from {@link Config#minDodgeMeters} ({@code 0.42 m}) up to {@link
- *       Config#maxDodgeMeters} ({@code 1.20 m}).
+ *       Config#maxDodgeMeters} ({@code 1.20 m}) with a cubic response that favors short dodges.
+ *       Full width requires at least {@code 90%} deflection.
  *   <li><b>Lane Change vs Full {@code 180 deg} Line Return:</b> Releasing {@code RB} mid-arc stops
  *       the dodge immediately (allowing a quick lane change at the apex), whereas keeping {@code
  *       RB} held completes the {@code 180 deg} dodging arc and smoothly returns the robot to the
@@ -48,7 +49,7 @@ public final class SwerveDodge {
     /** Lateral dodge distance for a light Right-Stick flick just above threshold (meters). */
     public double minDodgeMeters = 0.42;
 
-    /** Lateral dodge distance for a full-deflection Right-Stick flick (meters). */
+    /** Lateral dodge distance for a Right-Stick flick at or above 90% deflection (meters). */
     public double maxDodgeMeters = 1.20;
 
     /** Fraction of max module speed used for forward progress along the travel line. */
@@ -400,10 +401,11 @@ public final class SwerveDodge {
     private void updateArcTargetFromPeakFlick() {
       double trig = MathUtil.clamp(cfg.triggerFlickFraction, 0.05, 0.65);
       double normMag =
-          MathUtil.clamp((peakFlickFrac - trig) / Math.max(0.05, 0.92 - trig), 0.0, 1.0);
+          MathUtil.clamp((peakFlickFrac - trig) / Math.max(0.05, 0.90 - trig), 0.0, 1.0);
+      double widthFraction = normMag * normMag * normMag;
       double minH = Math.min(cfg.minDodgeMeters, cfg.maxDodgeMeters);
       double maxH = Math.max(cfg.minDodgeMeters, cfg.maxDodgeMeters);
-      targetOffsetMeters = minH + normMag * (maxH - minH);
+      targetOffsetMeters = minH + widthFraction * (maxH - minH);
 
       double accel = Math.max(3.0, cfg.lateralAccelBudgetMps2);
       double halfDuration =
