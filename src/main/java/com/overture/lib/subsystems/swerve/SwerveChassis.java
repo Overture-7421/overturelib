@@ -5,6 +5,7 @@ import static edu.wpi.first.units.Units.MetersPerSecond;
 import static edu.wpi.first.units.Units.Volts;
 
 import com.ctre.phoenix6.BaseStatusSignal;
+import com.overture.lib.gamepads.OverXboxController;
 import com.overture.lib.math.ChassisAccels;
 import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.math.VisionMeasurement;
@@ -417,36 +418,46 @@ public class SwerveChassis extends SubsystemBase {
   }
 
   /**
-   * Matador Cut corner-pivot dodge: hold {@code holdButton} while keeping Left-Stick driving
-   * uninterrupted, and flick the Right Stick left or right as many times as needed to dodge in that
-   * direction around the leading corner module; arc sweep scales with Right-Stick deflection, and
-   * releasing {@code holdButton} ends any active dodge immediately. Bind with {@code
+   * Field-oriented 2D dodge arc: hold {@code holdButton} while keeping Left-Stick driving
+   * uninterrupted, and flick {@code fieldFlickSupplier} in any field direction to dodge toward that
+   * side of the current travel line. Flick strength scales lateral dodge distance; releasing {@code
+   * holdButton} mid-arc stops immediately for a lane change, while keeping it held returns the
+   * robot to its original travel line rotated {@code 180 deg}. Subsequent flicks while {@code
+   * holdButton} remains held chain or cancel into a new dodge immediately. Bind with {@code
    * button.onTrue(...)}.
    *
    * @param holdButton supplier returning true while the dodge button remains held
+   * @param fieldFlickSupplier alliance-aware 2D field-oriented right-stick vector in {@code [-1,
+   *     1]^2} ({@code +X} = blue-to-red upfield, {@code +Y} = blue-left)
    * @param rumbleOutput optional controller rumble consumer in {@code [0, 1]} (nullable)
    * @param config dodge tuning parameters
    * @return dodge command active for the duration of {@code holdButton}
    */
   public Command dodge(
-      BooleanSupplier holdButton, DoubleConsumer rumbleOutput, SwerveDodge.Config config) {
-    return SwerveDodge.createCommand(this, holdButton, rumbleOutput, config);
+      BooleanSupplier holdButton,
+      Supplier<Translation2d> fieldFlickSupplier,
+      DoubleConsumer rumbleOutput,
+      SwerveDodge.Config config) {
+    return SwerveDodge.createCommand(this, holdButton, fieldFlickSupplier, rumbleOutput, config);
   }
 
   /**
-   * Matador Cut corner-pivot dodge with default tuning and haptic rumble feedback. Bind with {@code
-   * button.onTrue(...)}.
+   * Alliance-aware 2D field-oriented dodge bound to {@code driver}'s right stick and rumble. Bind
+   * with {@code driver.rightBumper().onTrue(chassis.dodge(driver.rightBumper(), driver, config))}.
    */
-  public Command dodge(BooleanSupplier holdButton, DoubleConsumer rumbleOutput) {
-    return dodge(holdButton, rumbleOutput, new SwerveDodge.Config());
+  public Command dodge(
+      BooleanSupplier holdButton, OverXboxController driver, SwerveDodge.Config config) {
+    Objects.requireNonNull(driver, "driver");
+    return dodge(holdButton, driver::getFieldOrientedRightStick, driver::setRumble, config);
   }
 
   /**
-   * Matador Cut corner-pivot dodge with default tuning and no rumble output. Bind with {@code
-   * button.onTrue(...)}.
+   * Alliance-aware 2D field-oriented dodge with default tuning bound to {@code driver}'s right
+   * stick and rumble. Bind with {@code
+   * driver.rightBumper().onTrue(chassis.dodge(driver.rightBumper(), driver))}.
    */
-  public Command dodge(BooleanSupplier holdButton) {
-    return dodge(holdButton, null, new SwerveDodge.Config());
+  public Command dodge(BooleanSupplier holdButton, OverXboxController driver) {
+    return dodge(holdButton, driver, new SwerveDodge.Config());
   }
 
   /** Drives field-relative from velocity suppliers (m/s, m/s, rad/s). */

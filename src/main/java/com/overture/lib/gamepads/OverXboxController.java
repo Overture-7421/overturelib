@@ -5,8 +5,10 @@
 package com.overture.lib.gamepads;
 
 import com.overture.lib.utils.Logging;
+import com.overture.lib.utils.UtilityFunctions;
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Rotation2d;
+import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.wpilibj.Alert;
 import edu.wpi.first.wpilibj.GenericHID;
 import edu.wpi.first.wpilibj2.command.Command;
@@ -67,6 +69,17 @@ public class OverXboxController extends CommandXboxController {
    */
   public Rotation2d getRightStickDirection() {
     return radialStickDirection(-getRightY(), -getRightX());
+  }
+
+  /**
+   * Returns the alliance-aware field-oriented 2D right-stick vector (in {@code [-1, 1]^2}), where
+   * {@code +X} is blue-to-red upfield and {@code +Y} is blue-left (matching field-oriented drive).
+   *
+   * @return field-oriented 2D right-stick vector
+   */
+  public Translation2d getFieldOrientedRightStick() {
+    double alliance = UtilityFunctions.isRedAlliance() ? -1.0 : 1.0;
+    return new Translation2d(alliance * -getRightY(), alliance * -getRightX());
   }
 
   private Rotation2d radialStickDirection(double x, double y) {
