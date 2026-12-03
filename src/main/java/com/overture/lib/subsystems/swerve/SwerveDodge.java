@@ -22,17 +22,20 @@ import java.util.function.BooleanSupplier;
 import java.util.function.DoubleConsumer;
 
 /**
- * Matador Cut corner-pivot swerve dodge triggered by holding the dodge button ({@code RB}),
- * centering the drive stick to {@code 0}, and flicking in the desired dodge direction.
+ * Matador Cut corner-pivot swerve dodge controlled by {@code RB} + Right Stick (rotation axis),
+ * keeping Left Stick translation completely uninterrupted:
  *
  * <ul>
- *   <li><b>Arm ({@code RB} held):</b> Normal driving continues untouched until the drive stick
- *       visits neutral ({@code 0}) and flicks outward.
- *   <li><b>Flick Magnitude -&gt; Arc Sweep:</b> Peak flick magnitude scales the corner-pivot swing
- *       from {@link Config#minCutAngleRad} ({@code 55 deg} quick side-step) up to {@link
- *       Config#maxCutAngleRad} ({@code 135 deg} full wrap around a defender).
- *   <li><b>Hold Ownership:</b> Releasing {@code RB} ends the dodge immediately; once a completed
- *       arc finishes, {@code RB} must be released and pressed again to arm the next dodge.
+ *   <li><b>Hold {@code RB} while driving:</b> Normal Left-Stick driving passes straight through
+ *       untouched until the Right Stick commands rotation ({@code >= 10%}), or triggers immediately
+ *       if the Right Stick is already pushed when {@code RB} is pressed.
+ *   <li><b>Right Stick Spin -&gt; Arc Direction &amp; Sweep:</b> Spin direction matches normal
+ *       turning (Right Stick Left = CCW spin around front-right corner; Right Stick Right = CW spin
+ *       around front-left corner), while peak Right Stick deflection scales the swing from {@link
+ *       Config#minCutAngleRad} ({@code 55 deg} quick side-step) up to {@link Config#maxCutAngleRad}
+ *       ({@code 135 deg} full wrap around a defender).
+ *   <li><b>Hold Ownership:</b> Releasing {@code RB} ends the dodge immediately; once an arc
+ *       completes, {@code RB} must be released and pressed again to arm the next dodge.
  * </ul>
  */
 public final class SwerveDodge {
@@ -44,10 +47,10 @@ public final class SwerveDodge {
 
   /** Live-tunable parameters for {@link SwerveDodge}. */
   public static final class Config implements ComplexTunable {
-    /** Corner-pivot swing angle for a light flick just above the trigger threshold (radians). */
+    /** Corner-pivot swing angle for a light Right-Stick nudge/flick (radians). */
     public double minCutAngleRad = Units.degreesToRadians(55.0);
 
-    /** Corner-pivot swing angle for a full-magnitude stick flick (radians). */
+    /** Corner-pivot swing angle for a full-deflection Right-Stick flick/hold (radians). */
     public double maxCutAngleRad = Units.degreesToRadians(135.0);
 
     /** Peak angular whip rate requested around the corner fulcrum (rad/s). */
@@ -59,25 +62,17 @@ public final class SwerveDodge {
     /** Fraction of max module speed used to glide the fulcrum laterally when moving. */
     public double vaultGlideSpeedFraction = 0.52;
 
-    /** Fraction of max module speed used to glide along the flick direction from standstill. */
-    public double standstillGlideSpeedFraction = 0.72;
+    /** Fraction of max module speed used to glide around the corner from standstill/slow roll. */
+    public double standstillGlideSpeedFraction = 0.68;
 
-    /** Normalized stick speed below which the stick counts as centered at {@code 0}. */
-    public double neutralDeadbandFraction = 0.12;
+    /** Maximum teleop angular rate used to normalize {@code desired.omega} into {@code [0, 1]}. */
+    public double maxDriverOmegaRadPerSec = Units.rotationsToRadians(1.5);
 
-    /** Normalized stick speed above which a post-zero flick starts the Matador Cut. */
-    public double triggerStickFraction = 0.16;
-
-    /**
-     * Window after flick start during which rising stick travel updates peak flick magnitude (s).
-     */
-    public double flickCaptureWindowSeconds = 0.09;
+    /** Normalized turn demand above which {@code RB} triggers the Matador Cut. */
+    public double triggerTurnFraction = 0.10;
 
     /** Safety timeout for the active whip phase if wedged against an obstacle (seconds). */
     public double maxWhipDurationSeconds = 0.85;
-
-    /** Standard FRC field width used for dead-straight tie-breaking (meters). */
-    public double fieldWidthMeters = 8.07;
 
     @Override
     public String getTunableType() {
@@ -125,18 +120,10 @@ public final class SwerveDodge {
           },
           cfg);
       table.publishDouble(
-          "TriggerStickFraction",
-          () -> triggerStickFraction,
+          "TriggerTurnFraction",
+          () -> triggerTurnFraction,
           v -> {
-            if (Double.isFinite(v)) triggerStickFraction = MathUtil.clamp(v, 0.08, 0.60);
-          },
-          cfg);
-      table.publishDouble(
-          "FlickCaptureWindowMs",
-          () -> flickCaptureWindowSeconds * 1000.0,
-          v -> {
-            if (Double.isFinite(v))
-              flickCaptureWindowSeconds = MathUtil.clamp(v, 20.0, 250.0) / 1000.0;
+            if (Double.isFinite(v)) triggerTurnFraction = MathUtil.clamp(v, 0.04, 0.50);
           },
           cfg);
     }
@@ -175,10 +162,7 @@ public final class SwerveDodge {
     private final Config cfg;
 
     private Phase phase = Phase.DONE;
-    private boolean neutralVisited = false;
-    private boolean hadApproachMotion = false;
-    private Translation2d approachDirField = new Translation2d(1.0, 0.0);
-    private double peakFlickFrac = 0.0;
+    private double peakTurnFrac = 0.0;
     private double targetArcRad = 0.0;
     private double spinSign = -1.0;
     private Translation2d latchedFulcrumRobot = Translation2d.kZero;
@@ -194,12 +178,12 @@ public final class SwerveDodge {
       this.cfg = Objects.requireNonNull(config, "config");
     }
 
-    /** Arms a new dodge cycle on {@code RB} press; waits for {@code 0 -> direction} stick flick. */
+    /**
+     * Arms a new dodge cycle on {@code RB} press; triggers as soon as Right Stick commands turn.
+     */
     public void start(Rotation2d currentHeading) {
       phase = Phase.ARMED;
-      neutralVisited = false;
-      hadApproachMotion = false;
-      peakFlickFrac = 0.0;
+      peakTurnFrac = 0.0;
       targetArcRad = 0.0;
       accumulatedArcRad = 0.0;
       whipElapsedSeconds = 0.0;
@@ -233,39 +217,23 @@ public final class SwerveDodge {
 
       Rotation2d heading = state.pose().getRotation();
       double dt = state.dtSeconds();
-      ChassisSpeeds liveDesField = ChassisSpeeds.fromRobotRelativeSpeeds(out, heading);
-      Translation2d liveStickField =
-          new Translation2d(liveDesField.vxMetersPerSecond, liveDesField.vyMetersPerSecond);
-      double stickFrac = MathUtil.clamp(liveStickField.getNorm() / maxModuleSpeedMps, 0.0, 1.0);
+      double maxOmega = Math.max(1.0, cfg.maxDriverOmegaRadPerSec);
+      double turnFrac = MathUtil.clamp(Math.abs(out.omegaRadiansPerSecond) / maxOmega, 0.0, 1.0);
 
       boolean justTriggered = false;
       if (phase == Phase.ARMED) {
-        ChassisSpeeds measField =
-            ChassisSpeeds.fromRobotRelativeSpeeds(state.measuredSpeeds(), heading);
-        double measSpd = Math.hypot(measField.vxMetersPerSecond, measField.vyMetersPerSecond);
-        if (measSpd >= kApproachMotionThresholdMps) {
-          approachDirField =
-              new Translation2d(
-                  measField.vxMetersPerSecond / measSpd, measField.vyMetersPerSecond / measSpd);
-          hadApproachMotion = true;
-        }
-
-        if (stickFrac <= cfg.neutralDeadbandFraction) {
-          neutralVisited = true;
-        }
-
-        double effectiveTrigger =
-            Math.max(cfg.neutralDeadbandFraction + 0.02, cfg.triggerStickFraction);
-        if (neutralVisited && stickFrac >= effectiveTrigger && liveStickField.getNorm() > 1e-3) {
+        if (turnFrac >= cfg.triggerTurnFraction && Math.abs(out.omegaRadiansPerSecond) > 1e-3) {
           phase = Phase.WHIP;
-          peakFlickFrac = stickFrac;
+          spinSign = Math.signum(out.omegaRadiansPerSecond);
+          peakTurnFrac = turnFrac;
           accumulatedArcRad = 0.0;
           whipElapsedSeconds = 0.0;
           lastHeading = heading;
-          configureMatadorFromFlick(liveStickField, state.pose().getY(), heading);
+          latchMatadorGeometry(out, state, heading);
+          updateTargetArcFromPeakTurn();
           justTriggered = true;
         } else {
-          // Still armed waiting for 0 -> flick: pass normal driving straight through untouched.
+          // Right Stick is centered: pass Left-Stick driving straight through untouched!
           return new DodgeStep(out, Translation2d.kZero, 0.0, Archetype.NONE, false);
         }
       }
@@ -276,16 +244,10 @@ public final class SwerveDodge {
         lastHeading = heading;
         whipElapsedSeconds += dt;
 
-        // Capture peak outward flick magnitude over the initial ~90 ms thumb travel window.
-        if (whipElapsedSeconds <= cfg.flickCaptureWindowSeconds
-            && stickFrac > peakFlickFrac
-            && liveStickField.getNorm() > 1e-3) {
-          double prevSign = spinSign;
-          peakFlickFrac = stickFrac;
-          configureMatadorFromFlick(liveStickField, state.pose().getY(), heading);
-          if (spinSign * prevSign < 0.0) {
-            accumulatedArcRad = 0.0;
-          }
+        // Allow pushing the Right Stick further in the same spin direction to expand target arc.
+        if (out.omegaRadiansPerSecond * spinSign > 0.0 && turnFrac > peakTurnFrac) {
+          peakTurnFrac = turnFrac;
+          updateTargetArcFromPeakTurn();
         }
       } else {
         whipElapsedSeconds += dt;
@@ -311,61 +273,54 @@ public final class SwerveDodge {
           cmdRobot, latchedFulcrumRobot, rumbleLevel, Archetype.MATADOR_CUT, false);
     }
 
-    private void configureMatadorFromFlick(
-        Translation2d flickField, double fieldY, Rotation2d heading) {
-      double spd = flickField.getNorm();
-      Translation2d u = flickField.div(spd);
-
-      double effectiveTrigger =
-          Math.max(cfg.neutralDeadbandFraction + 0.02, cfg.triggerStickFraction);
+    private void updateTargetArcFromPeakTurn() {
+      double trig = MathUtil.clamp(cfg.triggerTurnFraction, 0.02, 0.85);
       double normMag =
-          MathUtil.clamp(
-              (peakFlickFrac - effectiveTrigger) / Math.max(0.05, 0.95 - effectiveTrigger),
-              0.0,
-              1.0);
+          MathUtil.clamp((peakTurnFrac - trig) / Math.max(0.05, 0.92 - trig), 0.0, 1.0);
       double minArc = Math.min(cfg.minCutAngleRad, cfg.maxCutAngleRad);
       double maxArc = Math.max(cfg.minCutAngleRad, cfg.maxCutAngleRad);
       targetArcRad = minArc + normMag * (maxArc - minArc);
+    }
 
-      if (hadApproachMotion) {
-        double fx = approachDirField.getX();
-        double fy = approachDirField.getY();
-        double nx = -fy;
-        double ny = fx;
+    private void latchMatadorGeometry(
+        ChassisSpeeds desiredRobot, ChassisState state, Rotation2d heading) {
+      ChassisSpeeds measField =
+          ChassisSpeeds.fromRobotRelativeSpeeds(state.measuredSpeeds(), heading);
+      double measSpd = Math.hypot(measField.vxMetersPerSecond, measField.vyMetersPerSecond);
+      ChassisSpeeds stickField = ChassisSpeeds.fromRobotRelativeSpeeds(desiredRobot, heading);
+      double stickSpd = Math.hypot(stickField.vxMetersPerSecond, stickField.vyMetersPerSecond);
 
-        double cross = fx * u.getY() - fy * u.getX();
-        double jukeLeft;
-        if (Math.abs(cross) > 0.12) {
-          jukeLeft = Math.signum(cross);
-        } else {
-          double toCenterY = (0.5 * cfg.fieldWidthMeters) - fieldY;
-          double centerDotLeft = ny * toCenterY;
-          jukeLeft = Math.abs(centerDotLeft) > 0.05 ? Math.signum(centerDotLeft) : 1.0;
-        }
-        spinSign = -jukeLeft;
-        latchedFulcrumRobot =
-            selectCornerModule(fx + 0.95 * jukeLeft * nx, fy + 0.95 * jukeLeft * ny, heading)
-                .times(cfg.vaultFulcrumScale);
-        double cutAngle = Units.degreesToRadians(100.0);
-        dashDirField =
-            new Translation2d(
-                fx * Math.cos(cutAngle) + jukeLeft * nx * Math.sin(cutAngle),
-                fy * Math.cos(cutAngle) + jukeLeft * ny * Math.sin(cutAngle));
-        dashSpeedMps = maxModuleSpeedMps * cfg.vaultGlideSpeedFraction;
+      boolean moving = measSpd >= kApproachMotionThresholdMps;
+      double fx;
+      double fy;
+      if (moving) {
+        fx = measField.vxMetersPerSecond / measSpd;
+        fy = measField.vyMetersPerSecond / measSpd;
+      } else if (stickSpd >= 0.25) {
+        fx = stickField.vxMetersPerSecond / stickSpd;
+        fy = stickField.vyMetersPerSecond / stickSpd;
       } else {
-        double hx = heading.getCos();
-        double hy = heading.getSin();
-        double noseCross = hx * u.getY() - hy * u.getX();
-        double jukeLeft =
-            Math.abs(noseCross) > 0.12
-                ? Math.signum(noseCross)
-                : (fieldY <= 0.5 * cfg.fieldWidthMeters ? 1.0 : -1.0);
-        spinSign = -jukeLeft;
-        latchedFulcrumRobot =
-            selectCornerModule(u.getX(), u.getY(), heading).times(cfg.vaultFulcrumScale * 0.70);
-        dashDirField = u;
-        dashSpeedMps = maxModuleSpeedMps * cfg.standstillGlideSpeedFraction;
+        fx = heading.getCos();
+        fy = heading.getSin();
       }
+      double nx = -fy;
+      double ny = fx;
+
+      // Spin matches normal Right Stick turning (+omega = CCW around front-right corner, swinging
+      // body right; -omega = CW around front-left corner, swinging body left).
+      double jukeLeft = -spinSign;
+      latchedFulcrumRobot =
+          selectCornerModule(fx + 0.95 * jukeLeft * nx, fy + 0.95 * jukeLeft * ny, heading)
+              .times(cfg.vaultFulcrumScale);
+
+      double cutAngle = Units.degreesToRadians(moving ? 100.0 : 65.0);
+      dashDirField =
+          new Translation2d(
+              fx * Math.cos(cutAngle) + jukeLeft * nx * Math.sin(cutAngle),
+              fy * Math.cos(cutAngle) + jukeLeft * ny * Math.sin(cutAngle));
+      dashSpeedMps =
+          maxModuleSpeedMps
+              * (moving ? cfg.vaultGlideSpeedFraction : cfg.standstillGlideSpeedFraction);
     }
 
     private Translation2d selectCornerModule(
