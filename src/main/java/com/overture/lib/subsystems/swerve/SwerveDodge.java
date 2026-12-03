@@ -26,16 +26,17 @@ import org.wpilib.tunable.Tunables;
  * keeping Left Stick translation completely uninterrupted:
  *
  * <ul>
- *   <li><b>Hold {@code RB} while driving:</b> Normal Left-Stick driving passes straight through
- *       untouched until the Right Stick commands rotation ({@code >= 10%}), or triggers immediately
- *       if the Right Stick is already pushed when {@code RB} is pressed.
- *   <li><b>Right Stick Spin -&gt; Arc Direction &amp; Sweep:</b> Spin direction matches normal
- *       turning (Right Stick Left = CCW spin around front-right corner; Right Stick Right = CW spin
- *       around front-left corner), while peak Right Stick deflection scales the swing from {@link
- *       Config#minCutAngleRad} ({@code 55 deg} quick side-step) up to {@link Config#maxCutAngleRad}
- *       ({@code 135 deg} full wrap around a defender).
- *   <li><b>Hold Ownership:</b> Releasing {@code RB} ends the dodge immediately; once an arc
- *       completes, {@code RB} must be released and pressed again to arm the next dodge.
+ *   <li><b>Hold {@code RB} &amp; chain/cancel dodges:</b> Normal Left-Stick driving passes straight
+ *       through untouched whenever no arc is active. While {@code RB} remains held, every new Right
+ *       Stick flick starts a dodge -- including mid-dodge flicks (releasing &amp; re-flicking, or
+ *       snapping to the opposite side), which immediately cancel the current arc and start a new
+ *       one.
+ *   <li><b>Right Stick Direction -&gt; Dodge Direction &amp; Arc Sweep:</b> Flicking Right Stick
+ *       <b>Left</b> ({@code +omega}) dodges <b>Left</b> relative to travel; flicking Right Stick
+ *       <b>Right</b> ({@code -omega}) dodges <b>Right</b> relative to travel. Peak Right Stick
+ *       deflection scales the swing from {@link Config#minCutAngleRad} ({@code 55 deg} quick
+ *       side-step) up to {@link Config#maxCutAngleRad} ({@code 135 deg} full wrap).
+ *   <li><b>Hold Ownership:</b> Releasing {@code RB} ends any active dodge immediately.
  * </ul>
  */
 public final class SwerveDodge {
@@ -72,7 +73,7 @@ public final class SwerveDodge {
     public double triggerTurnFraction = 0.10;
 
     /** Safety timeout for the active whip phase if wedged against an obstacle (seconds). */
-    public double maxWhipDurationSeconds = 0.85;
+    public double maxWhipDurationSeconds = 1.05;
 
     @Override
     public String getTunableType() {
@@ -130,9 +131,10 @@ public final class SwerveDodge {
   }
 
   private enum Phase {
+    IDLE,
     ARMED,
     WHIP,
-    DONE
+    WAIT_NEUTRAL
   }
 
   private SwerveDodge() {}
@@ -144,7 +146,7 @@ public final class SwerveDodge {
    * @param centerOfRotationRobot active robot-frame fulcrum offset in meters
    * @param rumbleIntensity controller rumble feedback in {@code [0, 1]}
    * @param archetype active move archetype ({@link Archetype#MATADOR_CUT} while arcing)
-   * @param finished true once the dodge has ended (via arc completion or button release)
+   * @param finished true once {@code RB} is released and the dodge session ends
    */
   public record DodgeStep(
       ChassisVelocities fulcrumSpeedsRobot,
@@ -157,11 +159,13 @@ public final class SwerveDodge {
   public static final class Engine {
     private static final double kApproachMotionThresholdMps = 0.55;
 
-    private final Translation2d[] moduleLocations;
+    private final double moduleRadiusMeters;
     private final double maxModuleSpeedMps;
     private final Config cfg;
 
-    private Phase phase = Phase.DONE;
+    private Phase phase = Phase.IDLE;
+    private boolean flickReleased = false;
+    private double triggerOmegaSign = 1.0;
     private double peakTurnFrac = 0.0;
     private double targetArcRad = 0.0;
     private double spinSign = -1.0;
@@ -173,16 +177,20 @@ public final class SwerveDodge {
     private double whipElapsedSeconds = 0.0;
 
     public Engine(Translation2d[] moduleLocations, double maxModuleSpeedMps, Config config) {
-      this.moduleLocations = Objects.requireNonNull(moduleLocations, "moduleLocations").clone();
+      Objects.requireNonNull(moduleLocations, "moduleLocations");
+      double sumR = 0.0;
+      for (Translation2d loc : moduleLocations) {
+        sumR += loc.getNorm();
+      }
+      this.moduleRadiusMeters = moduleLocations.length > 0 ? sumR / moduleLocations.length : 0.38;
       this.maxModuleSpeedMps = Math.max(0.5, maxModuleSpeedMps);
       this.cfg = Objects.requireNonNull(config, "config");
     }
 
-    /**
-     * Arms a new dodge cycle on {@code RB} press; triggers as soon as Right Stick commands turn.
-     */
+    /** Arms dodge mode while {@code RB} is held; each Right-Stick flick triggers a Matador Cut. */
     public void start(Rotation2d currentHeading) {
       phase = Phase.ARMED;
+      flickReleased = false;
       peakTurnFrac = 0.0;
       targetArcRad = 0.0;
       accumulatedArcRad = 0.0;
@@ -191,11 +199,11 @@ public final class SwerveDodge {
     }
 
     public void cancel() {
-      phase = Phase.DONE;
+      phase = Phase.IDLE;
     }
 
     public boolean isFinished() {
-      return phase == Phase.DONE;
+      return phase == Phase.IDLE;
     }
 
     public Archetype getArchetype() {
@@ -208,8 +216,8 @@ public final class SwerveDodge {
           new ChassisVelocities(
               driverDesiredRobot.vx, driverDesiredRobot.vy, driverDesiredRobot.omega);
 
-      if (!buttonHeld || phase == Phase.DONE) {
-        phase = Phase.DONE;
+      if (!buttonHeld || phase == Phase.IDLE) {
+        phase = Phase.IDLE;
         return new DodgeStep(out, Translation2d.ZERO, 0.0, Archetype.NONE, true);
       }
 
@@ -217,22 +225,40 @@ public final class SwerveDodge {
       double dt = state.dtSeconds();
       double maxOmega = Math.max(1.0, cfg.maxDriverOmegaRadPerSec);
       double turnFrac = Math.clamp(Math.abs(out.omega) / maxOmega, 0.0, 1.0);
+      double rearmFrac = 0.65 * cfg.triggerTurnFraction;
+
+      if (phase == Phase.WAIT_NEUTRAL) {
+        boolean centered = turnFrac <= rearmFrac;
+        boolean reversedFlick =
+            turnFrac >= cfg.triggerTurnFraction && out.omega * triggerOmegaSign < 0.0;
+        if (centered || reversedFlick) {
+          phase = Phase.ARMED;
+        } else {
+          return new DodgeStep(out, Translation2d.ZERO, 0.0, Archetype.NONE, false);
+        }
+      }
 
       boolean justTriggered = false;
       if (phase == Phase.ARMED) {
         if (turnFrac >= cfg.triggerTurnFraction && Math.abs(out.omega) > 1e-3) {
-          phase = Phase.WHIP;
-          spinSign = Math.signum(out.omega);
-          peakTurnFrac = turnFrac;
-          accumulatedArcRad = 0.0;
-          whipElapsedSeconds = 0.0;
-          lastHeading = heading;
-          latchMatadorGeometry(out, state, heading);
-          updateTargetArcFromPeakTurn();
+          startWhip(out, state, heading, turnFrac);
           justTriggered = true;
         } else {
           // Right Stick is centered: pass Left-Stick driving straight through untouched!
           return new DodgeStep(out, Translation2d.ZERO, 0.0, Archetype.NONE, false);
+        }
+      } else if (phase == Phase.WHIP) {
+        if (turnFrac <= rearmFrac) {
+          flickReleased = true;
+        }
+        boolean oppositeFlick =
+            turnFrac >= cfg.triggerTurnFraction && out.omega * triggerOmegaSign < 0.0;
+        boolean sameDirReflick =
+            flickReleased && turnFrac >= cfg.triggerTurnFraction && Math.abs(out.omega) > 1e-3;
+        if (oppositeFlick || sameDirReflick) {
+          // Subsequent flick cancels the active dodge immediately and starts a fresh one!
+          startWhip(out, state, heading, turnFrac);
+          justTriggered = true;
         }
       }
 
@@ -242,8 +268,8 @@ public final class SwerveDodge {
         lastHeading = heading;
         whipElapsedSeconds += dt;
 
-        // Allow pushing the Right Stick further in the same spin direction to expand target arc.
-        if (out.omega * spinSign > 0.0 && turnFrac > peakTurnFrac) {
+        // Rising stroke of the current flick expands target arc smoothly toward maxCutAngleRad.
+        if (!flickReleased && out.omega * triggerOmegaSign > 0.0 && turnFrac > peakTurnFrac) {
           peakTurnFrac = turnFrac;
           updateTargetArcFromPeakTurn();
         }
@@ -251,12 +277,15 @@ public final class SwerveDodge {
         whipElapsedSeconds += dt;
       }
 
+      ChassisVelocities meas = state.measuredSpeeds();
+      boolean stalled = Math.abs(meas.omega) < 0.8 && Math.hypot(meas.vx, meas.vy) < 0.45;
       boolean arcReached = accumulatedArcRad >= targetArcRad && whipElapsedSeconds >= 0.12;
-      boolean wedged = whipElapsedSeconds >= 0.30 && accumulatedArcRad < 0.12;
+      boolean wedged = whipElapsedSeconds >= 0.40 && accumulatedArcRad < 0.12 && stalled;
       boolean timedOut = whipElapsedSeconds >= cfg.maxWhipDurationSeconds || wedged;
       if (arcReached || timedOut) {
-        phase = Phase.DONE;
-        return new DodgeStep(out, Translation2d.ZERO, 0.0, Archetype.NONE, true);
+        // Stay alive while RB remains held so the driver can flick and dodge again immediately!
+        phase = (flickReleased || turnFrac <= rearmFrac) ? Phase.ARMED : Phase.WAIT_NEUTRAL;
+        return new DodgeStep(out, Translation2d.ZERO, 0.0, Archetype.NONE, false);
       }
 
       double rumbleLevel = whipElapsedSeconds < 0.09 ? 0.85 : 0.35;
@@ -268,6 +297,22 @@ public final class SwerveDodge {
               .toRobotRelative(heading);
       return new DodgeStep(
           cmdRobot, latchedFulcrumRobot, rumbleLevel, Archetype.MATADOR_CUT, false);
+    }
+
+    private void startWhip(
+        ChassisVelocities desiredRobot, ChassisState state, Rotation2d heading, double turnFrac) {
+      phase = Phase.WHIP;
+      flickReleased = false;
+      triggerOmegaSign = Math.signum(desiredRobot.omega);
+      // Flick Right Stick Left (+omega) -> jukeLeft = +1 (dodge Left, CW around front-left).
+      // Flick Right Stick Right (-omega) -> jukeLeft = -1 (dodge Right, CCW around front-right).
+      spinSign = -triggerOmegaSign;
+      peakTurnFrac = turnFrac;
+      accumulatedArcRad = 0.0;
+      whipElapsedSeconds = 0.0;
+      lastHeading = heading;
+      latchMatadorGeometry(desiredRobot, state, heading);
+      updateTargetArcFromPeakTurn();
     }
 
     private void updateTargetArcFromPeakTurn() {
@@ -285,28 +330,37 @@ public final class SwerveDodge {
       ChassisVelocities stickField = desiredRobot.toFieldRelative(heading);
       double stickSpd = Math.hypot(stickField.vx, stickField.vy);
 
-      boolean moving = measSpd >= kApproachMotionThresholdMps;
+      // Anchor dodge direction to the driver's active Left-Stick travel vector first so chained or
+      // mid-dodge canceled flicks always dodge Left/Right relative to intended travel!
       double fx;
       double fy;
-      if (moving) {
-        fx = measField.vx / measSpd;
-        fy = measField.vy / measSpd;
-      } else if (stickSpd >= 0.25) {
+      if (stickSpd >= 0.25) {
         fx = stickField.vx / stickSpd;
         fy = stickField.vy / stickSpd;
+      } else if (measSpd >= kApproachMotionThresholdMps) {
+        fx = measField.vx / measSpd;
+        fy = measField.vy / measSpd;
       } else {
         fx = heading.getCos();
         fy = heading.getSin();
       }
       double nx = -fy;
       double ny = fx;
+      double forwardSpd = measField.vx * fx + measField.vy * fy;
+      boolean moving = forwardSpd >= kApproachMotionThresholdMps;
 
-      // Spin matches normal Right Stick turning (+omega = CCW around front-right corner, swinging
-      // body right; -omega = CW around front-left corner, swinging body left).
-      double jukeLeft = -spinSign;
+      // Flick Left (+omega) -> jukeLeft = +1 (dodge Left); Flick Right (-omega) -> jukeLeft = -1.
+      // Place fulcrum at 45 deg ahead-and-dodge-side in travel coordinates so every heading (even
+      // arbitrary post-dodge angles like -115 deg or +37 deg) produces identical vault geometry!
+      double jukeLeft = triggerOmegaSign;
+      double fulcrumRadius = moduleRadiusMeters * cfg.vaultFulcrumScale;
+      double invSqrt2 = 0.7071067811865475;
+      Translation2d fulcrumField =
+          new Translation2d(
+              (fx + jukeLeft * nx) * invSqrt2 * fulcrumRadius,
+              (fy + jukeLeft * ny) * invSqrt2 * fulcrumRadius);
       latchedFulcrumRobot =
-          selectCornerModule(fx + 0.95 * jukeLeft * nx, fy + 0.95 * jukeLeft * ny, heading)
-              .times(cfg.vaultFulcrumScale);
+          fulcrumField.rotateBy(new Rotation2d(heading.getCos(), -heading.getSin()));
 
       double cutAngle = Units.degreesToRadians(moving ? 100.0 : 65.0);
       dashDirField =
@@ -316,23 +370,6 @@ public final class SwerveDodge {
       dashSpeedMps =
           maxModuleSpeedMps
               * (moving ? cfg.vaultGlideSpeedFraction : cfg.standstillGlideSpeedFraction);
-    }
-
-    private Translation2d selectCornerModule(
-        double queryFieldX, double queryFieldY, Rotation2d heading) {
-      Translation2d queryRobot =
-          new Translation2d(queryFieldX, queryFieldY)
-              .rotateBy(new Rotation2d(heading.getCos(), -heading.getSin()));
-      Translation2d best = moduleLocations[0];
-      double bestScore = Double.NEGATIVE_INFINITY;
-      for (Translation2d loc : moduleLocations) {
-        double score = loc.getX() * queryRobot.getX() + loc.getY() * queryRobot.getY();
-        if (score > bestScore) {
-          bestScore = score;
-          best = loc;
-        }
-      }
-      return best;
     }
   }
 

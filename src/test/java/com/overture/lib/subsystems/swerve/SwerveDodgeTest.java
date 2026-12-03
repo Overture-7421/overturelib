@@ -97,7 +97,8 @@ class SwerveDodgeTest {
     double unwrappedYaw = 0.0;
     Rotation2d prevRot = pose.getRotation();
     double peakRumble = 0.0;
-    int finishedStep = -1;
+    boolean wasArcing = false;
+    int arcEndStep = -1;
 
     double maxSpd = profile.maxModuleSpeedMetersPerSec();
     double driveVx = initialSpeedMps > 0.1 ? maxSpd : 0.0;
@@ -114,8 +115,10 @@ class SwerveDodgeTest {
 
       SwerveDodge.DodgeStep ds = dodge.step(driverRobot, state, rbHeld);
       peakRumble = Math.max(peakRumble, ds.rumbleIntensity());
-      if (ds.finished() && finishedStep < 0) {
-        finishedStep = step;
+      if (ds.archetype() == SwerveDodge.Archetype.MATADOR_CUT) {
+        wasArcing = true;
+      } else if (wasArcing && arcEndStep < 0) {
+        arcEndStep = step;
       }
 
       Translation2d cor = ds.centerOfRotationRobot();
@@ -140,7 +143,7 @@ class SwerveDodgeTest {
         minObsDist,
         Math.abs(Units.radiansToDegrees(unwrappedYaw)),
         peakRumble,
-        finishedStep);
+        arcEndStep);
   }
 
   @Test
@@ -169,30 +172,25 @@ class SwerveDodgeTest {
   }
 
   @Test
-  void rightStickFlickWhileDrivingTriggersMatadorCutAndClearsDeadAheadDefender() {
-    // Negative omega = Right Stick Right = CW spin around front-left corner, swinging body left
-    // (+Y).
-    SimResult res = simulateRightStickDodge(Rotation2d.ZERO, -1.0, 65, 3.6, 4.035);
+  void rightStickLeftDodgesLeftAndRightStickRightDodgesRight() {
+    // Flick Right Stick Left (+1.0 = +omega) -> dodges LEFT (+Y) around dead-ahead defender;
+    // Flick Right Stick Right (-1.0 = -omega) -> dodges RIGHT (-Y) around dead-ahead defender.
+    SimResult flickLeft = simulateRightStickDodge(Rotation2d.ZERO, 1.0, 65, 3.6, 4.035);
+    SimResult flickRight = simulateRightStickDodge(Rotation2d.ZERO, -1.0, 65, 3.6, 4.035);
 
-    assertTrue(
-        res.maxLateralOffsetMeters() > 0.80,
-        "Expected >0.80m lateral Matador vault around defender, got "
-            + res.maxLateralOffsetMeters());
-    assertTrue(
-        res.minObstacleDistMeters() > 0.72,
-        "Expected safe clearance past dead-ahead defender, got " + res.minObstacleDistMeters());
-    assertTrue(
-        res.totalRotationDeg() > 125.0 && res.totalRotationDeg() < 175.0,
-        "Expected bounded ~135 deg wrap without 360 overspin, got " + res.totalRotationDeg());
-    assertEquals(0.85, res.peakRumble(), 1e-6);
-    assertTrue(res.stepsToFinish() > 10 && res.stepsToFinish() < 48);
+    assertTrue(flickLeft.finalPose().getY() > 4.035 + 0.65);
+    assertTrue(flickRight.finalPose().getY() < 4.035 - 0.65);
+    assertTrue(flickLeft.maxLateralOffsetMeters() > 0.80);
+    assertTrue(flickLeft.minObstacleDistMeters() > 0.72);
+    assertTrue(flickLeft.totalRotationDeg() > 125.0 && flickLeft.totalRotationDeg() < 175.0);
+    assertEquals(0.85, flickLeft.peakRumble(), 1e-6);
   }
 
   @Test
   void rightStickDeflectionScalesArcSweepSmoothlyFromShortCutToFullWrap() {
-    SimResult lightFlick = simulateRightStickDodge(Rotation2d.ZERO, -0.20, 65, 3.6, 4.035);
-    SimResult mediumFlick = simulateRightStickDodge(Rotation2d.ZERO, -0.55, 65, 3.6, 4.035);
-    SimResult fullFlick = simulateRightStickDodge(Rotation2d.ZERO, -1.00, 65, 3.6, 4.035);
+    SimResult lightFlick = simulateRightStickDodge(Rotation2d.ZERO, 0.20, 65, 3.6, 4.035);
+    SimResult mediumFlick = simulateRightStickDodge(Rotation2d.ZERO, 0.55, 65, 3.6, 4.035);
+    SimResult fullFlick = simulateRightStickDodge(Rotation2d.ZERO, 1.00, 65, 3.6, 4.035);
 
     assertTrue(
         lightFlick.totalRotationDeg() + 20.0 < mediumFlick.totalRotationDeg(),
@@ -206,8 +204,8 @@ class SwerveDodgeTest {
 
   @Test
   void releasingRbMidArcEndsDodgeImmediately() {
-    SimResult releasedEarly = simulateRightStickDodge(Rotation2d.ZERO, -1.0, 10, 3.6, 4.035);
-    SimResult heldFull = simulateRightStickDodge(Rotation2d.ZERO, -1.0, 65, 3.6, 4.035);
+    SimResult releasedEarly = simulateRightStickDodge(Rotation2d.ZERO, 1.0, 10, 3.6, 4.035);
+    SimResult heldFull = simulateRightStickDodge(Rotation2d.ZERO, 1.0, 65, 3.6, 4.035);
 
     assertEquals(10, releasedEarly.stepsToFinish());
     assertTrue(
@@ -220,58 +218,155 @@ class SwerveDodgeTest {
 
   @Test
   void fieldOrientedMatadorCutIsInvariantToInitialRobotHeading() {
-    // +omega = Right Stick Left = CCW spin around front-right corner, swinging body right (-Y).
-    SimResult noseForward = simulateRightStickDodge(Rotation2d.ZERO, 1.0, 65, 3.6, 4.035);
-    SimResult noseLeft = simulateRightStickDodge(Rotation2d.fromDegrees(90.0), 1.0, 65, 3.6, 4.035);
+    SimResult noseForward = simulateRightStickDodge(Rotation2d.ZERO, -1.0, 65, 3.6, 4.035);
+    SimResult nose45 = simulateRightStickDodge(Rotation2d.fromDegrees(45.0), -1.0, 65, 3.6, 4.035);
+    SimResult nosePostDodge =
+        simulateRightStickDodge(Rotation2d.fromDegrees(-115.0), -1.0, 65, 3.6, 4.035);
     SimResult noseBack =
-        simulateRightStickDodge(Rotation2d.fromDegrees(180.0), 1.0, 65, 3.6, 4.035);
+        simulateRightStickDodge(Rotation2d.fromDegrees(180.0), -1.0, 65, 3.6, 4.035);
 
     assertTrue(noseForward.finalPose().getY() < 4.035 - 0.65);
-    assertEquals(noseForward.maxLateralOffsetMeters(), noseLeft.maxLateralOffsetMeters(), 0.06);
+    assertEquals(noseForward.maxLateralOffsetMeters(), nose45.maxLateralOffsetMeters(), 0.06);
+    assertEquals(
+        noseForward.maxLateralOffsetMeters(), nosePostDodge.maxLateralOffsetMeters(), 0.06);
     assertEquals(noseForward.maxLateralOffsetMeters(), noseBack.maxLateralOffsetMeters(), 0.06);
   }
 
   @Test
-  void standstillRightStickTriggersArcAndRequiresRbRepressAfterCompletion() {
-    SimResult cwFromStop = simulateRightStickDodge(Rotation2d.ZERO, -0.85, 65, 0.0, 4.035);
-    SimResult ccwFromStop = simulateRightStickDodge(Rotation2d.ZERO, 0.85, 65, 0.0, 4.035);
-
-    assertTrue(
-        cwFromStop.finalPose().getY() > 4.035 + 0.50,
-        "Standstill CW spin (-omega) must swing left (+Y), got y=" + cwFromStop.finalPose().getY());
-    assertTrue(
-        ccwFromStop.finalPose().getY() < 4.035 - 0.50,
-        "Standstill CCW spin (+omega) must swing right (-Y), got y="
-            + ccwFromStop.finalPose().getY());
-
-    // Once completed, holding RB and flicking Right Stick again must stay DONE until RB re-pressed.
+  void holdingRbContinuouslyAllowsRepeatedChainedAndMidDodgeCanceledDodges() {
     ChassisProfile profile = shelbyProfile();
+    SwerveDriveKinematics kin = new SwerveDriveKinematics(profile.moduleLocations());
+    SwerveSetpointGenerator gen = new SwerveSetpointGenerator(profile, kin);
     SwerveDodge.Config cfg = new SwerveDodge.Config();
     SwerveDodge.Engine dodge =
         new SwerveDodge.Engine(
             profile.moduleLocations(), profile.maxModuleSpeedMetersPerSec(), cfg);
-    dodge.start(Rotation2d.ZERO);
-    ChassisState zeroState =
-        new ChassisState(Pose2d.ZERO, new ChassisVelocities(), new ChassisAccels(), 0.02, 0.0);
-    // Triggers immediately even if Right Stick is already pushed when RB is pressed!
-    dodge.step(new ChassisVelocities(3.0, 0.0, -5.0), zeroState, true);
-    assertEquals(SwerveDodge.Archetype.MATADOR_CUT, dodge.getArchetype());
 
-    SwerveDodge.DodgeStep doneStep =
-        dodge.step(
-            new ChassisVelocities(3.0, 0.0, 0.0),
-            new ChassisState(
-                new Pose2d(0.0, 0.0, Rotation2d.fromDegrees(-140.0)),
-                new ChassisVelocities(),
-                new ChassisAccels(),
-                0.20,
-                0.20),
-            true);
-    assertTrue(doneStep.finished());
+    double dt = 0.02;
+    Pose2d pose = new Pose2d(1.5, 4.0, Rotation2d.ZERO);
+    double maxSpd = profile.maxModuleSpeedMetersPerSec();
+    ChassisVelocities initVel = new ChassisVelocities(3.6, 0.0, 0.0);
+    SwerveSetpoint sp =
+        new SwerveSetpoint(
+            initVel,
+            kin.toSwerveModuleVelocities(initVel),
+            new double[4],
+            new double[4],
+            new double[] {166.9, 166.9, 166.9, 166.9},
+            0.0);
 
-    SwerveDodge.DodgeStep blocked =
-        dodge.step(new ChassisVelocities(3.0, 0.0, -8.0), zeroState, true);
-    assertTrue(blocked.finished());
-    assertEquals(SwerveDodge.Archetype.NONE, blocked.archetype());
+    dodge.start(pose.getRotation());
+    int distinctDodgeStarts = 0;
+    boolean prevArcing = false;
+    double yAfterFirst = Double.NaN;
+    double yAfterSecond = Double.NaN;
+
+    for (int step = 0; step < 148; step++) {
+      double omega = 0.0;
+      if (step >= 2 && step <= 5) {
+        omega = +0.75 * cfg.maxDriverOmegaRadPerSec;
+      } else if (step >= 48 && step <= 51) {
+        omega = -0.75 * cfg.maxDriverOmegaRadPerSec;
+      } else if (step >= 94 && step <= 97) {
+        omega = +0.75 * cfg.maxDriverOmegaRadPerSec;
+      }
+
+      ChassisVelocities driverRobot =
+          new ChassisVelocities(maxSpd, 0.0, omega).toRobotRelative(pose.getRotation());
+      ChassisState st =
+          new ChassisState(pose, sp.chassisSpeeds, new ChassisAccels(), dt, step * dt);
+      SwerveDodge.DodgeStep ds = dodge.step(driverRobot, st, true);
+      assertFalse(ds.finished(), "Dodge session must stay alive while RB remains held");
+
+      boolean arcing = ds.archetype() == SwerveDodge.Archetype.MATADOR_CUT;
+      if (arcing && !prevArcing) {
+        distinctDodgeStarts++;
+      }
+      prevArcing = arcing;
+
+      Translation2d cor = ds.centerOfRotationRobot();
+      ChassisVelocities desiredCenter =
+          cor.getNorm() > 1e-6
+              ? SwerveChassis.toChassisCenterSpeeds(ds.fulcrumSpeedsRobot(), cor)
+              : ds.fulcrumSpeedsRobot();
+      sp = gen.generate(sp, desiredCenter, dt, 12.0, 1.1, 115.0, null, cor);
+      ChassisVelocities body = kin.toChassisVelocities(sp.moduleStates);
+      pose = integrateTwist(pose, body.vx * dt, body.vy * dt, body.omega * dt);
+
+      if (step == 44) yAfterFirst = pose.getY();
+      if (step == 90) yAfterSecond = pose.getY();
+    }
+
+    assertEquals(3, distinctDodgeStarts, "Expected 3 chained dodges on one continuous RB hold");
+    assertTrue(yAfterFirst > 4.0 + 0.55);
+    assertTrue(yAfterSecond < yAfterFirst - 0.55);
+    assertTrue(pose.getY() > yAfterSecond + 0.55);
+
+    // Mid-dodge subsequent flick cancels the active dodge and starts a new one immediately:
+    Pose2d midCancelPose = new Pose2d(2.0, 4.0, Rotation2d.ZERO);
+    SwerveSetpoint midSp =
+        new SwerveSetpoint(
+            initVel,
+            kin.toSwerveModuleVelocities(initVel),
+            new double[4],
+            new double[4],
+            new double[] {166.9, 166.9, 166.9, 166.9},
+            0.0);
+    SwerveDodge.Engine cancelTest =
+        new SwerveDodge.Engine(
+            profile.moduleLocations(), profile.maxModuleSpeedMetersPerSec(), cfg);
+    cancelTest.start(midCancelPose.getRotation());
+
+    double yPeakLeftBeforeCancel = 4.0;
+    double rumbleOnCancelFrame = 0.0;
+    for (int step = 0; step < 48; step++) {
+      double omega = 0.0;
+      if (step >= 1 && step <= 3) {
+        omega = +1.0 * cfg.maxDriverOmegaRadPerSec;
+      } else if (step >= 9 && step <= 12) {
+        omega = -1.0 * cfg.maxDriverOmegaRadPerSec;
+      }
+      ChassisVelocities driverRobot =
+          new ChassisVelocities(maxSpd, 0.0, omega).toRobotRelative(midCancelPose.getRotation());
+      ChassisState st =
+          new ChassisState(midCancelPose, midSp.chassisSpeeds, new ChassisAccels(), dt, step * dt);
+      SwerveDodge.DodgeStep ds = cancelTest.step(driverRobot, st, true);
+      if (step == 9) {
+        rumbleOnCancelFrame = ds.rumbleIntensity();
+        yPeakLeftBeforeCancel = midCancelPose.getY();
+      }
+
+      Translation2d cor = ds.centerOfRotationRobot();
+      ChassisVelocities desiredCenter =
+          cor.getNorm() > 1e-6
+              ? SwerveChassis.toChassisCenterSpeeds(ds.fulcrumSpeedsRobot(), cor)
+              : ds.fulcrumSpeedsRobot();
+      midSp = gen.generate(midSp, desiredCenter, dt, 12.0, 1.1, 115.0, null, cor);
+      ChassisVelocities body = kin.toChassisVelocities(midSp.moduleStates);
+      midCancelPose = integrateTwist(midCancelPose, body.vx * dt, body.vy * dt, body.omega * dt);
+    }
+
+    assertEquals(0.85, rumbleOnCancelFrame, 1e-6, "Mid-dodge flick must restart rumble pulse");
+    assertTrue(yPeakLeftBeforeCancel > 4.0 + 0.03);
+    assertTrue(midCancelPose.getY() < yPeakLeftBeforeCancel - 0.55);
+
+    // Same-direction mid-dodge re-flick (flick -> 0 -> flick mid-arc) cancels & restarts too:
+    SwerveDodge.Engine sameDirCancel =
+        new SwerveDodge.Engine(
+            profile.moduleLocations(), profile.maxModuleSpeedMetersPerSec(), cfg);
+    sameDirCancel.start(Rotation2d.ZERO);
+    ChassisState s0 =
+        new ChassisState(
+            Pose2d.ZERO, new ChassisVelocities(3.0, 0.0, 0.0), new ChassisAccels(), 0.02, 0.0);
+    sameDirCancel.step(new ChassisVelocities(3.0, 0.0, 7.0), s0, true);
+    for (int i = 0; i < 6; i++) {
+      SwerveDodge.DodgeStep mid =
+          sameDirCancel.step(new ChassisVelocities(3.0, 0.0, 0.0), s0, true);
+      if (i == 5) assertEquals(0.35, mid.rumbleIntensity(), 1e-6);
+    }
+    SwerveDodge.DodgeStep restarted =
+        sameDirCancel.step(new ChassisVelocities(3.0, 0.0, 7.0), s0, true);
+    assertEquals(SwerveDodge.Archetype.MATADOR_CUT, restarted.archetype());
+    assertEquals(0.85, restarted.rumbleIntensity(), 1e-6);
   }
 }
