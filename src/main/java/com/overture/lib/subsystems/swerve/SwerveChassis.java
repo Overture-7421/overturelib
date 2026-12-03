@@ -113,7 +113,6 @@ public class SwerveChassis extends SubsystemBase {
   private Translation2d pendingCenterOfRotation = kOrigin;
   private Translation2d activeCenterOfRotation = kOrigin;
   private final List<SpeedModifier> pendingModifiers = new ArrayList<>(4);
-  private final SwerveDodge.InputHistory dodgeInputHistory = new SwerveDodge.InputHistory();
 
   private boolean acceptingVisionMeasurements = true;
   private boolean characterizing = false;
@@ -417,13 +416,11 @@ public class SwerveChassis extends SubsystemBase {
     return Commands.run(() -> setCenterOfRotation(centerOfRotationSupplier.get()));
   }
 
-  SwerveDodge.InputHistory getDodgeInputHistory() {
-    return dodgeInputHistory;
-  }
-
   /**
-   * Videogame-style directional defender dodge (Vault Juke + Contact Bumper Roll-Off + Tap/Hold
-   * Quick-Cut + Slingshot Cancel + Haptic Rumble). Bind with {@code button.onTrue(...)}.
+   * Matador Cut corner-pivot dodge: hold {@code holdButton} to arm (normal driving continues),
+   * bring the drive stick to {@code 0} and flick in the desired dodge direction to arc around the
+   * leading corner module; arc sweep scales with flick magnitude and ends immediately if {@code
+   * holdButton} is released. Bind with {@code button.onTrue(...)}.
    *
    * @param holdButton supplier returning true while the dodge button remains held
    * @param rumbleOutput optional controller rumble consumer in {@code [0, 1]} (nullable)
@@ -436,16 +433,16 @@ public class SwerveChassis extends SubsystemBase {
   }
 
   /**
-   * Videogame-style directional defender dodge with default tuning and haptic rumble feedback. Bind
-   * with {@code button.onTrue(...)}.
+   * Matador Cut corner-pivot dodge with default tuning and haptic rumble feedback. Bind with {@code
+   * button.onTrue(...)}.
    */
   public Command dodge(BooleanSupplier holdButton, DoubleConsumer rumbleOutput) {
     return dodge(holdButton, rumbleOutput, new SwerveDodge.Config());
   }
 
   /**
-   * Videogame-style directional defender dodge with default tuning and no rumble output. Bind with
-   * {@code button.onTrue(...)}.
+   * Matador Cut corner-pivot dodge with default tuning and no rumble output. Bind with {@code
+   * button.onTrue(...)}.
    */
   public Command dodge(BooleanSupplier holdButton) {
     return dodge(holdButton, null, new SwerveDodge.Config());
@@ -585,16 +582,6 @@ public class SwerveChassis extends SubsystemBase {
     latestChassisState = state;
 
     if (!characterizing) {
-      Rotation2d heading = state.pose().getRotation();
-      ChassisSpeeds rawStickField = ChassisSpeeds.fromRobotRelativeSpeeds(pendingSpeeds, heading);
-      ChassisSpeeds measField =
-          ChassisSpeeds.fromRobotRelativeSpeeds(state.measuredSpeeds(), heading);
-      dodgeInputHistory.record(
-          rawStickField.vxMetersPerSecond,
-          rawStickField.vyMetersPerSecond,
-          measField.vxMetersPerSecond,
-          measField.vyMetersPerSecond);
-
       ChassisSpeeds desired = resolveIntent(state);
       SwerveSetpoint setpoint = constrainDynamics(desired, state);
       applySetpoint(setpoint);

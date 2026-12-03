@@ -22,218 +22,61 @@ import java.util.function.BooleanSupplier;
 import java.util.function.DoubleConsumer;
 
 /**
- * Videogame-style directional swerve dodge with {@code [-120 ms, +60 ms]} stick-flick capture and
- * three physically distinct move archetypes:
+ * Matador Cut corner-pivot swerve dodge triggered by holding the dodge button ({@code RB}),
+ * centering the drive stick to {@code 0}, and flicking in the desired dodge direction.
  *
  * <ul>
- *   <li><b>{@link Archetype#WAVE_DASH} (Shallow Forward-Diagonal Flick, {@code 8-55 deg}):</b>
- *       High-speed diagonal lane-slash + crisp {@code 35-50 deg} nose-snap that preserves full
- *       downfield sprint momentum.
- *   <li><b>{@link Archetype#MATADOR_CUT} (Sideways / Wide Flick {@code >=55 deg}, or Straight-Ahead
- *       Sideline Assist):</b> Plants the leading escape corner, checks forward lunge, and whips
- *       purely sideways ({@code ~1 m}) around a point-blank blocker.
- *   <li><b>{@link Archetype#CONTACT_PARRY} (Collision or Pinned {@code <45%} Speed):</b> Plants out
- *       at the bumper corner ({@code 1.15x}) for a {@code 155 deg} lever roll-off with max haptic
- *       rumble.
+ *   <li><b>Arm ({@code RB} held):</b> Normal driving continues untouched until the drive stick
+ *       visits neutral ({@code 0}) and flicks outward.
+ *   <li><b>Flick Magnitude -&gt; Arc Sweep:</b> Peak flick magnitude scales the corner-pivot swing
+ *       from {@link Config#minCutAngleRad} ({@code 55 deg} quick side-step) up to {@link
+ *       Config#maxCutAngleRad} ({@code 135 deg} full wrap around a defender).
+ *   <li><b>Hold Ownership:</b> Releasing {@code RB} ends the dodge immediately; once a completed
+ *       arc finishes, {@code RB} must be released and pressed again to arm the next dodge.
  * </ul>
  */
 public final class SwerveDodge {
-  /** Distinct physical dodge archetypes selected by stick flick angle or contact state. */
+  /** Telemetry state published at {@code /Swerve/Chassis/Dodge/Archetype}. */
   public enum Archetype {
     NONE,
-    WAVE_DASH,
-    MATADOR_CUT,
-    CONTACT_PARRY
-  }
-
-  /**
-   * Zero-allocation rolling {@code 400 ms} (20-tick) buffer of field-frame stick commands and
-   * measured chassis velocities so flicks executed up to {@code 260 ms} <i>before</i> pressing
-   * dodge are captured against the true pre-flick travel vector, while distinguishing genuine
-   * defender/wall pins from normal launch inertia.
-   */
-  public static final class InputHistory {
-    private static final int kCapacity = 20;
-    private static final double kMovingSpeedThresholdMps = 0.65;
-    private final double[] stickVx = new double[kCapacity];
-    private final double[] stickVy = new double[kCapacity];
-    private final double[] measVx = new double[kCapacity];
-    private final double[] measVy = new double[kCapacity];
-    private int head = 0;
-    private int count = 0;
-    private int pinnedTicks = 0;
-
-    public void record(
-        double fieldStickVx, double fieldStickVy, double fieldMeasVx, double fieldMeasVy) {
-      double stickSpd = Math.hypot(fieldStickVx, fieldStickVy);
-      if (stickSpd > 1.40 && count > 0) {
-        int prevIdx = (head - 1 + kCapacity) % kCapacity;
-        double prevStickVx = stickVx[prevIdx];
-        double prevStickVy = stickVy[prevIdx];
-        double prevStickSpd = Math.hypot(prevStickVx, prevStickVy);
-        double stickAlign =
-            prevStickSpd > 0.50
-                ? (fieldStickVx * prevStickVx + fieldStickVy * prevStickVy)
-                    / (stickSpd * prevStickSpd)
-                : 0.0;
-        double alongVelNow = (fieldMeasVx * fieldStickVx + fieldMeasVy * fieldStickVy) / stickSpd;
-        double alongVelPrev =
-            (measVx[prevIdx] * fieldStickVx + measVy[prevIdx] * fieldStickVy) / stickSpd;
-        double alongAccelMps2 = (alongVelNow - alongVelPrev) / 0.02;
-
-        if (stickAlign < 0.50) {
-          // Stick direction reversed or jumped sharply: reset stall counter so reversals never
-          // false-trigger Contact Parry.
-          pinnedTicks = 0;
-        } else if (alongVelNow < 0.42 * stickSpd && alongAccelMps2 < 1.8) {
-          pinnedTicks = Math.min(25, pinnedTicks + 1);
-        } else {
-          pinnedTicks = Math.max(0, pinnedTicks - 2);
-        }
-      } else {
-        pinnedTicks = Math.max(0, pinnedTicks - 2);
-      }
-
-      stickVx[head] = fieldStickVx;
-      stickVy[head] = fieldStickVy;
-      measVx[head] = fieldMeasVx;
-      measVy[head] = fieldMeasVy;
-      head = (head + 1) % kCapacity;
-      if (count < kCapacity) {
-        count++;
-      }
-    }
-
-    /**
-     * Returns true when the driver has commanded {@code > 1.4 m/s} for at least {@code ~200 ms}
-     * while the chassis remains blocked ({@code < 42%} of stick speed and not accelerating).
-     */
-    public boolean isPinned() {
-      return pinnedTicks >= 10;
-    }
-
-    /**
-     * Returns the pre-flick measured field velocity from up to {@code maxLookbackTicks} (~260 ms)
-     * ago, preferring the earliest moving sample ({@code >= 0.65 m/s}) so dodging shortly after
-     * launching from rest still sees the true travel heading.
-     */
-    public Translation2d preFlickMeasuredVelocity(Translation2d fallback, int maxLookbackTicks) {
-      if (count == 0) {
-        return fallback;
-      }
-      int maxK = Math.min(count, Math.max(1, maxLookbackTicks));
-      for (int k = maxK; k >= 1; k--) {
-        int idx = (head - k + kCapacity) % kCapacity;
-        double vx = measVx[idx];
-        double vy = measVy[idx];
-        if (Math.hypot(vx, vy) >= kMovingSpeedThresholdMps) {
-          return new Translation2d(vx, vy);
-        }
-      }
-      int oldestIdx = (head - maxK + kCapacity) % kCapacity;
-      return new Translation2d(measVx[oldestIdx], measVy[oldestIdx]);
-    }
-
-    /**
-     * Scans the last {@code maxLookbackTicks} (~260 ms) of stick inputs and returns the sample with
-     * the largest angular deflection from {@code refDir} (accepting light flicks {@code >= 0.22
-     * m/s}).
-     */
-    public Translation2d findPeakFlickStick(
-        Translation2d refDir, Translation2d liveStick, int maxLookbackTicks) {
-      Translation2d best = liveStick;
-      double bestScore = flickScore(refDir, liveStick);
-      int n = Math.min(count, Math.max(0, maxLookbackTicks));
-      for (int k = 1; k <= n; k++) {
-        int idx = (head - k + kCapacity) % kCapacity;
-        Translation2d candidate = new Translation2d(stickVx[idx], stickVy[idx]);
-        double score = flickScore(refDir, candidate);
-        if (score > bestScore) {
-          bestScore = score;
-          best = candidate;
-        }
-      }
-      return best;
-    }
-
-    /**
-     * Scans the last {@code maxLookbackTicks} for the strongest stick vector by magnitude (used for
-     * standstill / slow-roll directional bursts).
-     */
-    public Translation2d findStrongestStick(Translation2d liveStick, int maxLookbackTicks) {
-      Translation2d best = liveStick;
-      double bestNorm = liveStick.getNorm();
-      int n = Math.min(count, Math.max(0, maxLookbackTicks));
-      for (int k = 1; k <= n; k++) {
-        int idx = (head - k + kCapacity) % kCapacity;
-        Translation2d candidate = new Translation2d(stickVx[idx], stickVy[idx]);
-        double norm = candidate.getNorm();
-        if (norm > bestNorm) {
-          bestNorm = norm;
-          best = candidate;
-        }
-      }
-      return best;
-    }
-
-    private static double flickScore(Translation2d refDir, Translation2d stick) {
-      double spd = stick.getNorm();
-      if (spd < 0.22) {
-        return -1.0;
-      }
-      double dot = (refDir.getX() * stick.getX() + refDir.getY() * stick.getY()) / spd;
-      double angleRad = Math.acos(MathUtil.clamp(dot, -1.0, 1.0));
-      return angleRad * Math.min(1.0, spd / 0.90);
-    }
+    MATADOR_CUT
   }
 
   /** Live-tunable parameters for {@link SwerveDodge}. */
   public static final class Config implements ComplexTunable {
-    /** Minimum whip angle committed on a quick button tap in Matador mode (radians). */
-    public double quickCutAngleRad = Units.degreesToRadians(68.0);
+    /** Corner-pivot swing angle for a light flick just above the trigger threshold (radians). */
+    public double minCutAngleRad = Units.degreesToRadians(55.0);
 
-    /** Snap-spin angle for Forward-Diagonal Wave-Dash (radians). */
-    public double waveDashAngleRad = Units.degreesToRadians(50.0);
+    /** Corner-pivot swing angle for a full-magnitude stick flick (radians). */
+    public double maxCutAngleRad = Units.degreesToRadians(135.0);
 
-    /** Full whip angle when holding dodge in Sideways Matador mode (radians). */
-    public double vaultMaxAngleRad = Units.degreesToRadians(125.0);
-
-    /** Full roll-off angle when holding dodge during a Contact Parry (radians). */
-    public double parryMaxAngleRad = Units.degreesToRadians(155.0);
-
-    /** Peak angular whip rate requested during the dodge (rad/s). */
+    /** Peak angular whip rate requested around the corner fulcrum (rad/s). */
     public double whipOmegaRadPerSec = 8.6;
 
     /** Fulcrum radius scale relative to module location during Matador corner cuts. */
     public double vaultFulcrumScale = 0.80;
 
-    /** Fulcrum radius scale relative to module location during Contact Parry roll-offs. */
-    public double parryFulcrumScale = 1.15;
+    /** Fraction of max module speed used to glide the fulcrum laterally when moving. */
+    public double vaultGlideSpeedFraction = 0.52;
 
-    /** Fraction of max module speed used during Sideways Matador cuts. */
-    public double vaultGlideSpeedFraction = 0.50;
+    /** Fraction of max module speed used to glide along the flick direction from standstill. */
+    public double standstillGlideSpeedFraction = 0.72;
 
-    /** Fraction of max module speed used during Forward-Diagonal Wave-Dash slashes. */
-    public double waveDashSpeedFraction = 0.94;
+    /** Normalized stick speed below which the stick counts as centered at {@code 0}. */
+    public double neutralDeadbandFraction = 0.12;
 
-    /** Fraction of max module speed used when burst-dodging from standstill or slow roll. */
-    public double standstillBurstSpeedFraction = 0.90;
-
-    /** Fraction of max module speed used to advance the fulcrum during Contact Parry. */
-    public double parryGlideSpeedFraction = 0.14;
-
-    /** Post-input leniency window allowing stick flicks arriving right AFTER RB press (seconds). */
-    public double flickWindowAfterPressSeconds = 0.14;
+    /** Normalized stick speed above which a post-zero flick starts the Matador Cut. */
+    public double triggerStickFraction = 0.16;
 
     /**
-     * Duration of committed dash exit carry so quick flick+taps keep their silhouette (seconds).
+     * Window after flick start during which rising stick travel updates peak flick magnitude (s).
      */
-    public double exitBlendSeconds = 0.14;
+    public double flickCaptureWindowSeconds = 0.09;
 
-    /** Hard safety timeout for the active whip phase if wedged against walls (seconds). */
+    /** Safety timeout for the active whip phase if wedged against an obstacle (seconds). */
     public double maxWhipDurationSeconds = 0.85;
 
-    /** Standard FRC field width used for sideline-avoidance tie-breaking (meters). */
+    /** Standard FRC field width used for dead-straight tie-breaking (meters). */
     public double fieldWidthMeters = 8.07;
 
     @Override
@@ -245,35 +88,19 @@ public final class SwerveDodge {
     public void publishTunable(TunableTable table) {
       TunableConfig cfg = TunableConfig.of(TunableOption.GET_ON_CHANGE);
       table.publishDouble(
-          "QuickCutDegrees",
-          () -> Units.radiansToDegrees(quickCutAngleRad),
+          "MinCutDegrees",
+          () -> Units.radiansToDegrees(minCutAngleRad),
           v -> {
             if (Double.isFinite(v))
-              quickCutAngleRad = Units.degreesToRadians(MathUtil.clamp(v, 30.0, 120.0));
+              minCutAngleRad = Units.degreesToRadians(MathUtil.clamp(v, 25.0, 110.0));
           },
           cfg);
       table.publishDouble(
-          "WaveDashDegrees",
-          () -> Units.radiansToDegrees(waveDashAngleRad),
+          "MaxCutDegrees",
+          () -> Units.radiansToDegrees(maxCutAngleRad),
           v -> {
             if (Double.isFinite(v))
-              waveDashAngleRad = Units.degreesToRadians(MathUtil.clamp(v, 45.0, 140.0));
-          },
-          cfg);
-      table.publishDouble(
-          "VaultMaxDegrees",
-          () -> Units.radiansToDegrees(vaultMaxAngleRad),
-          v -> {
-            if (Double.isFinite(v))
-              vaultMaxAngleRad = Units.degreesToRadians(MathUtil.clamp(v, 75.0, 180.0));
-          },
-          cfg);
-      table.publishDouble(
-          "ParryMaxDegrees",
-          () -> Units.radiansToDegrees(parryMaxAngleRad),
-          v -> {
-            if (Double.isFinite(v))
-              parryMaxAngleRad = Units.degreesToRadians(MathUtil.clamp(v, 90.0, 195.0));
+              maxCutAngleRad = Units.degreesToRadians(MathUtil.clamp(v, 75.0, 180.0));
           },
           cfg);
       table.publishDouble(
@@ -291,34 +118,33 @@ public final class SwerveDodge {
           },
           cfg);
       table.publishDouble(
-          "WaveDashSpeedFraction",
-          () -> waveDashSpeedFraction,
+          "VaultGlideSpeedFraction",
+          () -> vaultGlideSpeedFraction,
           v -> {
-            if (Double.isFinite(v)) waveDashSpeedFraction = MathUtil.clamp(v, 0.4, 1.0);
+            if (Double.isFinite(v)) vaultGlideSpeedFraction = MathUtil.clamp(v, 0.2, 1.0);
           },
           cfg);
       table.publishDouble(
-          "StandstillBurstSpeedFraction",
-          () -> standstillBurstSpeedFraction,
+          "TriggerStickFraction",
+          () -> triggerStickFraction,
           v -> {
-            if (Double.isFinite(v)) standstillBurstSpeedFraction = MathUtil.clamp(v, 0.4, 1.0);
+            if (Double.isFinite(v)) triggerStickFraction = MathUtil.clamp(v, 0.08, 0.60);
           },
           cfg);
       table.publishDouble(
-          "FlickWindowAfterPressMs",
-          () -> flickWindowAfterPressSeconds * 1000.0,
+          "FlickCaptureWindowMs",
+          () -> flickCaptureWindowSeconds * 1000.0,
           v -> {
             if (Double.isFinite(v))
-              flickWindowAfterPressSeconds = MathUtil.clamp(v, 20.0, 300.0) / 1000.0;
+              flickCaptureWindowSeconds = MathUtil.clamp(v, 20.0, 250.0) / 1000.0;
           },
           cfg);
     }
   }
 
   private enum Phase {
-    INIT,
+    ARMED,
     WHIP,
-    EXIT_BLEND,
     DONE
   }
 
@@ -330,8 +156,8 @@ public final class SwerveDodge {
    * @param fulcrumSpeedsRobot desired robot-relative speeds (at COR if non-zero, else center)
    * @param centerOfRotationRobot active robot-frame fulcrum offset in meters
    * @param rumbleIntensity controller rumble feedback in {@code [0, 1]}
-   * @param archetype active move archetype
-   * @param finished true once the dodge and exit blend have completed
+   * @param archetype active move archetype ({@link Archetype#MATADOR_CUT} while arcing)
+   * @param finished true once the dodge has ended (via arc completion or button release)
    */
   public record DodgeStep(
       ChassisSpeeds fulcrumSpeedsRobot,
@@ -342,441 +168,181 @@ public final class SwerveDodge {
 
   /** Hardware-free state machine driving {@link SwerveDodge}. */
   public static final class Engine {
-    private static final double kWaveDashMaxAngleRad = Units.degreesToRadians(55.0);
-    private static final double kMovingSpeedThresholdMps = 0.65;
-    private static final int kPreFlickLookbackTicks = 13;
+    private static final double kApproachMotionThresholdMps = 0.55;
 
     private final Translation2d[] moduleLocations;
     private final double maxModuleSpeedMps;
     private final Config cfg;
-    private final InputHistory history;
 
     private Phase phase = Phase.DONE;
-    private Archetype archetype = Archetype.NONE;
-    private boolean lowSpeedBurst = false;
+    private boolean neutralVisited = false;
+    private boolean hadApproachMotion = false;
+    private Translation2d approachDirField = new Translation2d(1.0, 0.0);
+    private double peakFlickFrac = 0.0;
+    private double targetArcRad = 0.0;
     private double spinSign = -1.0;
-    private double jukeLeft = 1.0;
-    private Translation2d refTravelDirField = new Translation2d(1.0, 0.0);
-    private double peakFlickScore = -1.0;
-    private double peakLowSpeedStickNorm = 0.0;
     private Translation2d latchedFulcrumRobot = Translation2d.kZero;
     private Translation2d dashDirField = Translation2d.kZero;
     private double dashSpeedMps = 0.0;
-    private double minArcRad = 0.0;
-    private double maxArcRad = 0.0;
     private double accumulatedArcRad = 0.0;
     private Rotation2d lastHeading = Rotation2d.kZero;
     private double whipElapsedSeconds = 0.0;
-    private double exitElapsedSeconds = 0.0;
-    private boolean prevButtonHeld = false;
-    private boolean bufferedRetrigger = false;
 
     public Engine(Translation2d[] moduleLocations, double maxModuleSpeedMps, Config config) {
-      this(moduleLocations, maxModuleSpeedMps, config, null);
-    }
-
-    public Engine(
-        Translation2d[] moduleLocations,
-        double maxModuleSpeedMps,
-        Config config,
-        InputHistory history) {
       this.moduleLocations = Objects.requireNonNull(moduleLocations, "moduleLocations").clone();
       this.maxModuleSpeedMps = Math.max(0.5, maxModuleSpeedMps);
       this.cfg = Objects.requireNonNull(config, "config");
-      this.history = history;
     }
 
+    /** Arms a new dodge cycle on {@code RB} press; waits for {@code 0 -> direction} stick flick. */
     public void start(Rotation2d currentHeading) {
-      phase = Phase.INIT;
-      archetype = Archetype.NONE;
-      lowSpeedBurst = false;
-      peakFlickScore = -1.0;
-      peakLowSpeedStickNorm = 0.0;
+      phase = Phase.ARMED;
+      neutralVisited = false;
+      hadApproachMotion = false;
+      peakFlickFrac = 0.0;
+      targetArcRad = 0.0;
       accumulatedArcRad = 0.0;
       whipElapsedSeconds = 0.0;
-      exitElapsedSeconds = 0.0;
-      prevButtonHeld = true;
-      bufferedRetrigger = false;
       lastHeading = Objects.requireNonNull(currentHeading, "currentHeading");
-    }
-
-    /**
-     * Notifies the engine of a fresh dodge-button rising edge so rapid double-taps and presses
-     * during {@code EXIT_BLEND} chain immediately without being dropped by {@code
-     * CommandScheduler}.
-     */
-    public void notifyButtonPressed(Rotation2d currentHeading) {
-      if (phase == Phase.DONE
-          || phase == Phase.EXIT_BLEND
-          || (phase == Phase.WHIP && whipElapsedSeconds >= 0.18)) {
-        start(currentHeading);
-      } else if (phase == Phase.WHIP && whipElapsedSeconds >= 0.06) {
-        bufferedRetrigger = true;
-      }
-      prevButtonHeld = true;
     }
 
     public void cancel() {
       phase = Phase.DONE;
-      archetype = Archetype.NONE;
-      bufferedRetrigger = false;
-      prevButtonHeld = false;
     }
 
     public boolean isFinished() {
       return phase == Phase.DONE;
     }
 
-    public boolean isContactParry() {
-      return archetype == Archetype.CONTACT_PARRY;
-    }
-
     public Archetype getArchetype() {
-      return archetype;
+      return phase == Phase.WHIP ? Archetype.MATADOR_CUT : Archetype.NONE;
     }
 
     public DodgeStep step(
-        ChassisSpeeds driverDesiredRobot,
-        ChassisState state,
-        boolean colliding,
-        boolean buttonHeld) {
+        ChassisSpeeds driverDesiredRobot, ChassisState state, boolean buttonHeld) {
       ChassisSpeeds out =
           new ChassisSpeeds(
               driverDesiredRobot.vxMetersPerSecond,
               driverDesiredRobot.vyMetersPerSecond,
               driverDesiredRobot.omegaRadiansPerSecond);
-      Rotation2d heading = state.pose().getRotation();
 
-      // Catch button rising edges directly inside step() as well so callers stepping Engine
-      // directly get identical zero-drop chain/buffer behavior.
-      boolean risingEdge = buttonHeld && !prevButtonHeld;
-      prevButtonHeld = buttonHeld;
-      if (risingEdge && phase != Phase.INIT) {
-        if (phase == Phase.DONE
-            || phase == Phase.EXIT_BLEND
-            || (phase == Phase.WHIP && whipElapsedSeconds >= 0.18)) {
-          start(heading);
-        } else if (phase == Phase.WHIP && whipElapsedSeconds >= 0.06) {
-          bufferedRetrigger = true;
-        }
-      }
-
-      if (phase == Phase.DONE) {
+      if (!buttonHeld || phase == Phase.DONE) {
+        phase = Phase.DONE;
         return new DodgeStep(out, Translation2d.kZero, 0.0, Archetype.NONE, true);
       }
 
+      Rotation2d heading = state.pose().getRotation();
       double dt = state.dtSeconds();
       ChassisSpeeds liveDesField = ChassisSpeeds.fromRobotRelativeSpeeds(out, heading);
-      Translation2d liveStickVec =
+      Translation2d liveStickField =
           new Translation2d(liveDesField.vxMetersPerSecond, liveDesField.vyMetersPerSecond);
+      double stickFrac = MathUtil.clamp(liveStickField.getNorm() / maxModuleSpeedMps, 0.0, 1.0);
 
-      if (phase == Phase.INIT) {
-        initializeReferenceAndLatch(out, state, heading, colliding, liveStickVec);
-        phase = Phase.WHIP;
-      } else {
+      boolean justTriggered = false;
+      if (phase == Phase.ARMED) {
+        ChassisSpeeds measField =
+            ChassisSpeeds.fromRobotRelativeSpeeds(state.measuredSpeeds(), heading);
+        double measSpd = Math.hypot(measField.vxMetersPerSecond, measField.vyMetersPerSecond);
+        if (measSpd >= kApproachMotionThresholdMps) {
+          approachDirField =
+              new Translation2d(
+                  measField.vxMetersPerSecond / measSpd, measField.vyMetersPerSecond / measSpd);
+          hadApproachMotion = true;
+        }
+
+        if (stickFrac <= cfg.neutralDeadbandFraction) {
+          neutralVisited = true;
+        }
+
+        double effectiveTrigger =
+            Math.max(cfg.neutralDeadbandFraction + 0.02, cfg.triggerStickFraction);
+        if (neutralVisited && stickFrac >= effectiveTrigger && liveStickField.getNorm() > 1e-3) {
+          phase = Phase.WHIP;
+          peakFlickFrac = stickFrac;
+          accumulatedArcRad = 0.0;
+          whipElapsedSeconds = 0.0;
+          lastHeading = heading;
+          configureMatadorFromFlick(liveStickField, state.pose().getY(), heading);
+          justTriggered = true;
+        } else {
+          // Still armed waiting for 0 -> flick: pass normal driving straight through untouched.
+          return new DodgeStep(out, Translation2d.kZero, 0.0, Archetype.NONE, false);
+        }
+      }
+
+      if (!justTriggered) {
         double dYaw = MathUtil.angleModulus(heading.minus(lastHeading).getRadians());
         accumulatedArcRad += Math.max(0.0, dYaw * spinSign);
         lastHeading = heading;
+        whipElapsedSeconds += dt;
 
-        // Post-press flick leniency window (~140 ms): if the driver pressed RB slightly BEFORE
-        // their thumb finished sweeping to the stick gate, upgrade direction & archetype live!
-        if (phase == Phase.WHIP
-            && archetype != Archetype.CONTACT_PARRY
-            && whipElapsedSeconds <= cfg.flickWindowAfterPressSeconds) {
+        // Capture peak outward flick magnitude over the initial ~90 ms thumb travel window.
+        if (whipElapsedSeconds <= cfg.flickCaptureWindowSeconds
+            && stickFrac > peakFlickFrac
+            && liveStickField.getNorm() > 1e-3) {
           double prevSign = spinSign;
-          if (lowSpeedBurst) {
-            double liveNorm = liveStickVec.getNorm();
-            if (liveNorm >= 0.25 && liveNorm > peakLowSpeedStickNorm + 0.12) {
-              peakLowSpeedStickNorm = liveNorm;
-              configureLowSpeedBurst(
-                  liveStickVec, out.omegaRadiansPerSecond, state.pose().getY(), heading);
-              if (spinSign * prevSign < 0.0) {
-                accumulatedArcRad = 0.0;
-              }
-            }
-          } else {
-            double liveScore = InputHistory.flickScore(refTravelDirField, liveStickVec);
-            if (liveScore > peakFlickScore + 0.04) {
-              peakFlickScore = liveScore;
-              configureMovingDodge(
-                  liveStickVec, out.omegaRadiansPerSecond, state.pose().getY(), heading);
-              if (spinSign * prevSign < 0.0) {
-                accumulatedArcRad = 0.0;
-              }
-            }
+          peakFlickFrac = stickFrac;
+          configureMatadorFromFlick(liveStickField, state.pose().getY(), heading);
+          if (spinSign * prevSign < 0.0) {
+            accumulatedArcRad = 0.0;
           }
         }
-      }
-
-      if (phase == Phase.WHIP) {
+      } else {
         whipElapsedSeconds += dt;
-        double minDuration =
-            lowSpeedBurst ? 0.28 : (archetype == Archetype.WAVE_DASH ? 0.38 : 0.16);
-        boolean minCutReached = accumulatedArcRad >= minArcRad && whipElapsedSeconds >= minDuration;
-        boolean fullArcReached =
-            accumulatedArcRad >= maxArcRad && whipElapsedSeconds >= minDuration;
-        boolean wedgedRotationally = whipElapsedSeconds >= 0.26 && accumulatedArcRad < 0.14;
-        boolean timedOut = whipElapsedSeconds >= cfg.maxWhipDurationSeconds || wedgedRotationally;
-
-        // Slingshot Cancel: once past initial 120 ms commit, pulling the stick hard opposite the
-        // dash direction (> 115 deg) with RB released immediately aborts into the new line.
-        boolean slingshotCancel = false;
-        double liveSpd = liveStickVec.getNorm();
-        if (!buttonHeld
-            && whipElapsedSeconds >= 0.12
-            && liveSpd > 0.50 * maxModuleSpeedMps
-            && dashDirField.getNorm() > 0.5) {
-          double align =
-              (liveStickVec.getX() * dashDirField.getX()
-                      + liveStickVec.getY() * dashDirField.getY())
-                  / liveSpd;
-          slingshotCancel = align < -0.42;
-        }
-
-        if (minCutReached && bufferedRetrigger) {
-          start(heading);
-          prevButtonHeld = buttonHeld;
-          initializeReferenceAndLatch(out, state, heading, colliding, liveStickVec);
-          phase = Phase.WHIP;
-        } else if (fullArcReached
-            || timedOut
-            || slingshotCancel
-            || (minCutReached && !buttonHeld)) {
-          phase = Phase.EXIT_BLEND;
-          exitElapsedSeconds = 0.0;
-        }
-
-        if (phase == Phase.WHIP) {
-          double rumbleLevel =
-              whipElapsedSeconds < 0.10
-                  ? (archetype == Archetype.CONTACT_PARRY ? 1.0 : 0.80)
-                  : 0.35;
-          double targetOmega =
-              lowSpeedBurst
-                  ? spinSign * 5.6
-                  : (archetype == Archetype.WAVE_DASH
-                      ? spinSign * 4.2
-                      : spinSign * cfg.whipOmegaRadPerSec);
-          ChassisSpeeds cmdRobot =
-              ChassisSpeeds.fromFieldRelativeSpeeds(
-                  new ChassisSpeeds(
-                      dashDirField.getX() * dashSpeedMps,
-                      dashDirField.getY() * dashSpeedMps,
-                      targetOmega),
-                  heading);
-          Translation2d cor =
-              (archetype == Archetype.WAVE_DASH || lowSpeedBurst)
-                  ? Translation2d.kZero
-                  : latchedFulcrumRobot;
-          return new DodgeStep(cmdRobot, cor, rumbleLevel, archetype, false);
-        }
       }
 
-      if (phase == Phase.EXIT_BLEND) {
-        exitElapsedSeconds += dt;
-        double progress =
-            cfg.exitBlendSeconds > 1e-4
-                ? MathUtil.clamp(exitElapsedSeconds / cfg.exitBlendSeconds, 0.0, 1.0)
-                : 1.0;
-        double keepDash = 1.0 - progress;
-        Translation2d blendedFulcrum =
-            (archetype == Archetype.WAVE_DASH || lowSpeedBurst)
-                ? Translation2d.kZero
-                : latchedFulcrumRobot.times(keepDash * 0.5);
-
-        // Committed dash exit carry: sustains the archetype's distinct velocity into the driver's
-        // live stick over exitBlendSeconds so a quick flick+tap preserves its full forward or
-        // lateral displacement even after the thumb springs back to center.
-        double exitCarryVx =
-            keepDash * (dashDirField.getX() * dashSpeedMps)
-                + progress * liveDesField.vxMetersPerSecond;
-        double exitCarryVy =
-            keepDash * (dashDirField.getY() * dashSpeedMps)
-                + progress * liveDesField.vyMetersPerSecond;
-        ChassisSpeeds blendedRobot =
-            ChassisSpeeds.fromFieldRelativeSpeeds(
-                new ChassisSpeeds(exitCarryVx, exitCarryVy, progress * out.omegaRadiansPerSecond),
-                heading);
-
-        if (progress >= 1.0) {
-          Archetype doneArch = archetype;
-          phase = Phase.DONE;
-          archetype = Archetype.NONE;
-          return new DodgeStep(blendedRobot, Translation2d.kZero, 0.0, doneArch, true);
-        }
-        return new DodgeStep(blendedRobot, blendedFulcrum, 0.0, archetype, false);
+      boolean arcReached = accumulatedArcRad >= targetArcRad && whipElapsedSeconds >= 0.12;
+      boolean wedged = whipElapsedSeconds >= 0.30 && accumulatedArcRad < 0.12;
+      boolean timedOut = whipElapsedSeconds >= cfg.maxWhipDurationSeconds || wedged;
+      if (arcReached || timedOut) {
+        phase = Phase.DONE;
+        return new DodgeStep(out, Translation2d.kZero, 0.0, Archetype.NONE, true);
       }
 
-      return new DodgeStep(out, Translation2d.kZero, 0.0, Archetype.NONE, true);
+      double rumbleLevel = whipElapsedSeconds < 0.09 ? 0.85 : 0.35;
+      ChassisSpeeds cmdRobot =
+          ChassisSpeeds.fromFieldRelativeSpeeds(
+              new ChassisSpeeds(
+                  dashDirField.getX() * dashSpeedMps,
+                  dashDirField.getY() * dashSpeedMps,
+                  spinSign * cfg.whipOmegaRadPerSec),
+              heading);
+      return new DodgeStep(
+          cmdRobot, latchedFulcrumRobot, rumbleLevel, Archetype.MATADOR_CUT, false);
     }
 
-    private void initializeReferenceAndLatch(
-        ChassisSpeeds desiredRobot,
-        ChassisState state,
-        Rotation2d heading,
-        boolean colliding,
-        Translation2d liveStickField) {
-      lastHeading = heading;
-      ChassisSpeeds measFieldNow =
-          ChassisSpeeds.fromRobotRelativeSpeeds(state.measuredSpeeds(), heading);
-      Translation2d nowMeasVec =
-          new Translation2d(measFieldNow.vxMetersPerSecond, measFieldNow.vyMetersPerSecond);
-      Translation2d preFlickMeas =
-          history != null
-              ? history.preFlickMeasuredVelocity(nowMeasVec, kPreFlickLookbackTicks)
-              : nowMeasVec;
+    private void configureMatadorFromFlick(
+        Translation2d flickField, double fieldY, Rotation2d heading) {
+      double spd = flickField.getNorm();
+      Translation2d u = flickField.div(spd);
 
-      double refMeasSpeed = preFlickMeas.getNorm();
-      double nowMeasSpeed = nowMeasVec.getNorm();
-      double liveDesSpeed = liveStickField.getNorm();
+      double effectiveTrigger =
+          Math.max(cfg.neutralDeadbandFraction + 0.02, cfg.triggerStickFraction);
+      double normMag =
+          MathUtil.clamp(
+              (peakFlickFrac - effectiveTrigger) / Math.max(0.05, 0.95 - effectiveTrigger),
+              0.0,
+              1.0);
+      double minArc = Math.min(cfg.minCutAngleRad, cfg.maxCutAngleRad);
+      double maxArc = Math.max(cfg.minCutAngleRad, cfg.maxCutAngleRad);
+      targetArcRad = minArc + normMag * (maxArc - minArc);
 
-      // Contact Parry: trigger on IMU collision OR genuine sustained stall against a defender/wall
-      // (never on normal launch inertia from rest or stick reversals).
-      boolean pinnedStall =
-          history != null
-              ? history.isPinned()
-              : (liveDesSpeed > 1.5 && nowMeasSpeed < 0.35 * liveDesSpeed);
-      if (colliding || pinnedStall) {
-        lowSpeedBurst = false;
-        if (refMeasSpeed >= kMovingSpeedThresholdMps) {
-          refTravelDirField = preFlickMeas.div(refMeasSpeed);
-        } else if (nowMeasSpeed >= kMovingSpeedThresholdMps) {
-          refTravelDirField = nowMeasVec.div(nowMeasSpeed);
-        } else if (liveDesSpeed > 0.20) {
-          refTravelDirField = liveStickField.div(liveDesSpeed);
-        } else {
-          refTravelDirField = new Translation2d(heading.getCos(), heading.getSin());
-        }
-        archetype = Archetype.CONTACT_PARRY;
-        configureContactParry(
-            liveStickField, desiredRobot.omegaRadiansPerSecond, state.pose().getY(), heading);
-        return;
-      }
+      if (hadApproachMotion) {
+        double fx = approachDirField.getX();
+        double fy = approachDirField.getY();
+        double nx = -fy;
+        double ny = fx;
 
-      // Standstill / slow-roll (< 0.65 m/s): burst-dash directly where the Left Stick points (or
-      // away from the nearest sideline if the stick is neutral) instead of comparing the stick
-      // against itself!
-      if (refMeasSpeed < kMovingSpeedThresholdMps && nowMeasSpeed < kMovingSpeedThresholdMps) {
-        lowSpeedBurst = true;
-        Translation2d burstStick =
-            history != null ? history.findStrongestStick(liveStickField, 10) : liveStickField;
-        peakLowSpeedStickNorm = burstStick.getNorm();
-        configureLowSpeedBurst(
-            burstStick, desiredRobot.omegaRadiansPerSecond, state.pose().getY(), heading);
-        return;
-      }
-
-      lowSpeedBurst = false;
-      refTravelDirField =
-          refMeasSpeed >= kMovingSpeedThresholdMps
-              ? preFlickMeas.div(refMeasSpeed)
-              : nowMeasVec.div(nowMeasSpeed);
-
-      Translation2d peakStick =
-          history != null
-              ? history.findPeakFlickStick(
-                  refTravelDirField, liveStickField, kPreFlickLookbackTicks)
-              : liveStickField;
-      peakFlickScore = InputHistory.flickScore(refTravelDirField, peakStick);
-      configureMovingDodge(
-          peakStick, desiredRobot.omegaRadiansPerSecond, state.pose().getY(), heading);
-    }
-
-    private void configureLowSpeedBurst(
-        Translation2d stickField, double manualOmega, double fieldY, Rotation2d heading) {
-      double stickSpd = stickField.getNorm();
-      double hx = heading.getCos();
-      double hy = heading.getSin();
-
-      if (stickSpd >= 0.20) {
-        archetype = Archetype.WAVE_DASH;
-        dashDirField = stickField.div(stickSpd);
-        dashSpeedMps = maxModuleSpeedMps * cfg.standstillBurstSpeedFraction;
-        double cross = hx * dashDirField.getY() - hy * dashDirField.getX();
-        if (Math.abs(cross) > 0.14) {
+        double cross = fx * u.getY() - fy * u.getX();
+        double jukeLeft;
+        if (Math.abs(cross) > 0.12) {
           jukeLeft = Math.signum(cross);
-        } else if (Math.abs(manualOmega) > 0.8) {
-          jukeLeft = -Math.signum(manualOmega);
         } else {
-          jukeLeft = fieldY <= 0.5 * cfg.fieldWidthMeters ? 1.0 : -1.0;
+          double toCenterY = (0.5 * cfg.fieldWidthMeters) - fieldY;
+          double centerDotLeft = ny * toCenterY;
+          jukeLeft = Math.abs(centerDotLeft) > 0.05 ? Math.signum(centerDotLeft) : 1.0;
         }
         spinSign = -jukeLeft;
-        latchedFulcrumRobot = Translation2d.kZero;
-        minArcRad = Units.degreesToRadians(40.0);
-        maxArcRad = Units.degreesToRadians(80.0);
-      } else {
-        // Stick left neutral at standstill: crisp lateral dodge away from nearest wall.
-        archetype = Archetype.MATADOR_CUT;
-        double awayY = fieldY <= 0.5 * cfg.fieldWidthMeters ? 1.0 : -1.0;
-        dashDirField = new Translation2d(0.0, awayY);
-        dashSpeedMps = maxModuleSpeedMps * (cfg.standstillBurstSpeedFraction * 0.92);
-        jukeLeft = awayY;
-        spinSign = -jukeLeft;
-        latchedFulcrumRobot = Translation2d.kZero;
-        minArcRad = Units.degreesToRadians(45.0);
-        maxArcRad = Units.degreesToRadians(85.0);
-      }
-    }
-
-    private void configureContactParry(
-        Translation2d stickField, double manualOmega, double fieldY, Rotation2d heading) {
-      double fx = refTravelDirField.getX();
-      double fy = refTravelDirField.getY();
-      double nx = -fy;
-      double ny = fx;
-
-      jukeLeft = resolveJukeSide(fx, fy, nx, ny, stickField, manualOmega, fieldY);
-      spinSign = -jukeLeft;
-      latchedFulcrumRobot =
-          selectCornerModule(fx + 0.95 * jukeLeft * nx, fy + 0.95 * jukeLeft * ny, heading)
-              .times(cfg.parryFulcrumScale);
-
-      double ang = Units.degreesToRadians(80.0);
-      dashDirField =
-          new Translation2d(
-              fx * Math.cos(ang) + jukeLeft * nx * Math.sin(ang),
-              fy * Math.cos(ang) + jukeLeft * ny * Math.sin(ang));
-      dashSpeedMps = maxModuleSpeedMps * cfg.parryGlideSpeedFraction;
-      minArcRad = cfg.quickCutAngleRad * 1.15;
-      maxArcRad = cfg.parryMaxAngleRad;
-    }
-
-    private void configureMovingDodge(
-        Translation2d stickField, double manualOmega, double fieldY, Rotation2d heading) {
-      double fx = refTravelDirField.getX();
-      double fy = refTravelDirField.getY();
-      double nx = -fy;
-      double ny = fx;
-      double stickSpd = stickField.getNorm();
-
-      jukeLeft = resolveJukeSide(fx, fy, nx, ny, stickField, manualOmega, fieldY);
-      spinSign = -jukeLeft;
-
-      double stickAngleRad = 0.0;
-      if (stickSpd > 0.22) {
-        double dot = (fx * stickField.getX() + fy * stickField.getY()) / stickSpd;
-        stickAngleRad = Math.acos(MathUtil.clamp(dot, -1.0, 1.0));
-      }
-
-      if (stickSpd > 0.22
-          && stickAngleRad >= Units.degreesToRadians(8.0)
-          && stickAngleRad < kWaveDashMaxAngleRad) {
-        // ARCHETYPE 1: WAVE-DASH (Shallow Forward-Diagonal Flick 8..55 deg)
-        // High-speed diagonal lane-slash keeping ~94% linear top speed + sleek 35-50 deg snap.
-        archetype = Archetype.WAVE_DASH;
-        double slashAngle = Units.degreesToRadians(28.0);
-        dashDirField =
-            new Translation2d(
-                fx * Math.cos(slashAngle) + jukeLeft * nx * Math.sin(slashAngle),
-                fy * Math.cos(slashAngle) + jukeLeft * ny * Math.sin(slashAngle));
-        dashSpeedMps = maxModuleSpeedMps * cfg.waveDashSpeedFraction;
-        latchedFulcrumRobot = Translation2d.kZero;
-        minArcRad = Units.degreesToRadians(32.0);
-        maxArcRad = cfg.waveDashAngleRad;
-      } else {
-        // ARCHETYPE 2: MATADOR CUT (Sideways / Wide Flick >=55 deg, or Straight-Ahead Sideline
-        // Assist): plants the FRONT escape corner, checks forward lunge, and vaults sideways!
-        archetype = Archetype.MATADOR_CUT;
         latchedFulcrumRobot =
             selectCornerModule(fx + 0.95 * jukeLeft * nx, fy + 0.95 * jukeLeft * ny, heading)
                 .times(cfg.vaultFulcrumScale);
@@ -786,31 +352,20 @@ public final class SwerveDodge {
                 fx * Math.cos(cutAngle) + jukeLeft * nx * Math.sin(cutAngle),
                 fy * Math.cos(cutAngle) + jukeLeft * ny * Math.sin(cutAngle));
         dashSpeedMps = maxModuleSpeedMps * cfg.vaultGlideSpeedFraction;
-        minArcRad = cfg.quickCutAngleRad;
-        maxArcRad = cfg.vaultMaxAngleRad;
+      } else {
+        double hx = heading.getCos();
+        double hy = heading.getSin();
+        double noseCross = hx * u.getY() - hy * u.getX();
+        double jukeLeft =
+            Math.abs(noseCross) > 0.12
+                ? Math.signum(noseCross)
+                : (fieldY <= 0.5 * cfg.fieldWidthMeters ? 1.0 : -1.0);
+        spinSign = -jukeLeft;
+        latchedFulcrumRobot =
+            selectCornerModule(u.getX(), u.getY(), heading).times(cfg.vaultFulcrumScale * 0.70);
+        dashDirField = u;
+        dashSpeedMps = maxModuleSpeedMps * cfg.standstillGlideSpeedFraction;
       }
-    }
-
-    private double resolveJukeSide(
-        double fx,
-        double fy,
-        double nx,
-        double ny,
-        Translation2d stickField,
-        double manualOmega,
-        double fieldY) {
-      double stickSpd = stickField.getNorm();
-      double cross = fx * stickField.getY() - fy * stickField.getX();
-      double sinOffset = stickSpd > 0.20 ? cross / stickSpd : 0.0;
-      if (Math.abs(sinOffset) > 0.14) {
-        return Math.signum(sinOffset);
-      }
-      if (Math.abs(manualOmega) > 1.2) {
-        return -Math.signum(manualOmega);
-      }
-      double toCenterY = (0.5 * cfg.fieldWidthMeters) - fieldY;
-      double centerDotLeft = ny * toCenterY;
-      return Math.abs(centerDotLeft) > 0.05 ? Math.signum(centerDotLeft) : 1.0;
     }
 
     private Translation2d selectCornerModule(
@@ -832,13 +387,13 @@ public final class SwerveDodge {
   }
 
   /**
-   * Builds an edge-triggered dodge command (bind with {@code button.onTrue(...)}).
+   * Builds a Matador Cut dodge command (bind with {@code button.onTrue(...)}).
    *
    * @param chassis swerve chassis
    * @param holdButton supplier returning true while the dodge button remains held
    * @param rumbleOutput optional haptic feedback consumer in {@code [0, 1]} (nullable)
    * @param config dodge tuning parameters
-   * @return command executing one complete dodge arc + committed exit carry
+   * @return self-completing Matador Cut command
    */
   public static Command createCommand(
       SwerveChassis chassis,
@@ -868,11 +423,7 @@ public final class SwerveDodge {
       this.holdButton = holdButton;
       this.rumble = rumble;
       this.engine =
-          new Engine(
-              chassis.getProfile().moduleLocations(),
-              chassis.getMaxModuleSpeed(),
-              cfg,
-              chassis.getDodgeInputHistory());
+          new Engine(chassis.getProfile().moduleLocations(), chassis.getMaxModuleSpeed(), cfg);
     }
 
     @Override
@@ -884,17 +435,24 @@ public final class SwerveDodge {
     @Override
     public void execute() {
       boolean held = holdButton.getAsBoolean();
-      if (held && !wasHeld) {
-        engine.notifyButtonPressed(chassis.getEstimatedPose().getRotation());
+      if (!held) {
+        wasHeld = false;
+        engine.cancel();
+        rumble.accept(0.0);
+        Logging.logString("/Swerve/Chassis/Dodge/Archetype", "NONE", Logging.Destination.BOTH);
+        return;
       }
-      wasHeld = held;
+      if (!wasHeld && engine.isFinished()) {
+        engine.start(chassis.getEstimatedPose().getRotation());
+      }
+      wasHeld = true;
 
       if (engine.isFinished()) {
         return;
       }
       chassis.addSpeedModifier(
           (desired, state) -> {
-            DodgeStep s = engine.step(desired, state, chassis.isColliding(), held);
+            DodgeStep s = engine.step(desired, state, holdButton.getAsBoolean());
             desired.vxMetersPerSecond = s.fulcrumSpeedsRobot().vxMetersPerSecond;
             desired.vyMetersPerSecond = s.fulcrumSpeedsRobot().vyMetersPerSecond;
             desired.omegaRadiansPerSecond = s.fulcrumSpeedsRobot().omegaRadiansPerSecond;
