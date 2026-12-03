@@ -523,11 +523,34 @@ public class SwerveChassis extends SubsystemBase {
     return Commands.run(() ->
         addSpeedModifier((desired, state) ->
             desired.omega =
-                headingController.calculate(
-                    state.pose().getRotation(),
-                    state.measuredSpeeds().omega,
+                calculateHeadingOmega(
+                    state,
                     targetHeading.get(),
-                    targetOmegaFeedforwardRadPerSec.getAsDouble())));
+                    targetOmegaFeedforwardRadPerSec.getAsDouble(),
+                    0.0)));
+  }
+
+  /**
+   * Layers zero-tuning 2nd-order field-point aiming onto whatever is driving the chassis, pointing
+   * the robot's front ({@code +X}) at {@code fieldTargetMeters} with automatic angular-velocity and
+   * angular-acceleration feedforward while moving.
+   */
+  public Command aimAtPoint(Supplier<Translation2d> fieldTargetMeters) {
+    return aimAtPoint(fieldTargetMeters, Rotation2d.ZERO);
+  }
+
+  /**
+   * Layers zero-tuning 2nd-order field-point aiming onto whatever is driving the chassis, pointing
+   * {@code robotFaceOffset} (e.g. {@code 180 deg} for a rear shooter) at {@code fieldTargetMeters}
+   * with automatic angular-velocity and angular-acceleration feedforward while moving.
+   */
+  public Command aimAtPoint(Supplier<Translation2d> fieldTargetMeters, Rotation2d robotFaceOffset) {
+    Objects.requireNonNull(fieldTargetMeters, "fieldTargetMeters");
+    Objects.requireNonNull(robotFaceOffset, "robotFaceOffset");
+    return Commands.run(() ->
+        addSpeedModifier((desired, state) ->
+            desired.omega =
+                calculateAimPointOmega(state, fieldTargetMeters.get(), robotFaceOffset)));
   }
 
   /** Layers a translation speed multiplier (e.g. slow mode); auto-expires on release. */
@@ -540,16 +563,64 @@ public class SwerveChassis extends SubsystemBase {
   }
 
   /**
-   * Helper for commands (such as Launch/VisionAlign) to compute heading omega using the chassis
-   * controller.
+   * Computes physics-derived PTOS heading omega using the 200 Hz gyro yaw rate, live carpet grip,
+   * and optional 1st-order target angular-rate feedforward.
    */
   public double calculateHeadingOmega(
       ChassisState state, Rotation2d targetHeading, double targetOmegaFeedforwardRadPerSec) {
+    return calculateHeadingOmega(state, targetHeading, targetOmegaFeedforwardRadPerSec, 0.0);
+  }
+
+  /**
+   * Computes physics-derived PTOS heading omega using the 200 Hz gyro yaw rate, live carpet grip,
+   * and both 1st-order ({@code omega_ff}) and 2nd-order ({@code alpha_ff}) target feedforwards.
+   */
+  public double calculateHeadingOmega(
+      ChassisState state,
+      Rotation2d targetHeading,
+      double targetOmegaFeedforwardRadPerSec,
+      double targetAlphaFeedforwardRadPerSec2) {
+    double gyroOmega = getGyroOmegaRadiansPerSecond();
+    double measuredOmega = Double.isFinite(gyroOmega) ? gyroOmega : state.measuredSpeeds().omega;
     return headingController.calculate(
-        state.pose().getRotation(),
-        state.measuredSpeeds().omega,
+        state,
+        measuredOmega,
         targetHeading,
-        targetOmegaFeedforwardRadPerSec);
+        targetOmegaFeedforwardRadPerSec,
+        targetAlphaFeedforwardRadPerSec2,
+        gripEstimator.getEstimatedMu());
+  }
+
+  /**
+   * Computes physics-derived PTOS heading omega to keep {@code robotFaceOffset} (e.g. {@code 0 deg}
+   * front or {@code 180 deg} rear shooter) aimed at {@code fieldTargetMeters}, automatically
+   * supplying exact 1st- and 2nd-order moving-target feedforwards from {@code state}.
+   */
+  public double calculateAimPointOmega(
+      ChassisState state, Translation2d fieldTargetMeters, Rotation2d robotFaceOffset) {
+    Rotation2d heading = state.pose().getRotation();
+    Translation2d pos = state.pose().getTranslation();
+    Translation2d delta = fieldTargetMeters.minus(pos);
+    double r2 = delta.getX() * delta.getX() + delta.getY() * delta.getY();
+    if (r2 < 1e-6) {
+      return 0.0;
+    }
+    Rotation2d targetHeading = delta.getAngle().orElse(Rotation2d.ZERO).plus(robotFaceOffset);
+
+    // Clamp effective range floor (~0.50 m) for derivative feedforwards so close-range passes
+    // never amplify velocity or vision jitter into spin spikes.
+    double effR2 = Math.max(0.25, r2);
+    ChassisVelocities fieldVel = state.measuredSpeeds().toFieldRelative(heading);
+    double vx = fieldVel.vx;
+    double vy = fieldVel.vy;
+    if (Math.hypot(vx, vy) < 0.12) {
+      return calculateHeadingOmega(state, targetHeading, 0.0, 0.0);
+    }
+    double dx = delta.getX();
+    double dy = delta.getY();
+    double omegaFf = (dy * vx - dx * vy) / effR2;
+    double alphaFf = 2.0 * omegaFf * (dx * vx + dy * vy) / effR2;
+    return calculateHeadingOmega(state, targetHeading, omegaFf, alphaFf);
   }
 
   /* =============================== SysId Characterization =============================== */
