@@ -449,10 +449,11 @@ public class SwerveChassis extends SubsystemBase {
   }
 
   /**
-   * Matador Cut corner-pivot dodge: hold {@code holdButton} to arm (normal driving continues),
-   * bring the drive stick to {@code 0} and flick in the desired dodge direction to arc around the
-   * leading corner module; arc sweep scales with flick magnitude and ends immediately if {@code
-   * holdButton} is released. Bind with {@code button.onTrue(...)}.
+   * Matador Cut corner-pivot dodge: hold {@code holdButton} while keeping Left-Stick driving
+   * uninterrupted, and flick/push the Right Stick (rotation axis) to arc around the leading corner
+   * module; spin direction matches normal turning, arc sweep scales with Right-Stick deflection,
+   * and releasing {@code holdButton} ends the dodge immediately. Bind with {@code
+   * button.onTrue(...)}.
    *
    * @param holdButton supplier returning true while the dodge button remains held
    * @param rumbleOutput optional controller rumble consumer in {@code [0, 1]} (nullable)
