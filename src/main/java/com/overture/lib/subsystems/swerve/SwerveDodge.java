@@ -43,12 +43,6 @@ import java.util.function.Supplier;
  * </ul>
  */
 public final class SwerveDodge {
-  /** Telemetry state published at {@code /Swerve/Chassis/Dodge/Archetype}. */
-  public enum Archetype {
-    NONE,
-    MATADOR_CUT
-  }
-
   /** Live-tunable parameters for {@link SwerveDodge}. */
   public static final class Config implements ComplexTunable {
     /** Lateral dodge distance for a light Right-Stick flick just above threshold (meters). */
@@ -67,7 +61,7 @@ public final class SwerveDodge {
     public double lateralAccelBudgetMps2 = 7.6;
 
     /** Safety timeout for an active dodge arc if physically blocked (seconds). */
-    public double maxWhipDurationSeconds = 2.25;
+    public double maxArcDurationSeconds = 2.25;
 
     /** Standard FRC field width used only as a dead-parallel tie-breaker (meters). */
     public double fieldWidthMeters = 8.07;
@@ -121,7 +115,7 @@ public final class SwerveDodge {
   private enum Phase {
     IDLE,
     ARMED,
-    WHIP,
+    ARCING,
     WAIT_NEUTRAL
   }
 
@@ -130,18 +124,13 @@ public final class SwerveDodge {
   /**
    * Output of one dodge evaluation step.
    *
-   * @param fulcrumSpeedsRobot desired robot-relative speeds
-   * @param centerOfRotationRobot active robot-frame fulcrum offset in meters
+   * @param speedsRobot desired robot-relative speeds
    * @param rumbleIntensity controller rumble feedback in {@code [0, 1]}
-   * @param archetype active move archetype ({@link Archetype#MATADOR_CUT} while arcing)
+   * @param active true while a dodge arc is actively executing
    * @param finished true once {@code RB} is released and the dodge session ends
    */
   public record DodgeStep(
-      ChassisSpeeds fulcrumSpeedsRobot,
-      Translation2d centerOfRotationRobot,
-      double rumbleIntensity,
-      Archetype archetype,
-      boolean finished) {}
+      ChassisSpeeds speedsRobot, double rumbleIntensity, boolean active, boolean finished) {}
 
   /** Hardware-free trajectory and state machine driving {@link SwerveDodge}. */
   public static final class Engine {
@@ -165,14 +154,12 @@ public final class SwerveDodge {
     private Translation2d lineDirField = new Translation2d(1.0, 0.0);
     private Translation2d dodgeDirField = new Translation2d(0.0, 1.0);
     private double baseForwardSpeedMps = 0.0;
-    private Rotation2d startHeading = Rotation2d.kZero;
     private Rotation2d lastHeading = Rotation2d.kZero;
     private double unwrappedYawRad = 0.0;
     private double phi = 0.0;
-    private double whipElapsedSeconds = 0.0;
+    private double arcElapsedSeconds = 0.0;
 
-    public Engine(Translation2d[] moduleLocations, double maxModuleSpeedMps, Config config) {
-      Objects.requireNonNull(moduleLocations, "moduleLocations");
+    public Engine(double maxModuleSpeedMps, Config config) {
       this.maxModuleSpeedMps = Math.max(0.5, maxModuleSpeedMps);
       this.cfg = Objects.requireNonNull(config, "config");
     }
@@ -184,9 +171,8 @@ public final class SwerveDodge {
       peakFlickFrac = 0.0;
       phi = 0.0;
       unwrappedYawRad = 0.0;
-      whipElapsedSeconds = 0.0;
-      startHeading = Objects.requireNonNull(currentHeading, "currentHeading");
-      lastHeading = currentHeading;
+      arcElapsedSeconds = 0.0;
+      lastHeading = Objects.requireNonNull(currentHeading, "currentHeading");
     }
 
     public void cancel() {
@@ -197,8 +183,8 @@ public final class SwerveDodge {
       return phase == Phase.IDLE;
     }
 
-    public Archetype getArchetype() {
-      return phase == Phase.WHIP ? Archetype.MATADOR_CUT : Archetype.NONE;
+    public boolean isActive() {
+      return phase == Phase.ARCING;
     }
 
     public DodgeStep step(
@@ -213,7 +199,7 @@ public final class SwerveDodge {
                 driverDesiredRobot.vxMetersPerSecond,
                 driverDesiredRobot.vyMetersPerSecond,
                 driverDesiredRobot.omegaRadiansPerSecond);
-        return new DodgeStep(pass, Translation2d.kZero, 0.0, Archetype.NONE, true);
+        return new DodgeStep(pass, 0.0, false, true);
       }
 
       // While RB is held and no arc is active, pass Left-Stick translation straight through while
@@ -236,19 +222,19 @@ public final class SwerveDodge {
         if (centered || redirected) {
           phase = Phase.ARMED;
         } else {
-          return new DodgeStep(armedPass, Translation2d.kZero, 0.0, Archetype.NONE, false);
+          return new DodgeStep(armedPass, 0.0, false, false);
         }
       }
 
       boolean justTriggered = false;
       if (phase == Phase.ARMED) {
         if (flickMag >= trig && rawNorm > 1e-4) {
-          startWhip(driverDesiredRobot, unitFlick, flickMag, state);
+          startArc(driverDesiredRobot, unitFlick, flickMag, state);
           justTriggered = true;
         } else {
-          return new DodgeStep(armedPass, Translation2d.kZero, 0.0, Archetype.NONE, false);
+          return new DodgeStep(armedPass, 0.0, false, false);
         }
-      } else if (phase == Phase.WHIP) {
+      } else if (phase == Phase.ARCING) {
         if (flickMag <= rearm) {
           flickReleased = true;
         }
@@ -257,7 +243,7 @@ public final class SwerveDodge {
         boolean sameDirReflick = flickReleased && flickMag >= trig && rawNorm > 1e-4;
         if (redirectedFlick || sameDirReflick) {
           // Subsequent flick cancels the active dodge immediately and starts a fresh one!
-          startWhip(driverDesiredRobot, unitFlick, flickMag, state);
+          startArc(driverDesiredRobot, unitFlick, flickMag, state);
           justTriggered = true;
         }
       }
@@ -276,7 +262,7 @@ public final class SwerveDodge {
 
       double phiDot = endPhi / Math.max(0.25, arcDurationSeconds);
       phi = Math.min(endPhi, phi + phiDot * dt);
-      whipElapsedSeconds += dt;
+      arcElapsedSeconds += dt;
 
       double sinPhi = Math.sin(phi);
       double latRef = targetOffsetMeters * sinPhi * sinPhi;
@@ -324,44 +310,42 @@ public final class SwerveDodge {
           Math.abs(meas.omegaRadiansPerSecond) < 0.5
               && Math.hypot(meas.vxMetersPerSecond, meas.vyMetersPerSecond) < 0.35;
       boolean wedged =
-          whipElapsedSeconds >= 0.45
+          arcElapsedSeconds >= 0.45
               && Math.abs(latPos) < 0.08
               && Math.abs(unwrappedYawRad) < 0.15
               && stalled;
       boolean settledAtEnd =
           !arcInFlight && Math.abs(latErr) < 0.05 && Math.abs(yawErr) < Units.degreesToRadians(6.0);
-      boolean settleTimeout = whipElapsedSeconds >= arcDurationSeconds + 0.24;
-      boolean hardTimeout = whipElapsedSeconds >= cfg.maxWhipDurationSeconds;
+      boolean settleTimeout = arcElapsedSeconds >= arcDurationSeconds + 0.24;
+      boolean hardTimeout = arcElapsedSeconds >= cfg.maxArcDurationSeconds;
       if (settledAtEnd || settleTimeout || wedged || hardTimeout) {
         phase = (flickReleased || flickMag <= rearm) ? Phase.ARMED : Phase.WAIT_NEUTRAL;
-        return new DodgeStep(armedPass, Translation2d.kZero, 0.0, Archetype.NONE, false);
+        return new DodgeStep(armedPass, 0.0, false, false);
       }
 
-      double rumbleLevel = whipElapsedSeconds < 0.09 ? 0.85 : 0.35;
+      double rumbleLevel = arcElapsedSeconds < 0.09 ? 0.85 : 0.35;
       double vxField = vFwdCmd * lineDirField.getX() + vLatCmd * dodgeDirField.getX();
       double vyField = vFwdCmd * lineDirField.getY() + vLatCmd * dodgeDirField.getY();
       ChassisSpeeds cmdRobot =
           ChassisSpeeds.fromFieldRelativeSpeeds(vxField, vyField, omegaCmd, heading);
-      return new DodgeStep(
-          cmdRobot, Translation2d.kZero, rumbleLevel, Archetype.MATADOR_CUT, false);
+      return new DodgeStep(cmdRobot, rumbleLevel, true, false);
     }
 
-    private void startWhip(
+    private void startArc(
         ChassisSpeeds desiredRobot,
         Translation2d unitFlickField,
         double flickMag,
         ChassisState state) {
       Rotation2d heading = state.pose().getRotation();
-      phase = Phase.WHIP;
+      phase = Phase.ARCING;
       flickReleased = false;
       triggerFlickDir = unitFlickField;
       peakFlickFrac = flickMag;
       originField = state.pose().getTranslation();
-      startHeading = heading;
       lastHeading = heading;
       unwrappedYawRad = 0.0;
       phi = 0.0;
-      whipElapsedSeconds = 0.0;
+      arcElapsedSeconds = 0.0;
 
       ChassisSpeeds stickField = ChassisSpeeds.fromRobotRelativeSpeeds(desiredRobot, heading);
       double stickSpd = Math.hypot(stickField.vxMetersPerSecond, stickField.vyMetersPerSecond);
@@ -484,8 +468,7 @@ public final class SwerveDodge {
       this.holdButton = holdButton;
       this.fieldFlickSupplier = fieldFlickSupplier;
       this.rumble = rumble;
-      this.engine =
-          new Engine(chassis.getProfile().moduleLocations(), chassis.getMaxModuleSpeed(), cfg);
+      this.engine = new Engine(chassis.getMaxModuleSpeed(), cfg);
     }
 
     @Override
@@ -501,7 +484,7 @@ public final class SwerveDodge {
         wasHeld = false;
         engine.cancel();
         rumble.accept(0.0);
-        Logging.logString("/Swerve/Chassis/Dodge/Archetype", "NONE", Logging.Destination.BOTH);
+        Logging.logBoolean("/Swerve/Chassis/Dodge/Active", false, Logging.Destination.BOTH);
         return;
       }
       if (!wasHeld && engine.isFinished()) {
@@ -516,13 +499,12 @@ public final class SwerveDodge {
           (desired, state) -> {
             DodgeStep s =
                 engine.step(desired, fieldFlickSupplier.get(), state, holdButton.getAsBoolean());
-            desired.vxMetersPerSecond = s.fulcrumSpeedsRobot().vxMetersPerSecond;
-            desired.vyMetersPerSecond = s.fulcrumSpeedsRobot().vyMetersPerSecond;
-            desired.omegaRadiansPerSecond = s.fulcrumSpeedsRobot().omegaRadiansPerSecond;
-            chassis.setCenterOfRotation(s.centerOfRotationRobot());
+            desired.vxMetersPerSecond = s.speedsRobot().vxMetersPerSecond;
+            desired.vyMetersPerSecond = s.speedsRobot().vyMetersPerSecond;
+            desired.omegaRadiansPerSecond = s.speedsRobot().omegaRadiansPerSecond;
             rumble.accept(s.rumbleIntensity());
-            Logging.logString(
-                "/Swerve/Chassis/Dodge/Archetype", s.archetype().name(), Logging.Destination.BOTH);
+            Logging.logBoolean(
+                "/Swerve/Chassis/Dodge/Active", s.active(), Logging.Destination.BOTH);
           });
     }
 
@@ -531,7 +513,7 @@ public final class SwerveDodge {
       wasHeld = false;
       engine.cancel();
       rumble.accept(0.0);
-      Logging.logString("/Swerve/Chassis/Dodge/Archetype", "NONE", Logging.Destination.BOTH);
+      Logging.logBoolean("/Swerve/Chassis/Dodge/Active", false, Logging.Destination.BOTH);
     }
 
     @Override

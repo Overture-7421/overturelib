@@ -78,9 +78,7 @@ class SwerveDodgeTest {
     SwerveDriveKinematics kin = new SwerveDriveKinematics(profile.moduleLocations());
     SwerveSetpointGenerator gen = new SwerveSetpointGenerator(profile, kin);
     SwerveDodge.Config cfg = new SwerveDodge.Config();
-    SwerveDodge.Engine dodge =
-        new SwerveDodge.Engine(
-            profile.moduleLocations(), profile.maxModuleSpeedMetersPerSec(), cfg);
+    SwerveDodge.Engine dodge = new SwerveDodge.Engine(profile.maxModuleSpeedMetersPerSec(), cfg);
 
     double dt = 0.02;
     Translation2d startPos = new Translation2d(4.0, 4.035);
@@ -130,15 +128,13 @@ class SwerveDodgeTest {
 
       SwerveDodge.DodgeStep ds = dodge.step(driverRobot, stick, state, rbHeld);
       peakRumble = Math.max(peakRumble, ds.rumbleIntensity());
-      if (ds.archetype() == SwerveDodge.Archetype.MATADOR_CUT) {
+      if (ds.active()) {
         wasArcing = true;
       } else if (wasArcing && arcEndStep < 0) {
         arcEndStep = step;
       }
 
-      sp =
-          gen.generate(
-              sp, ds.fulcrumSpeedsRobot(), dt, 12.0, 1.1, 115.0, null, Translation2d.kZero);
+      sp = gen.generate(sp, ds.speedsRobot(), dt, 12.0, 1.1, 115.0, null, Translation2d.kZero);
       ChassisSpeeds body = kin.toChassisSpeeds(sp.moduleStates);
       pose =
           integrateTwist(
@@ -180,9 +176,7 @@ class SwerveDodgeTest {
   void holdingRbWithCenteredRightStickPassesLeftStickDrivingThroughAndSuppressesSpin() {
     ChassisProfile profile = shelbyProfile();
     SwerveDodge.Config cfg = new SwerveDodge.Config();
-    SwerveDodge.Engine dodge =
-        new SwerveDodge.Engine(
-            profile.moduleLocations(), profile.maxModuleSpeedMetersPerSec(), cfg);
+    SwerveDodge.Engine dodge = new SwerveDodge.Engine(profile.maxModuleSpeedMetersPerSec(), cfg);
 
     Pose2d pose = new Pose2d(2.0, 4.0, Rotation2d.kZero);
     ChassisSpeeds driving = new ChassisSpeeds(3.8, 1.4, 2.5);
@@ -191,12 +185,12 @@ class SwerveDodgeTest {
     for (int step = 0; step < 25; step++) {
       ChassisState st = new ChassisState(pose, driving, new ChassisAccels(), 0.02, step * 0.02);
       SwerveDodge.DodgeStep ds = dodge.step(driving, Translation2d.kZero, st, true);
-      assertEquals(SwerveDodge.Archetype.NONE, ds.archetype());
+      assertFalse(ds.active());
       assertFalse(ds.finished());
       assertEquals(0.0, ds.rumbleIntensity(), 1e-9);
-      assertEquals(driving.vxMetersPerSecond, ds.fulcrumSpeedsRobot().vxMetersPerSecond, 1e-9);
-      assertEquals(driving.vyMetersPerSecond, ds.fulcrumSpeedsRobot().vyMetersPerSecond, 1e-9);
-      assertEquals(0.0, ds.fulcrumSpeedsRobot().omegaRadiansPerSecond, 1e-9);
+      assertEquals(driving.vxMetersPerSecond, ds.speedsRobot().vxMetersPerSecond, 1e-9);
+      assertEquals(driving.vyMetersPerSecond, ds.speedsRobot().vyMetersPerSecond, 1e-9);
+      assertEquals(0.0, ds.speedsRobot().omegaRadiansPerSecond, 1e-9);
     }
   }
 
@@ -322,9 +316,7 @@ class SwerveDodgeTest {
     SwerveDriveKinematics kin = new SwerveDriveKinematics(profile.moduleLocations());
     SwerveSetpointGenerator gen = new SwerveSetpointGenerator(profile, kin);
     SwerveDodge.Config cfg = new SwerveDodge.Config();
-    SwerveDodge.Engine dodge =
-        new SwerveDodge.Engine(
-            profile.moduleLocations(), profile.maxModuleSpeedMetersPerSec(), cfg);
+    SwerveDodge.Engine dodge = new SwerveDodge.Engine(profile.maxModuleSpeedMetersPerSec(), cfg);
 
     double dt = 0.02;
     Pose2d pose = new Pose2d(1.0, 4.0, Rotation2d.kZero);
@@ -363,9 +355,7 @@ class SwerveDodgeTest {
         yAtCancel = pose.getY();
         cancelFrameRumble = ds.rumbleIntensity();
       }
-      sp =
-          gen.generate(
-              sp, ds.fulcrumSpeedsRobot(), dt, 12.0, 1.1, 115.0, null, Translation2d.kZero);
+      sp = gen.generate(sp, ds.speedsRobot(), dt, 12.0, 1.1, 115.0, null, Translation2d.kZero);
       ChassisSpeeds body = kin.toChassisSpeeds(sp.moduleStates);
       pose =
           integrateTwist(
