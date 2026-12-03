@@ -184,6 +184,46 @@ public class TargetingWhileMoving {
         / distanceSquared;
   }
 
+  /**
+   * Second derivative of the field angle from the shooter to a fixed point, in radians per second
+   * squared (CCW positive): {@code d^2/dt^2 atan2(aimPoint - shooter)}.
+   *
+   * <p>Combines the exact noise-free geometric Coriolis rate change {@code 2 * omega_ff * (d . v) /
+   * r^2} when closing or opening range with the tangential acceleration term {@code (dy * ax - dx *
+   * ay) / r^2}.
+   *
+   * @param shooterLocation field relative shooter location
+   * @param shooterVelocity the shooter's field relative velocity
+   * @param fieldRelativeAccel field relative linear acceleration (nullable)
+   * @param aimPoint the field point being aimed at
+   * @return angular acceleration of the field bearing to {@code aimPoint}, in {@code rad/s^2}
+   */
+  public static double getFieldAimAccel(
+      Translation2d shooterLocation,
+      ChassisSpeeds shooterVelocity,
+      ChassisAccels fieldRelativeAccel,
+      Translation2d aimPoint) {
+    double dx = aimPoint.getX() - shooterLocation.getX();
+    double dy = aimPoint.getY() - shooterLocation.getY();
+    double r2 = dx * dx + dy * dy;
+    if (r2 < 1e-4) {
+      return 0.0;
+    }
+    double vx = shooterVelocity.vxMetersPerSecond;
+    double vy = shooterVelocity.vyMetersPerSecond;
+    double omegaFf = (dy * vx - dx * vy) / r2;
+    double coriolis = 2.0 * omegaFf * (dx * vx + dy * vy) / r2;
+    double linTerm = 0.0;
+    if (fieldRelativeAccel != null) {
+      double ax = fieldRelativeAccel.axMetersPerSecondSquared;
+      double ay = fieldRelativeAccel.ayMetersPerSecondSquared;
+      if (Double.isFinite(ax) && Double.isFinite(ay)) {
+        linTerm = (dy * ax - dx * ay) / r2;
+      }
+    }
+    return coriolis + linTerm;
+  }
+
   /** The original refinement loop, measured from {@code shooterLocation}. */
   private Translation2d solve(
       Translation2d shooterLocation, double vx, double vy, double ax, double ay) {

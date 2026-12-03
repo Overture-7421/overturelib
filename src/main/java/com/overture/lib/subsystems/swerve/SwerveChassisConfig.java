@@ -96,7 +96,9 @@ public final class SwerveChassisConfig {
         b.accelerationSource != null ? b.accelerationSource : AccelerationSource.auto(this.pigeon);
     this.estimatorConfig = new SlipAwarePoseEstimator.Config(b.estimatorConfig);
     this.headingController =
-        b.headingController != null ? b.headingController : new HeadingController();
+        b.headingController != null
+            ? b.headingController
+            : HeadingController.fromProfile(this.profile);
     this.batteryVoltageFloorV = b.batteryVoltageFloorV;
     this.minDrivetrainBudgetAmps = b.minDrivetrainBudgetAmps;
     this.maxDrivetrainBudgetAmps = b.maxDrivetrainBudgetAmps;

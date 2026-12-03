@@ -306,6 +306,32 @@ class TargetingWhileMovingTest {
     assertEquals(numeric, analytic, 1e-5);
   }
 
+  /** Field aim angular acceleration matches finite difference of field aim rate. */
+  @Test
+  void fieldAimAccelMatchesAFiniteDifference() {
+    Translation2d pos0 = new Translation2d(2.0, 1.5);
+    ChassisSpeeds vel0 = new ChassisSpeeds(2.4, -1.3, 0.0);
+    ChassisAccels acc = new ChassisAccels(-1.8, 2.6, 0.0);
+    Translation2d target = new Translation2d(6.5, 4.2);
+    double dt = 1e-6;
+
+    Translation2d pos1 =
+        new Translation2d(
+            pos0.getX() + vel0.vxMetersPerSecond * dt, pos0.getY() + vel0.vyMetersPerSecond * dt);
+    ChassisSpeeds vel1 =
+        new ChassisSpeeds(
+            vel0.vxMetersPerSecond + acc.axMetersPerSecondSquared * dt,
+            vel0.vyMetersPerSecond + acc.ayMetersPerSecondSquared * dt,
+            0.0);
+
+    double rate0 = TargetingWhileMoving.getFieldAimRate(pos0, vel0, target);
+    double rate1 = TargetingWhileMoving.getFieldAimRate(pos1, vel1, target);
+    double numericAccel = (rate1 - rate0) / dt;
+    double analyticAccel = TargetingWhileMoving.getFieldAimAccel(pos0, vel0, acc, target);
+
+    assertEquals(numericAccel, analyticAccel, 1e-5);
+  }
+
   /** Robot relative angle from the shooter to a field point, radians. */
   private static double turretAngle(
       Pose2d pose, Translation2d robotToShooter, Translation2d target) {
