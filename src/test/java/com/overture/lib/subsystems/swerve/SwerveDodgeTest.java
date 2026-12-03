@@ -196,7 +196,7 @@ class SwerveDodgeTest {
   }
 
   @Test
-  void flickStrengthScalesPeakLateralDodgeDistanceWhileStillReturningToLine() {
+  void proportionalFlickStrengthFavorsShortDodgesWhileStillReturningToLine() {
     SimResult light =
         simulateFieldDodge(
             Rotation2d.ZERO, Rotation2d.ZERO, new Translation2d(0.0, 0.20), 110, 3.8);
@@ -207,11 +207,37 @@ class SwerveDodgeTest {
         simulateFieldDodge(
             Rotation2d.ZERO, Rotation2d.ZERO, new Translation2d(0.0, 1.00), 110, 3.8);
 
-    assertTrue(light.peakSignedDodgeMeters() + 0.20 < medium.peakSignedDodgeMeters());
+    assertTrue(light.peakSignedDodgeMeters() < medium.peakSignedDodgeMeters());
+    assertTrue(
+        medium.peakSignedDodgeMeters() < 0.62,
+        "A 56% flick should stay near the short dodge width, got "
+            + medium.peakSignedDodgeMeters());
     assertTrue(medium.peakSignedDodgeMeters() + 0.20 < strong.peakSignedDodgeMeters());
     assertEquals(0.0, light.finalSignedCrossTrackMeters(), 0.07);
     assertEquals(0.0, medium.finalSignedCrossTrackMeters(), 0.07);
     assertEquals(0.0, strong.finalSignedCrossTrackMeters(), 0.07);
+  }
+
+  @Test
+  void fullDodgeWidthRequiresAtLeastNinetyPercentFlick() {
+    SimResult belowFull =
+        simulateFieldDodge(
+            Rotation2d.ZERO, Rotation2d.ZERO, new Translation2d(0.0, 0.89), 110, 3.8);
+    SimResult atFull =
+        simulateFieldDodge(
+            Rotation2d.ZERO, Rotation2d.ZERO, new Translation2d(0.0, 0.90), 110, 3.8);
+    SimResult aboveFull =
+        simulateFieldDodge(
+            Rotation2d.ZERO, Rotation2d.ZERO, new Translation2d(0.0, 1.00), 110, 3.8);
+
+    assertTrue(belowFull.peakSignedDodgeMeters() < atFull.peakSignedDodgeMeters());
+    assertEquals(
+        aboveFull.peakSignedDodgeMeters(),
+        atFull.peakSignedDodgeMeters(),
+        1e-9,
+        "A 90% flick should already reach full dodge width");
+    assertEquals(0.0, belowFull.finalSignedCrossTrackMeters(), 0.07);
+    assertEquals(0.0, atFull.finalSignedCrossTrackMeters(), 0.07);
   }
 
   @Test
