@@ -20,6 +20,10 @@ import java.util.Arrays;
 public final class GripEstimator {
   private static final double kMinMu = 0.55;
   private static final double kMaxMu = 1.45;
+  private static final double kMinPersistedMu = 0.65;
+  private static final double kMaxPersistedMu = 1.30;
+  private static final double kDownwardAlpha = 0.12;
+  private static final double kMinPersistDriveMeters = 20.0;
   private static final double kMinNormalLoadN = 40.0;
   private static final double kMinWheelSpeedMps = 0.35;
 
@@ -29,6 +33,8 @@ public final class GripEstimator {
   private final boolean[] wheelSlipping = {false, false, false, false};
   private final int[] wheelSlipStreak = {0, 0, 0, 0};
   private double prevMedianSpeed = Double.NaN;
+  private double sessionDrivenMeters = 0.0;
+  private double sessionMuWeightedSum = 0.0;
 
   public GripEstimator(ChassisProfile profile) {
     this.profile = profile;
@@ -99,7 +105,7 @@ public final class GripEstimator {
             && wheelForceN > 0.55 * loadN) {
           double observedMu = MathUtil.clamp(wheelForceN / loadN, kMinMu, kMaxMu);
           if (observedMu < estimatedMu) {
-            estimatedMu += 0.05 * (observedMu - estimatedMu);
+            estimatedMu += kDownwardAlpha * (observedMu - estimatedMu);
           }
         }
       } else {
@@ -135,14 +141,14 @@ public final class GripEstimator {
         if (expectedAccel > imuAccelMagMps2 + 3.5
             && wheelAccelMag > imuAccelMagMps2 + 3.0
             && imuMu < estimatedMu) {
-          estimatedMu += 0.05 * (MathUtil.clamp(imuMu, kMinMu, kMaxMu) - estimatedMu);
+          estimatedMu += kDownwardAlpha * (MathUtil.clamp(imuMu, kMinMu, kMaxMu) - estimatedMu);
           symmetricSlip = true;
         }
       }
       if (!symmetricSlip && imuMu > 0.60 * estimatedMu) {
         double targetMu = MathUtil.clamp(imuMu + 0.12, kMinMu, kMaxMu);
         if (targetMu > estimatedMu) {
-          estimatedMu += 0.06 * (targetMu - estimatedMu);
+          estimatedMu += 0.04 * (targetMu - estimatedMu);
         }
       }
     } else if (!anySlip && maxCleanUtil > 0.65 * estimatedMu) {
@@ -153,6 +159,57 @@ public final class GripEstimator {
     }
 
     estimatedMu = MathUtil.clamp(estimatedMu, kMinMu, kMaxMu);
+    if (medianSpeed > kMinWheelSpeedMps) {
+      double distStep = medianSpeed * dt;
+      sessionDrivenMeters += distStep;
+      sessionMuWeightedSum += estimatedMu * distStep;
+    }
+  }
+
+  /**
+   * Seeds the current grip estimate (e.g. from persisted {@code Preferences} at boot), clamped to
+   * the safe persisted range {@code [0.65, 1.30]}.
+   */
+  public void setEstimatedMu(double mu) {
+    if (Double.isFinite(mu)) {
+      estimatedMu = MathUtil.clamp(mu, kMinPersistedMu, kMaxPersistedMu);
+    }
+  }
+
+  /**
+   * Resets {@code estimatedMu} to the profile default, clears per-wheel TCS trims, and discards
+   * current-session persistence samples.
+   */
+  public void resetEstimatedMu() {
+    estimatedMu = MathUtil.clamp(profile.defaultCoF(), kMinMu, kMaxMu);
+    Arrays.fill(wheelGripScale, 1.0);
+    Arrays.fill(wheelSlipping, false);
+    Arrays.fill(wheelSlipStreak, 0);
+    prevMedianSpeed = Double.NaN;
+    sessionDrivenMeters = 0.0;
+    sessionMuWeightedSum = 0.0;
+  }
+
+  /**
+   * Completes the current driving session and returns the smoothed {@code mu} to persist across
+   * matches ({@code 0.5 * previousSavedMu + 0.5 * sessionMeanMu}, clamped to {@code [0.65, 1.30]}),
+   * or {@link Double#NaN} if the robot drove less than {@code 20 m} during the session.
+   */
+  public double finishSessionAndComputePersistedMu(double previousSavedMu) {
+    double driven = sessionDrivenMeters;
+    double weighted = sessionMuWeightedSum;
+    sessionDrivenMeters = 0.0;
+    sessionMuWeightedSum = 0.0;
+    if (driven < kMinPersistDriveMeters) {
+      return Double.NaN;
+    }
+    double sessionMean = weighted / driven;
+    double blended =
+        Double.isFinite(previousSavedMu)
+            ? 0.5 * MathUtil.clamp(previousSavedMu, kMinPersistedMu, kMaxPersistedMu)
+                + 0.5 * sessionMean
+            : sessionMean;
+    return MathUtil.clamp(blended, kMinPersistedMu, kMaxPersistedMu);
   }
 
   public double getEstimatedMu() {
