@@ -5,6 +5,7 @@
 package com.overture.lib.subsystems.swerve;
 
 import com.ctre.phoenix6.CANBus;
+import com.ctre.phoenix6.signals.StaticFeedforwardSignValue;
 import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.sensors.OverPigeon;
 import com.overture.lib.subsystems.swerve.SwerveModuleConfig.DriveControlMode;
@@ -51,7 +52,10 @@ public final class SwerveChassisConfig {
             0.01,
             this.profile.driveMotor().nominalVoltageVolts
                 / Math.max(1.0, this.profile.driveMotor().stallCurrentAmps));
-    double slot1Kp = MathUtil.clamp(0.85 * derivedKV / motorROhms, 22.0, 32.0);
+    // Backlash-stable 1 kHz TorqueCurrentFOC proportional gain (~15.5 A/wheel_rps = ~2.2
+    // A/rotor_rps
+    // on Kraken X60 7.03:1, well below the 1 kHz lash limit while keeping crisp tracking).
+    double slot1Kp = MathUtil.clamp(0.45 * derivedKV / motorROhms, 12.0, 18.0);
 
     this.frontLeft =
         resolveModule(b, b.frontLeftWiring, b.frontLeft, derivedKV, derivedTurnKV, slot1Kp);
@@ -108,9 +112,15 @@ public final class SwerveChassisConfig {
     if (b.wheelDiameterMeters > 0.0) m.WheelDiameter = b.wheelDiameterMeters;
     if (b.driveGearRatio > 0.0) m.DriveGearRatio = b.driveGearRatio;
     if (b.turnGearRatio > 0.0) m.TurnGearRatio = b.turnGearRatio;
+    double statorLimit = this.profile.statorCurrentLimitAmps();
+    m.DriveMotorConfig.TorqueCurrent.PeakForwardTorqueCurrent = statorLimit;
+    m.DriveMotorConfig.TorqueCurrent.PeakReverseTorqueCurrent = -statorLimit;
+    if (m.DriveMotorConfig.TorqueCurrent.TorqueNeutralDeadband == 0.0) {
+      m.DriveMotorConfig.TorqueCurrent.TorqueNeutralDeadband = 1.0;
+    }
     if (m.DriveMotorConfig.Slot0.kV == 0.0) m.DriveMotorConfig.Slot0.kV = derivedKV;
     if (m.DriveMotorConfig.Slot0.kS == 0.0) m.DriveMotorConfig.Slot0.kS = 0.2;
-    if (m.DriveMotorConfig.Slot0.kP == 0.0) m.DriveMotorConfig.Slot0.kP = 0.6;
+    if (m.DriveMotorConfig.Slot0.kP == 0.0) m.DriveMotorConfig.Slot0.kP = 0.5;
     if (m.TurnMotorConfig.Slot0.kV == 0.0) m.TurnMotorConfig.Slot0.kV = derivedTurnKV;
     if (m.TurnMotorConfig.Slot0.kP == 0.0) {
       m.TurnMotorConfig.Slot0.kP = b.turnKP;
@@ -119,8 +129,9 @@ public final class SwerveChassisConfig {
     }
     if (m.DriveMotorConfig.Slot1.kP == 0.0 && m.DriveMotorConfig.Slot1.kS == 0.0) {
       m.DriveMotorConfig.Slot1.kP = slot1Kp;
-      m.DriveMotorConfig.Slot1.kV = 0.45;
-      m.DriveMotorConfig.Slot1.kS = 2.0;
+      m.DriveMotorConfig.Slot1.kV = 0.35;
+      m.DriveMotorConfig.Slot1.kS = 1.5;
+      m.DriveMotorConfig.Slot1.StaticFeedforwardSign = StaticFeedforwardSignValue.UseVelocitySign;
     }
     return m;
   }

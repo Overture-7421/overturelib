@@ -970,114 +970,63 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
     double wheelCirc = Math.PI * 2.0 * profile.wheelRadiusMeters();
     double battV = MathUtil.clamp(ioInputs.batteryVoltageV, 6.0, 14.0);
 
-    // Direct grip- and battery-clamped TorqueCurrentFOC path when FOC is active: lets heavy wheels
-    // use their full transferred normal load (> 80 A) while strictly capping light wheels at
-    // mu * N_i and guaranteeing total accelerating supply stays within budget.
-    if (io.isUsingTorqueCurrentControl()) {
-      double mu = gripEstimator.getEstimatedMu();
-      double[] gripTrim = gripEstimator.getWheelGripScale();
-      double budgetA = batteryBudget.getCurrentBudgetA();
-      if (stallDurationSeconds >= 0.25) {
-        budgetA = Math.min(budgetA, 55.0);
+    double mu = gripEstimator.getEstimatedMu();
+    double[] gripTrim = gripEstimator.getWheelGripScale();
+    double budgetA = batteryBudget.getCurrentBudgetA();
+    if (stallDurationSeconds >= 0.25) {
+      budgetA = Math.min(budgetA, 55.0);
+    }
+    double statorCeilingA = profile.statorCurrentLimitAmps();
+
+    // Real-time normal loads from actual measured acceleration so live per-wheel grip caps
+    // reflect true weight transfer even if one axle saturates.
+    double[] liveLoadsN =
+        WeightTransferModel.computeNormalLoads(
+            profile, profile.currentCenterOfMass(), filteredAccelX, filteredAccelY);
+
+    double[] ffAmps = new double[4];
+    double totalPosSupplyA = 0.0;
+    for (int i = 0; i < 4; i++) {
+      double rawAmps = setpoint.wheelFeedforwardNewtons[i] * ampsPerNewton;
+      double wheelVel = setpoint.moduleStates[i].speedMetersPerSecond;
+      // When actively braking (feedforward opposes wheel motion), cancel forward kS/kV drag terms
+      // which Phoenix applies along target velocity and would otherwise oppose deceleration.
+      if (rawAmps * wheelVel < -5.0) {
+        double wheelRpsAbs = Math.abs(wheelVel) / wheelCirc;
+        rawAmps -= Math.copySign(1.5 + 0.35 * wheelRpsAbs, wheelVel);
       }
+      double trim = gripTrim != null ? gripTrim[i] : 1.0;
+      double gripLimitN = 0.96 * mu * liveLoadsN[i] * trim;
+      double gripLimitA = MathUtil.clamp(gripLimitN * ampsPerNewton, 12.0, statorCeilingA);
+      ffAmps[i] = MathUtil.clamp(rawAmps, -gripLimitA, gripLimitA);
 
-      double derivedKV = profile.derivedKVVoltsPerWheelRps();
-      double kpAccelAmpsPerRps = MathUtil.clamp(0.85 * derivedKV / motorROhms, 22.0, 32.0);
-      double kpBrakeAmpsPerRps = MathUtil.clamp(1.45 * derivedKV / motorROhms, 38.0, 52.0);
-      double statorCeilingA = profile.statorCurrentLimitAmps();
-      // Compute real-time normal loads from actual measured acceleration (weight transfer follows
-      // true acceleration, not commanded acceleration — so if one axle saturates, the other axle
-      // automatically knows its real remaining normal load and picks up the slack).
-      double[] liveLoadsN =
-          WeightTransferModel.computeNormalLoads(
-              profile, profile.currentCenterOfMass(), filteredAccelX, filteredAccelY);
-
-      SwerveModuleState[] conditioned = new SwerveModuleState[4];
-      double[] cmdAmps = new double[4];
-      double[] wheelVels = new double[4];
-      double totalPosSupplyA = 0.0;
-
-      for (int i = 0; i < 4; i++) {
-        SwerveModuleState raw = setpoint.moduleStates[i];
-        SwerveModuleState cond = io.conditionTargetState(i, raw);
-        conditioned[i] = cond;
-        boolean flipped = DrivetrainIO.wasAngleFlipped(raw.angle, cond.angle);
-        double sign = flipped ? -1.0 : 1.0;
-
-        double measVel = ioInputs.moduleStates[i].speedMetersPerSecond;
-        wheelVels[i] = measVel;
-        double vErrRps = (cond.speedMetersPerSecond - measVel) / wheelCirc;
-        double targetRps = cond.speedMetersPerSecond / wheelCirc;
-
-        double ffAmps = sign * setpoint.wheelFeedforwardNewtons[i] * ampsPerNewton;
-        boolean braking = (vErrRps * measVel) < -0.05 || (ffAmps * measVel) < -5.0;
-        double dragAmps =
-            (!braking && Math.abs(cond.speedMetersPerSecond) > 0.05)
-                ? Math.copySign(2.0, cond.speedMetersPerSecond) + 0.45 * targetRps
-                : 0.0;
-        double kpUse = braking ? kpBrakeAmpsPerRps : kpAccelAmpsPerRps;
-        double rawAmps = ffAmps + kpUse * vErrRps + dragAmps;
-
-        // Per-wheel tire grip limit from live measured weight transfer: mu * N_i_live * gripTrim.
-        double trim = gripTrim != null ? gripTrim[i] : 1.0;
-        double gripLimitN = 0.96 * mu * liveLoadsN[i] * trim;
-        double gripLimitA = MathUtil.clamp(gripLimitN * ampsPerNewton, 12.0, statorCeilingA);
-        cmdAmps[i] = MathUtil.clamp(rawAmps, -gripLimitA, gripLimitA);
-
-        if (cmdAmps[i] * measVel > 0.0) {
-          totalPosSupplyA +=
-              profile.estimateSupplyCurrentAmps(cmdAmps[i] * newtonsPerAmp, measVel, battV);
-        }
+      if (ffAmps[i] * wheelVel > 0.0) {
+        totalPosSupplyA +=
+            profile.estimateSupplyCurrentAmps(ffAmps[i] * newtonsPerAmp, wheelVel, battV);
       }
-
-      // Enforce live battery supply budget strictly on positive accelerating power draw
-      // (braking draws no battery supply power and keeps 100% full grip force).
-      double supplyScale =
-          (Double.isFinite(budgetA) && totalPosSupplyA > budgetA + 1e-3)
-              ? MathUtil.clamp(budgetA / totalPosSupplyA, 0.15, 1.0)
-              : 1.0;
-
-      for (int i = 0; i < 4; i++) {
-        double amps = cmdAmps[i];
-        if (supplyScale < 1.0 && amps * wheelVels[i] > 0.0) {
-          amps *= supplyScale;
-        }
-        // Anti-overspeed duty cap: when accelerating, cap duty cycle just above target wheel
-        // back-EMF + IR drop + tire slip margin so an unloaded wheel cannot spin up wildly while
-        // grounded tires retain full longitudinal slip authority for peak traction.
-        double maxDuty = 1.0;
-        if (amps * wheelVels[i] >= 0.0 && Math.abs(conditioned[i].speedMetersPerSecond) > 0.05) {
-          double targetRotorOmega =
-              (Math.abs(conditioned[i].speedMetersPerSecond) / profile.wheelRadiusMeters())
-                  * profile.driveGearRatio();
-          double targetBackEmf = targetRotorOmega / profile.driveMotor().KvRadPerSecPerVolt;
-          double neededV = targetBackEmf + Math.abs(amps) * motorROhms + 2.0;
-          maxDuty = MathUtil.clamp(neededV / battV, 0.35, 1.0);
-        }
-        io.setDirectTorqueCurrentState(
-            i, conditioned[i], setpoint.azimuthVelocitiesRadPerSec[i], amps, maxDuty, pendingXMode);
-      }
-      return;
     }
 
+    // Enforce live battery supply budget strictly on positive accelerating power draw
+    // (braking draws no battery supply power and keeps 100% full grip force).
+    double supplyScale =
+        (Double.isFinite(budgetA) && totalPosSupplyA > budgetA + 1e-3)
+            ? MathUtil.clamp(budgetA / totalPosSupplyA, 0.15, 1.0)
+            : 1.0;
+
     for (int i = 0; i < 4; i++) {
-      double ffAmps = setpoint.wheelFeedforwardNewtons[i] * ampsPerNewton;
-      double ffVolts = MathUtil.clamp(ffAmps * motorROhms, -4.0, 4.0);
-      // When actively braking (feedforward opposes wheel motion), cancel forward kS/kV drag terms
-      // which Phoenix applies in the direction of velocity and would otherwise oppose deceleration.
       double wheelVel = setpoint.moduleStates[i].speedMetersPerSecond;
-      if (ffAmps * wheelVel < -5.0) {
-        ffVolts -= Math.copySign(0.25, wheelVel);
-        double wheelRpsAbs = Math.abs(wheelVel) / wheelCirc;
-        ffAmps -= Math.copySign(2.0 + 0.5 * wheelRpsAbs, wheelVel);
+      double amps = ffAmps[i];
+      if (supplyScale < 1.0 && amps * wheelVel > 0.0) {
+        amps *= supplyScale;
       }
+      double volts = MathUtil.clamp(amps * motorROhms, -4.0, 4.0);
       io.setVelocityState(
           i,
           setpoint.moduleStates[i],
           setpoint.azimuthVelocitiesRadPerSec[i],
           setpoint.wheelFeedforwardAccelMps2[i],
-          ffAmps,
-          ffVolts,
+          amps,
+          volts,
           pendingXMode);
     }
   }

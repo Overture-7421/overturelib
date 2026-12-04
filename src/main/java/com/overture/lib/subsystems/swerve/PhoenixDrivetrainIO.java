@@ -89,28 +89,6 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
   }
 
   @Override
-  public boolean isUsingTorqueCurrentControl() {
-    return modules[0].isUsingTorqueCurrentControl();
-  }
-
-  @Override
-  public SwerveModuleState conditionTargetState(int index, SwerveModuleState raw) {
-    return modules[index].conditionTargetState(raw);
-  }
-
-  @Override
-  public void setDirectTorqueCurrentState(
-      int index,
-      SwerveModuleState conditioned,
-      double azimuthVelocityRadPerSec,
-      double torqueCurrentA,
-      double maxAbsDutyCycle,
-      boolean forceAngle) {
-    modules[index].setDirectTorqueCurrentState(
-        conditioned, azimuthVelocityRadPerSec, torqueCurrentA, maxAbsDutyCycle, forceAngle);
-  }
-
-  @Override
   public void setVelocityState(
       int index,
       SwerveModuleState target,
