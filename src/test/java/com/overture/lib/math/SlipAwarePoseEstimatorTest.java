@@ -333,6 +333,32 @@ class SlipAwarePoseEstimatorTest {
   }
 
   @Test
+  void moderateCorneringResidualDoesNotFalseTriggerButSingleWheelSpinDoesWithoutImu() {
+    SwerveModulePosition[] modsNormal = zeroPositions();
+    SwerveModulePosition[] modsSpin = zeroPositions();
+    Pose2d start = new Pose2d(1.0, 1.0, Rotation2d.kZero);
+
+    SlipAwarePoseEstimator normal =
+        new SlipAwarePoseEstimator(kKinematics, Rotation2d.kZero, modsNormal, start);
+    SlipAwarePoseEstimator singleWheelSpin =
+        new SlipAwarePoseEstimator(kKinematics, Rotation2d.kZero, modsSpin, start);
+
+    for (int step = 1; step <= 12; step++) {
+      double t = step * 0.02;
+      // Normal gripping driving with 3.5 m/s^2 finite-diff / brush-tire residual: must not trip.
+      normal.updateWithTime(t, Rotation2d.kZero, modsNormal, 3.5, 0.0);
+
+      // Front-left wheel spins at 3 m/s while other three wheels and gyro are stationary (no IMU).
+      modsSpin[0] = new SwerveModulePosition(modsSpin[0].distanceMeters + 0.06, Rotation2d.kZero);
+      singleWheelSpin.updateWithTime(t, Rotation2d.kZero, modsSpin, Double.NaN, Double.NaN);
+    }
+
+    assertFalse(normal.isSlipping());
+    assertTrue(singleWheelSpin.isSlipping());
+    assertTrue(singleWheelSpin.getPositionStdDevMeters() > 2.0 * normal.getPositionStdDevMeters());
+  }
+
+  @Test
   void outlierRejectedOnceButConsistentPostCrashFramesTriggerRecovery() {
     SwerveModulePosition[] mods = zeroPositions();
     SlipAwarePoseEstimator est =
