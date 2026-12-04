@@ -51,8 +51,8 @@ public class SwerveModuleConfig {
   /** Name used to key this module in telemetry. */
   public String ModuleName = "";
 
-  /** CAN bus every device on this module lives on. */
-  public CANBus CanBus = new CANBus("");
+  /** CAN bus every device on this module lives on (nullable; defaults to the chassis bus). */
+  public CANBus CanBus = null;
 
   /** Wheel diameter, in meters. */
   public double WheelDiameter = 0.1016;

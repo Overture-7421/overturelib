@@ -24,8 +24,9 @@ public final class SwerveChassisConfig {
   public final SwerveModuleConfig frontRight;
   public final SwerveModuleConfig backLeft;
   public final SwerveModuleConfig backRight;
+  public final String canBusName;
   public final OverPigeon pigeon;
-  public final AccelerationSource accelerationSource;
+  public final int pigeonId;
   public final ChassisProfile profile;
   public final SlipAwarePoseEstimator.Config estimatorConfig;
   public final HeadingController headingController;
@@ -34,65 +35,32 @@ public final class SwerveChassisConfig {
   public final double maxDrivetrainBudgetAmps;
 
   private SwerveChassisConfig(Builder b) {
-    this.frontLeft = new SwerveModuleConfig(Objects.requireNonNull(b.frontLeft, "frontLeft"));
-    this.frontRight = new SwerveModuleConfig(Objects.requireNonNull(b.frontRight, "frontRight"));
-    this.backLeft = new SwerveModuleConfig(Objects.requireNonNull(b.backLeft, "backLeft"));
-    this.backRight = new SwerveModuleConfig(Objects.requireNonNull(b.backRight, "backRight"));
-
     this.profile = b.profileBuilder.build();
-    double derivedKV = this.profile.derivedKVVoltsPerWheelRps();
-    double derivedTurnKV = this.profile.derivedTurnKVVoltsPerAzimuthRps();
-
-    // Propagate shared drivetrain facts and auto-derived kV onto each module if not overridden.
-    for (SwerveModuleConfig m :
-        new SwerveModuleConfig[] {frontLeft, frontRight, backLeft, backRight}) {
-      if (b.canBus != null) m.CanBus = b.canBus;
-      if (b.driveControlMode != null) m.driveControlMode = b.driveControlMode;
-      if (b.wheelDiameterMeters > 0.0) m.WheelDiameter = b.wheelDiameterMeters;
-      if (b.driveGearRatio > 0.0) m.DriveGearRatio = b.driveGearRatio;
-      if (b.turnGearRatio > 0.0) m.TurnGearRatio = b.turnGearRatio;
-      if (m.DriveMotorConfig.Slot0.kV == 0.0) {
-        m.DriveMotorConfig.Slot0.kV = derivedKV;
-      }
-      if (m.DriveMotorConfig.Slot0.kS == 0.0) {
-        m.DriveMotorConfig.Slot0.kS = 0.2;
-      }
-      if (m.DriveMotorConfig.Slot0.kP == 0.0) {
-        m.DriveMotorConfig.Slot0.kP = 0.6;
-      }
-      // Seed azimuth velocity feedforward kV (volts per mechanism rps) so continuous module
-      // rotation during spin-while-moving has zero back-EMF lag.
-      if (m.TurnMotorConfig.Slot0.kV == 0.0) {
-        m.TurnMotorConfig.Slot0.kV = derivedTurnKV;
-      }
-      if (m.TurnMotorConfig.Slot0.kP == 0.0) {
-        m.TurnMotorConfig.Slot0.kP = 75.0;
-        m.TurnMotorConfig.Slot0.kD = 0.40;
-        m.TurnMotorConfig.Slot0.kS = 0.15;
-      }
-      // Seed torque-current velocity defaults in Slot1 when untouched (amps per wheel rps).
-      if (m.DriveMotorConfig.Slot1.kP == 0.0 && m.DriveMotorConfig.Slot1.kS == 0.0) {
-        double motorROhms =
-            Math.max(
-                0.01,
-                profile.driveMotor().nominalVoltage
-                    / Math.max(1.0, profile.driveMotor().stallCurrent));
-        m.DriveMotorConfig.Slot1.kP = Math.clamp(0.85 * derivedKV / motorROhms, 22.0, 32.0);
-        m.DriveMotorConfig.Slot1.kV = 0.45;
-        m.DriveMotorConfig.Slot1.kS = 2.0;
-      }
-    }
-
-    if (b.pigeon != null) {
-      this.pigeon = b.pigeon;
-    } else if (b.pigeonId >= 0) {
-      this.pigeon = new OverPigeon(b.pigeonId, b.canBus != null ? b.canBus : frontLeft.CanBus);
-    } else {
+    this.canBusName = b.canBusName != null ? b.canBusName : "";
+    if (b.pigeon == null && b.pigeonId < 0) {
       throw new IllegalStateException("Either pigeon(OverPigeon) or pigeonId(int) must be set");
     }
+    this.pigeon = b.pigeon;
+    this.pigeonId = b.pigeonId;
 
-    this.accelerationSource =
-        b.accelerationSource != null ? b.accelerationSource : AccelerationSource.auto(this.pigeon);
+    double derivedKV = this.profile.derivedKVVoltsPerWheelRps();
+    double derivedTurnKV = this.profile.derivedTurnKVVoltsPerAzimuthRps();
+    double motorROhms =
+        Math.max(
+            0.01,
+            this.profile.driveMotor().nominalVoltage
+                / Math.max(1.0, this.profile.driveMotor().stallCurrent));
+    double slot1Kp = Math.clamp(0.85 * derivedKV / motorROhms, 22.0, 32.0);
+
+    this.frontLeft =
+        resolveModule(b, b.frontLeftWiring, b.frontLeft, derivedKV, derivedTurnKV, slot1Kp);
+    this.frontRight =
+        resolveModule(b, b.frontRightWiring, b.frontRight, derivedKV, derivedTurnKV, slot1Kp);
+    this.backLeft =
+        resolveModule(b, b.backLeftWiring, b.backLeft, derivedKV, derivedTurnKV, slot1Kp);
+    this.backRight =
+        resolveModule(b, b.backRightWiring, b.backRight, derivedKV, derivedTurnKV, slot1Kp);
+
     this.estimatorConfig = new SlipAwarePoseEstimator.Config(b.estimatorConfig);
     this.headingController =
         b.headingController != null
@@ -103,15 +71,72 @@ public final class SwerveChassisConfig {
     this.maxDrivetrainBudgetAmps = b.maxDrivetrainBudgetAmps;
   }
 
+  private SwerveModuleConfig resolveModule(
+      Builder b,
+      ModuleWiring wiring,
+      SwerveModuleConfig legacy,
+      double derivedKV,
+      double derivedTurnKV,
+      double slot1Kp) {
+    SwerveModuleConfig m;
+    if (wiring != null) {
+      m = new SwerveModuleConfig(wiring.driveMotorId(), wiring.turnMotorId());
+      m.ModuleName = wiring.name();
+      if (b.canBus != null) m.CanBus = b.canBus;
+      m.EncoderConfig.CanCoderId = wiring.canCoderId();
+      m.EncoderConfig.Offset = wiring.encoderOffsetRotations();
+      m.useFOCDrive = b.useFOCDrive;
+      m.useFOCTurn = b.useFOCTurn;
+      m.DriveMotorConfig.MotorOutput.Inverted = wiring.driveInverted();
+      m.TurnMotorConfig.MotorOutput.Inverted = wiring.turnInverted();
+      m.DriveMotorConfig.CurrentLimits.SupplyCurrentLowerLimit = b.supplyCurrentLowerLimitAmps;
+      m.DriveMotorConfig.CurrentLimits.SupplyCurrentLimit = this.profile.supplyCurrentLimitAmps();
+      m.DriveMotorConfig.CurrentLimits.StatorCurrentLimitEnable = true;
+      m.DriveMotorConfig.CurrentLimits.StatorCurrentLimit = this.profile.statorCurrentLimitAmps();
+      m.TurnMotorConfig.CurrentLimits.SupplyCurrentLimitEnable = true;
+      m.TurnMotorConfig.CurrentLimits.SupplyCurrentLimit = b.turnSupplyCurrentLimitAmps;
+      m.TurnMotorConfig.Slot0.withKP(b.turnKP).withKD(b.turnKD).withKS(b.turnKS);
+    } else if (legacy != null) {
+      m = new SwerveModuleConfig(legacy);
+      if (b.canBus != null) m.CanBus = b.canBus;
+    } else {
+      throw new NullPointerException("All four swerve modules must be configured via modules(...)");
+    }
+
+    if (b.driveControlMode != null) m.driveControlMode = b.driveControlMode;
+    if (b.wheelDiameterMeters > 0.0) m.WheelDiameter = b.wheelDiameterMeters;
+    if (b.driveGearRatio > 0.0) m.DriveGearRatio = b.driveGearRatio;
+    if (b.turnGearRatio > 0.0) m.TurnGearRatio = b.turnGearRatio;
+    if (m.DriveMotorConfig.Slot0.kV == 0.0) m.DriveMotorConfig.Slot0.kV = derivedKV;
+    if (m.DriveMotorConfig.Slot0.kS == 0.0) m.DriveMotorConfig.Slot0.kS = 0.2;
+    if (m.DriveMotorConfig.Slot0.kP == 0.0) m.DriveMotorConfig.Slot0.kP = 0.6;
+    if (m.TurnMotorConfig.Slot0.kV == 0.0) m.TurnMotorConfig.Slot0.kV = derivedTurnKV;
+    if (m.TurnMotorConfig.Slot0.kP == 0.0) {
+      m.TurnMotorConfig.Slot0.kP = b.turnKP;
+      m.TurnMotorConfig.Slot0.kD = b.turnKD;
+      m.TurnMotorConfig.Slot0.kS = b.turnKS;
+    }
+    if (m.DriveMotorConfig.Slot1.kP == 0.0 && m.DriveMotorConfig.Slot1.kS == 0.0) {
+      m.DriveMotorConfig.Slot1.kP = slot1Kp;
+      m.DriveMotorConfig.Slot1.kV = 0.45;
+      m.DriveMotorConfig.Slot1.kS = 2.0;
+    }
+    return m;
+  }
+
   public static Builder builder() {
     return new Builder();
   }
 
   public static final class Builder {
     private CANBus canBus;
+    private String canBusName;
     private OverPigeon pigeon;
     private int pigeonId = -1;
-    private AccelerationSource accelerationSource;
+    private ModuleWiring frontLeftWiring;
+    private ModuleWiring frontRightWiring;
+    private ModuleWiring backLeftWiring;
+    private ModuleWiring backRightWiring;
     private SwerveModuleConfig frontLeft;
     private SwerveModuleConfig frontRight;
     private SwerveModuleConfig backLeft;
@@ -120,6 +145,13 @@ public final class SwerveChassisConfig {
     private double driveGearRatio = 0.0;
     private double turnGearRatio = 0.0;
     private DriveControlMode driveControlMode;
+    private boolean useFOCDrive = true;
+    private boolean useFOCTurn = true;
+    private double supplyCurrentLowerLimitAmps = 40.0;
+    private double turnSupplyCurrentLimitAmps = 40.0;
+    private double turnKP = 75.0;
+    private double turnKD = 0.40;
+    private double turnKS = 0.15;
     private final ChassisProfile.Builder profileBuilder = ChassisProfile.builder();
     private SlipAwarePoseEstimator.Config estimatorConfig = new SlipAwarePoseEstimator.Config();
     private HeadingController headingController;
@@ -128,12 +160,13 @@ public final class SwerveChassisConfig {
     private double maxDrivetrainBudgetAmps = 115.0;
 
     public Builder canBus(String name) {
-      this.canBus = new CANBus(name);
+      this.canBusName = Objects.requireNonNull(name, "name");
       return this;
     }
 
     public Builder canBus(CANBus bus) {
       this.canBus = Objects.requireNonNull(bus, "bus");
+      this.canBusName = bus.getName();
       return this;
     }
 
@@ -144,11 +177,6 @@ public final class SwerveChassisConfig {
 
     public Builder pigeonId(int id) {
       this.pigeonId = id;
-      return this;
-    }
-
-    public Builder accelerationSource(AccelerationSource source) {
-      this.accelerationSource = Objects.requireNonNull(source, "source");
       return this;
     }
 
@@ -200,6 +228,19 @@ public final class SwerveChassisConfig {
       return this;
     }
 
+    /** Configures the four swerve modules from immutable per-module wiring identities. */
+    public Builder modules(
+        ModuleWiring frontLeft,
+        ModuleWiring frontRight,
+        ModuleWiring backLeft,
+        ModuleWiring backRight) {
+      this.frontLeftWiring = Objects.requireNonNull(frontLeft, "frontLeft");
+      this.frontRightWiring = Objects.requireNonNull(frontRight, "frontRight");
+      this.backLeftWiring = Objects.requireNonNull(backLeft, "backLeft");
+      this.backRightWiring = Objects.requireNonNull(backRight, "backRight");
+      return this;
+    }
+
     public Builder modules(
         SwerveModuleConfig frontLeft,
         SwerveModuleConfig frontRight,
@@ -209,6 +250,29 @@ public final class SwerveChassisConfig {
       this.frontRight = frontRight;
       this.backLeft = backLeft;
       this.backRight = backRight;
+      return this;
+    }
+
+    public Builder useFOC(boolean drive, boolean turn) {
+      this.useFOCDrive = drive;
+      this.useFOCTurn = turn;
+      return this;
+    }
+
+    public Builder turnPid(double kP, double kD, double kS) {
+      this.turnKP = kP;
+      this.turnKD = kD;
+      this.turnKS = kS;
+      return this;
+    }
+
+    public Builder supplyCurrentLowerLimitAmps(double lowerLimitAmps) {
+      this.supplyCurrentLowerLimitAmps = lowerLimitAmps;
+      return this;
+    }
+
+    public Builder turnSupplyCurrentLimitAmps(double limitAmps) {
+      this.turnSupplyCurrentLimitAmps = limitAmps;
       return this;
     }
 

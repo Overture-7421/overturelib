@@ -1,0 +1,211 @@
+// Copyright (c) FIRST and other WPILib contributors.
+// Open Source Software; you can modify and/or share it under the terms of
+// the WPILib BSD license file in the root directory of this project.
+
+package com.overture.lib.subsystems.swerve;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.overture.lib.robots.OvertureLoop;
+import java.util.concurrent.atomic.AtomicBoolean;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.wpilib.command2.Command;
+import org.wpilib.command2.CommandScheduler;
+import org.wpilib.hardware.hal.HAL;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.geometry.Translation3d;
+import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.math.kinematics.SwerveModulePosition;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
+import org.wpilib.math.system.DCMotor;
+import org.wpilib.math.util.Units;
+import org.wpilib.preferences.Preferences;
+import org.wpilib.simulation.DriverStationSim;
+
+class SwerveChassisOrchestrationTest {
+  private static final class FakeDrivetrainIO implements DrivetrainIO {
+    final SwerveModulePosition[] positions = {
+      new SwerveModulePosition(),
+      new SwerveModulePosition(),
+      new SwerveModulePosition(),
+      new SwerveModulePosition()
+    };
+    final SwerveModuleVelocity[] states = {
+      new SwerveModuleVelocity(),
+      new SwerveModuleVelocity(),
+      new SwerveModuleVelocity(),
+      new SwerveModuleVelocity()
+    };
+    final SwerveModuleVelocity[] lastCommanded = {
+      new SwerveModuleVelocity(),
+      new SwerveModuleVelocity(),
+      new SwerveModuleVelocity(),
+      new SwerveModuleVelocity()
+    };
+    final double[] lastTorqueAmps = new double[4];
+    int directTorqueCalls = 0;
+    Rotation2d yaw = Rotation2d.ZERO;
+    double gyroOmega = 0.0;
+    Translation2d linearAccel = new Translation2d(0.0, 0.0);
+    double batteryV = 12.2;
+
+    @Override
+    public void readInputs(Inputs out) {
+      for (int i = 0; i < 4; i++) {
+        out.modulePositions[i] = positions[i];
+        out.moduleStates[i] = states[i];
+        out.driveStatorCurrentsA[i] = lastTorqueAmps[i];
+        out.driveSupplyCurrentsA[i] = Math.abs(lastTorqueAmps[i]) * 0.25;
+        out.driveVoltagesV[i] = 0.0;
+      }
+      out.yaw = yaw;
+      out.gyroOmegaRadPerSec = gyroOmega;
+      out.linearAccelRobot = linearAccel;
+      out.batteryVoltageV = batteryV;
+    }
+
+    @Override
+    public boolean isUsingTorqueCurrentControl() {
+      return true;
+    }
+
+    @Override
+    public SwerveModuleVelocity conditionTargetState(int index, SwerveModuleVelocity raw) {
+      return new SwerveModuleVelocity(raw.velocity, raw.angle);
+    }
+
+    @Override
+    public void setDirectTorqueCurrentState(
+        int index,
+        SwerveModuleVelocity conditioned,
+        double azimuthVelocityRadPerSec,
+        double torqueCurrentA,
+        double maxAbsDutyCycle,
+        boolean forceAngle) {
+      lastCommanded[index] = conditioned;
+      lastTorqueAmps[index] = torqueCurrentA;
+      directTorqueCalls++;
+    }
+
+    @Override
+    public void setVelocityState(
+        int index,
+        SwerveModuleVelocity target,
+        double azimuthVelocityRadPerSec,
+        double wheelAccelMps2,
+        double ffAmps,
+        double ffVolts,
+        boolean forceAngle) {
+      lastCommanded[index] = target;
+    }
+
+    @Override
+    public void setVoltageDriveStraight(double volts) {}
+
+    @Override
+    public SwerveModuleVelocity getTargetState(int index) {
+      return lastCommanded[index];
+    }
+
+    @Override
+    public void publishTelemetry(
+        org.wpilib.math.geometry.Pose2d latestPose,
+        ChassisVelocities desiredSpeeds,
+        ChassisVelocities currentSpeeds,
+        double estimatedMu,
+        double estimatedBatteryROhm,
+        double currentBudgetA,
+        Translation2d activeCenterOfRotation,
+        boolean slipping,
+        double posStdDevM,
+        double headingStdDevRad,
+        SwerveModuleVelocity[] measuredStates,
+        SwerveModulePosition[] measuredPositions) {}
+
+    @Override
+    public void updateConnectionAlerts() {}
+  }
+
+  private static SwerveChassisConfig buildConfig() {
+    return SwerveChassisConfig.builder()
+        .canBus("rio")
+        .pigeonId(13)
+        .moduleGeometryMeters(Units.inchesToMeters(22.25), Units.inchesToMeters(21.75))
+        .drivetrain(
+            DCMotor.getKrakenX60Foc(1),
+            DCMotor.getKrakenX44Foc(1),
+            7.03,
+            287.0 / 11.0,
+            Units.inchesToMeters(4.0))
+        .massKg(68.0)
+        .centerOfMass(new Translation3d(0.0, 0.0, 0.20))
+        .currentLimitsAmps(120.0, 60.0)
+        .modules(
+            new ModuleWiring("Front Left", 4, 3, 12, -0.14),
+            new ModuleWiring("Front Right", 8, 7, 11, 0.11),
+            new ModuleWiring("Back Left", 2, 1, 9, -0.03),
+            new ModuleWiring("Back Right", 6, 5, 10, 0.37))
+        .build();
+  }
+
+  @BeforeEach
+  void setUp() {
+    HAL.initialize();
+    DriverStationSim.setEnabled(true);
+    DriverStationSim.notifyNewData();
+    CommandScheduler.getInstance().cancelAll();
+    CommandScheduler.getInstance().unregisterAllSubsystems();
+    OvertureLoop.clearPostFlushes();
+    Preferences.removeAll();
+  }
+
+  @AfterEach
+  void tearDown() {
+    OvertureLoop.clearPostFlushes();
+    CommandScheduler.getInstance().cancelAll();
+    CommandScheduler.getInstance().unregisterAllSubsystems();
+    Preferences.removeAll();
+  }
+
+  @Test
+  void overtureLoopFlushesCommandedIntentOnSameTickAndExpiresSpeedModifiersOnCancel() {
+    SwerveChassisConfig cfg = buildConfig();
+    assertEquals(7.03, cfg.frontLeft.DriveGearRatio, 1e-9);
+    assertEquals(120.0, cfg.frontRight.DriveMotorConfig.CurrentLimits.StatorCurrentLimit, 1e-9);
+
+    FakeDrivetrainIO io = new FakeDrivetrainIO();
+    double[] clock = {1.0};
+    AtomicBoolean enabled = new AtomicBoolean(true);
+
+    try (SwerveChassis chassis = new SwerveChassis(cfg, io, () -> clock[0], enabled::get)) {
+      Command drive =
+          chassis.run(() -> chassis.setTargetSpeeds(new ChassisVelocities(2.0, 0.0, 0.0)));
+      Command slow = chassis.scaleSpeed(0.5);
+      CommandScheduler.getInstance().schedule(drive);
+      CommandScheduler.getInstance().schedule(slow);
+
+      // Tick 1: OvertureLoop.run() runs periodic() -> drive + slow -> auto-flush on the SAME tick!
+      clock[0] += 0.02;
+      OvertureLoop.run();
+      assertEquals(4, io.directTorqueCalls, "Expected all 4 modules flushed on same tick");
+      double slowedVel = io.lastCommanded[0].velocity;
+      assertTrue(slowedVel > 0.0, "Expected forward wheel command, got " + slowedVel);
+
+      // Cancel slowMode: next tick must automatically expire the modifier and accelerate harder.
+      slow.cancel();
+      clock[0] += 0.02;
+      OvertureLoop.run();
+      assertEquals(8, io.directTorqueCalls);
+      assertTrue(
+          io.lastCommanded[0].velocity > slowedVel,
+          "Expected full speed command after slowMode expired: "
+              + io.lastCommanded[0].velocity
+              + " vs "
+              + slowedVel);
+    }
+  }
+}
