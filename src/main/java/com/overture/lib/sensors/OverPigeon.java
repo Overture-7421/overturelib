@@ -12,6 +12,9 @@ import com.ctre.phoenix6.configs.MountPoseConfigs;
 import com.ctre.phoenix6.configs.Pigeon2Configuration;
 import com.ctre.phoenix6.hardware.Pigeon2;
 import java.util.Objects;
+import org.wpilib.framework.RobotBase;
+import org.wpilib.hardware.hal.SimDevice;
+import org.wpilib.hardware.hal.SimDouble;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Translation2d;
@@ -43,6 +46,8 @@ public class OverPigeon extends Pigeon2 {
   private final Alert isConnectedAlert;
 
   private final StatusSignal<Angle> yawSignal;
+  private final StatusSignal<Angle> pitchSignal;
+  private final StatusSignal<Angle> rollSignal;
   private final StatusSignal<LinearAcceleration> accelerationXSignal;
   private final StatusSignal<LinearAcceleration> accelerationYSignal;
   private final StatusSignal<LinearAcceleration> accelerationZSignal;
@@ -52,6 +57,15 @@ public class OverPigeon extends Pigeon2 {
   private final StatusSignal<AngularVelocity> angularVelocityZWorldSignal;
   private final BaseStatusSignal[] linearAccelSignals;
   private final BaseStatusSignal[] odometrySignals;
+  private final BaseStatusSignal[] simTiltSignals;
+
+  // Companion HAL SimDevice ("CANGyro:Pigeon 2 (v6)[<id>]/Accel") created only in simulation so
+  // simulators such as wpi-emulator can feed chassis-frame proper acceleration directly into the
+  // mapped Pigeon 2 device even though CTRE's Pigeon2SimState exposes no accelerometer inputs.
+  private final SimDevice simAccelDevice;
+  private final SimDouble simAccelX;
+  private final SimDouble simAccelY;
+  private final SimDouble simAccelZ;
 
   // Cached 3x3 rotation matrix mapping Pigeon-frame vectors into robot-frame (+X fwd, +Y left, +Z
   // up) vectors. Defaults to identity (flat mount, arrow forward).
@@ -94,6 +108,8 @@ public class OverPigeon extends Pigeon2 {
             Alert.Level.MEDIUM);
 
     yawSignal = getYaw(false);
+    pitchSignal = getPitch(false);
+    rollSignal = getRoll(false);
     accelerationXSignal = getAccelerationX(false);
     accelerationYSignal = getAccelerationY(false);
     accelerationZSignal = getAccelerationZ(false);
@@ -111,6 +127,26 @@ public class OverPigeon extends Pigeon2 {
           gravityVectorZSignal
         };
     odometrySignals = new BaseStatusSignal[] {yawSignal, angularVelocityZWorldSignal};
+    simTiltSignals = new BaseStatusSignal[] {rollSignal, pitchSignal};
+
+    if (RobotBase.isSimulation()) {
+      SimDevice dev = SimDevice.create(simAccelDeviceName(deviceId));
+      simAccelDevice = dev;
+      if (dev != null) {
+        simAccelX = dev.createDouble("accelX", SimDevice.Direction.INPUT, 0.0);
+        simAccelY = dev.createDouble("accelY", SimDevice.Direction.INPUT, 0.0);
+        simAccelZ = dev.createDouble("accelZ", SimDevice.Direction.INPUT, 0.0);
+      } else {
+        simAccelX = null;
+        simAccelY = null;
+        simAccelZ = null;
+      }
+    } else {
+      simAccelDevice = null;
+      simAccelX = null;
+      simAccelY = null;
+      simAccelZ = null;
+    }
 
     // High-rate yaw and yaw-rate for zero-lag odometry and heading latency compensation.
     BaseStatusSignal.setUpdateFrequencyForAll(
@@ -254,6 +290,41 @@ public class OverPigeon extends Pigeon2 {
   }
 
   /**
+   * Returns the HAL {@link SimDevice} name used in simulation to receive chassis-frame proper
+   * acceleration ({@code accelX}, {@code accelY}, {@code accelZ} in {@code m/s^2}) on the same
+   * mapped {@code phoenix6/pigeon2} device.
+   */
+  public static String simAccelDeviceName(int deviceId) {
+    return "CANGyro:Pigeon 2 (v6)[" + deviceId + "]/Accel";
+  }
+
+  /**
+   * Subtracts 3D gravity from chassis-frame proper acceleration (in {@code m/s^2}) using robot roll
+   * and pitch (in radians). Returns {@code (NaN, NaN, NaN)} if the proper-acceleration magnitude is
+   * below {@code 1 m/s^2} (indicating an unpopulated simulator channel).
+   */
+  public static Translation3d subtractChassisGravity(
+      double axMps2, double ayMps2, double azMps2, double rollRad, double pitchRad) {
+    double normSq = axMps2 * axMps2 + ayMps2 * ayMps2 + azMps2 * azMps2;
+    if (!Double.isFinite(normSq) || normSq < 1.0) {
+      return new Translation3d(Double.NaN, Double.NaN, Double.NaN);
+    }
+    double g = kStandardGravityMetersPerSecondSquared;
+    double gx = -g * Math.sin(pitchRad);
+    double gy = g * Math.cos(pitchRad) * Math.sin(rollRad);
+    double gz = g * Math.cos(pitchRad) * Math.cos(rollRad);
+    return new Translation3d(axMps2 - gx, ayMps2 - gy, azMps2 - gz);
+  }
+
+  private Translation3d readSimulatedLinearAcceleration3d() {
+    BaseStatusSignal.refreshAll(simTiltSignals);
+    double rollRad = Units.degreesToRadians(rollSignal.getValueAsDouble());
+    double pitchRad = Units.degreesToRadians(pitchSignal.getValueAsDouble());
+    return subtractChassisGravity(
+        simAccelX.get(), simAccelY.get(), simAccelZ.get(), rollRad, pitchRad);
+  }
+
+  /**
    * Refreshes the Pigeon accelerometer/gravity signals and returns the gravity-compensated,
    * mount-pose-rotated forward (+X) linear acceleration in the robot frame, in meters per second
    * squared.
@@ -261,6 +332,9 @@ public class OverPigeon extends Pigeon2 {
    * @return forward linear acceleration, in meters per second squared
    */
   public double getLinearAccelerationXMetersPerSecondSquared() {
+    if (simAccelDevice != null) {
+      return readSimulatedLinearAcceleration3d().getX();
+    }
     BaseStatusSignal.refreshAll(linearAccelSignals);
     double lx =
         subtractGravityMetersPerSecondSquared(
@@ -282,6 +356,9 @@ public class OverPigeon extends Pigeon2 {
    * @return leftward linear acceleration, in meters per second squared
    */
   public double getLinearAccelerationYMetersPerSecondSquared() {
+    if (simAccelDevice != null) {
+      return readSimulatedLinearAcceleration3d().getY();
+    }
     BaseStatusSignal.refreshAll(linearAccelSignals);
     double lx =
         subtractGravityMetersPerSecondSquared(
@@ -303,6 +380,10 @@ public class OverPigeon extends Pigeon2 {
    * @return robot-frame linear acceleration {@code (ax, ay)}, in meters per second squared
    */
   public Translation2d getLinearAccelerationMetersPerSecondSquared() {
+    if (simAccelDevice != null) {
+      Translation3d lin = readSimulatedLinearAcceleration3d();
+      return new Translation2d(lin.getX(), lin.getY());
+    }
     BaseStatusSignal.refreshAll(linearAccelSignals);
     double lx =
         subtractGravityMetersPerSecondSquared(
@@ -324,6 +405,9 @@ public class OverPigeon extends Pigeon2 {
    * @return robot-frame 3D linear acceleration {@code (ax, ay, az)}, in meters per second squared
    */
   public Translation3d getLinearAcceleration3dMetersPerSecondSquared() {
+    if (simAccelDevice != null) {
+      return readSimulatedLinearAcceleration3d();
+    }
     BaseStatusSignal.refreshAll(linearAccelSignals);
     double lx =
         subtractGravityMetersPerSecondSquared(

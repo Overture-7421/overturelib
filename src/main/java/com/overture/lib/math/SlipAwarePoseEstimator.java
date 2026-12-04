@@ -102,25 +102,37 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
      * Filtered accelerometer-vs-wheel residual magnitude above which wheel uncertainty is inflated,
      * in meters per second squared.
      */
-    public double slipReactionThresholdMetersPerSecondSquared = 2.8;
+    public double slipReactionThresholdMetersPerSecondSquared = 5.5;
+
+    /**
+     * Filtered 4-module rigid-body kinematic velocity mismatch above which encoder-only wheelspin
+     * is flagged, in meters per second.
+     */
+    public double slipKinematicThresholdMetersPerSecond = 0.45;
+
+    /**
+     * Filtered wheel-vs-gyro angular velocity mismatch above which asymmetric wheelspin is flagged,
+     * in radians per second.
+     */
+    public double slipGyroOmegaThresholdRadPerSec = 0.75;
 
     /** Multiplier scaling directional covariance inflation along the detected slip vector. */
     public double slipAlongGain = 1.4;
 
     /** Low-pass smoothing factor on the IMU-minus-wheel residual in {@code [0, 0.95]}. */
-    public double slipFilterSmoothing = 0.65;
+    public double slipFilterSmoothing = 0.72;
 
     /**
      * Isotropic 1-sigma position noise added per {@code m/s^2} of residual above {@link
      * #slipReactionThresholdMetersPerSecondSquared}, in meters per {@code (m/s^2)}.
      */
-    public double slipIsotropicNoiseMeters = 0.022;
+    public double slipIsotropicNoiseMeters = 0.012;
 
     /**
      * 1-sigma heading noise added per {@code m/s^2} of residual above {@link
      * #slipReactionThresholdMetersPerSecondSquared}, in radians per {@code (m/s^2)}.
      */
-    public double slipHeadingNoiseRadians = 0.003;
+    public double slipHeadingNoiseRadians = 0.0015;
 
     /* ------------------------------ Optional IMU velocity blend ------------------------------ */
 
@@ -274,11 +286,15 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
       this.odometryTurnNoise = clampFinite(other.odometryTurnNoise, 0.0, 0.1, 0.004);
 
       this.slipReactionThresholdMetersPerSecondSquared =
-          clampFinite(other.slipReactionThresholdMetersPerSecondSquared, 0.5, 10.0, 2.8);
+          clampFinite(other.slipReactionThresholdMetersPerSecondSquared, 0.5, 15.0, 5.5);
+      this.slipKinematicThresholdMetersPerSecond =
+          clampFinite(other.slipKinematicThresholdMetersPerSecond, 0.05, 5.0, 0.45);
+      this.slipGyroOmegaThresholdRadPerSec =
+          clampFinite(other.slipGyroOmegaThresholdRadPerSec, 0.1, 10.0, 0.75);
       this.slipAlongGain = clampFinite(other.slipAlongGain, 0.0, 5.0, 1.4);
-      this.slipFilterSmoothing = clampFinite(other.slipFilterSmoothing, 0.0, 0.95, 0.65);
-      this.slipIsotropicNoiseMeters = clampFinite(other.slipIsotropicNoiseMeters, 0.0, 0.2, 0.022);
-      this.slipHeadingNoiseRadians = clampFinite(other.slipHeadingNoiseRadians, 0.0, 0.05, 0.003);
+      this.slipFilterSmoothing = clampFinite(other.slipFilterSmoothing, 0.0, 0.95, 0.72);
+      this.slipIsotropicNoiseMeters = clampFinite(other.slipIsotropicNoiseMeters, 0.0, 0.2, 0.012);
+      this.slipHeadingNoiseRadians = clampFinite(other.slipHeadingNoiseRadians, 0.0, 0.05, 0.0015);
 
       this.imuVelocityBlendEnabled = other.imuVelocityBlendEnabled;
       this.imuBlendThresholdMetersPerSecondSquared =
@@ -395,9 +411,12 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   private double imuFusedVy;
   private double filtNuAx;
   private double filtNuAy;
+  private double filtKinematicSlipMps;
+  private double filtOmegaSlipRadPerSec;
   private boolean imuInitialized;
   private double slipMagnitude;
   private boolean slipping;
+  private final Translation2d[] moduleLocations;
 
   private int consecutiveGateRejects;
   private long acceptedVisionCount;
@@ -465,6 +484,7 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
       Pose2d initialPose,
       Config config) {
     this.kinematics = Objects.requireNonNull(kinematics, "kinematics");
+    this.moduleLocations = kinematics.getModules();
     this.config = new Config(Objects.requireNonNull(config, "config"));
     this.prevGyroAngle = Objects.requireNonNull(gyroAngle, "gyroAngle");
     this.prevModulePositions =
@@ -653,6 +673,27 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
 
     Twist2d rawTwist = kinematics.toTwist2d(prevModulePositions, modulePositions);
     double dtheta = gyroAngle.minus(prevGyroAngle).getRadians();
+
+    // Encoder-only rigid-body consistency residual across the 4 modules + wheel-vs-gyro omega
+    // disagreement (detects 1-3 spinning/airborne wheels without requiring IMU acceleration).
+    double kinResSqSum = 0.0;
+    int modCount =
+        Math.min(
+            moduleLocations.length, Math.min(prevModulePositions.length, modulePositions.length));
+    for (int i = 0; i < modCount; i++) {
+      double dd = modulePositions[i].distance - prevModulePositions[i].distance;
+      Rotation2d ang = modulePositions[i].angle;
+      double mx = dd * ang.getCos();
+      double my = dd * ang.getSin();
+      double px = rawTwist.dx - dtheta * moduleLocations[i].getY();
+      double py = rawTwist.dy + dtheta * moduleLocations[i].getX();
+      double ex = mx - px;
+      double ey = my - py;
+      kinResSqSum += ex * ex + ey * ey;
+    }
+    double rawKinSlipMps = modCount > 0 ? Math.sqrt(kinResSqSum / modCount) / safeDt : 0.0;
+    double rawOmegaSlip = Math.abs(rawTwist.dtheta - dtheta) / safeDt;
+
     prevModulePositions = kinematics.copy(modulePositions);
     prevGyroAngle = gyroAngle;
 
@@ -670,6 +711,13 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     }
     prevWheelVx = wheelVx;
     prevWheelVy = wheelVy;
+
+    double alpha = config.slipFilterSmoothing;
+    double oneMinusAlpha = 1.0 - alpha;
+    filtKinematicSlipMps =
+        alpha * filtKinematicSlipMps + oneMinusAlpha * Math.min(rawKinSlipMps, 10.0);
+    filtOmegaSlipRadPerSec =
+        alpha * filtOmegaSlipRadPerSec + oneMinusAlpha * Math.min(rawOmegaSlip, 15.0);
 
     boolean hasImu =
         Double.isFinite(imuAxMetersPerSecondSquared)
@@ -689,8 +737,6 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
       slipMagnitude = 0.0;
       imuInitialized = true;
     } else {
-      double alpha = config.slipFilterSmoothing;
-      double oneMinusAlpha = 1.0 - alpha;
       // Bound single-step residual to +/-25 m/s^2 (~2.5 g) so asynchronous CAN sample-boundary
       // quantization spikes cancel symmetrically instead of falsely triggering wheel slip.
       double nuAx = Math.clamp(imuAxMetersPerSecondSquared - wheelAx, -25.0, 25.0);
@@ -734,19 +780,31 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     stepQBody[4] = posSigma * posSigma;
     stepQBody[8] = rotSigma * rotSigma;
 
-    slipping = hasImu && slipMagnitude > config.slipReactionThresholdMetersPerSecondSquared;
+    double imuExcess =
+        hasImu
+            ? Math.max(0.0, slipMagnitude - config.slipReactionThresholdMetersPerSecondSquared)
+            : 0.0;
+    double kinExcess =
+        Math.max(0.0, filtKinematicSlipMps - config.slipKinematicThresholdMetersPerSecond) * 6.0;
+    double omegaExcess =
+        Math.max(0.0, filtOmegaSlipRadPerSec - config.slipGyroOmegaThresholdRadPerSec) * 3.0;
+    double excess = Math.max(imuExcess, Math.max(kinExcess, omegaExcess));
+    slipping = excess > 0.0;
     if (slipping) {
-      double excess = slipMagnitude - config.slipReactionThresholdMetersPerSecondSquared;
-      double scale = safeDt * config.slipAlongGain;
-      double sx = filtNuAx * scale;
-      double sy = filtNuAy * scale;
       double isoSigma = config.slipIsotropicNoiseMeters * excess;
       double isoVar = isoSigma * isoSigma;
       double rotExcessSigma = config.slipHeadingNoiseRadians * excess;
-      stepQBody[0] += 4.0 * sx * sx + isoVar;
-      stepQBody[1] += 4.0 * sx * sy;
-      stepQBody[3] += 4.0 * sy * sx;
-      stepQBody[4] += 4.0 * sy * sy + isoVar;
+      if (imuExcess > 0.0) {
+        double scale = safeDt * config.slipAlongGain;
+        double sx = filtNuAx * scale;
+        double sy = filtNuAy * scale;
+        stepQBody[0] += 4.0 * sx * sx;
+        stepQBody[1] += 4.0 * sx * sy;
+        stepQBody[3] += 4.0 * sy * sx;
+        stepQBody[4] += 4.0 * sy * sy;
+      }
+      stepQBody[0] += isoVar;
+      stepQBody[4] += isoVar;
       stepQBody[8] += rotExcessSigma * rotExcessSigma;
     }
 
@@ -1237,6 +1295,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     this.imuInitialized = false;
     this.filtNuAx = 0.0;
     this.filtNuAy = 0.0;
+    this.filtKinematicSlipMps = 0.0;
+    this.filtOmegaSlipRadPerSec = 0.0;
     this.slipMagnitude = 0.0;
     this.slipping = false;
     this.consecutiveGateRejects = 0;

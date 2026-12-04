@@ -83,7 +83,7 @@ class SlipAwarePoseEstimatorTunablesTest {
 
     // Spot-check Advanced entries across all 6 groups
     assertEquals(0.0004, backend.getDouble(kRoot + "/Advanced/Odometry/HeadingNoise"), 1e-12);
-    assertEquals(0.65, backend.getDouble(kRoot + "/Advanced/Slip/FilterSmoothing"), 1e-12);
+    assertEquals(0.72, backend.getDouble(kRoot + "/Advanced/Slip/FilterSmoothing"), 1e-12);
     assertEquals(3.0, backend.getDouble(kRoot + "/Advanced/ImuBlend/Threshold"), 1e-12);
     assertEquals(0.025, backend.getDouble(kRoot + "/Advanced/Vision/RangeNoiseBase"), 1e-12);
     assertEquals(3.24, backend.getDouble(kRoot + "/Advanced/Gates/SoftMahalanobisSq"), 1e-12);

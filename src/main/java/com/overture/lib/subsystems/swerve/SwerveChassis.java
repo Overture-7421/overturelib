@@ -37,8 +37,6 @@ import org.wpilib.command2.Command;
 import org.wpilib.command2.Commands;
 import org.wpilib.command2.SubsystemBase;
 import org.wpilib.command2.sysid.SysIdRoutine;
-import org.wpilib.framework.RobotBase;
-import org.wpilib.hardware.imu.OnboardIMU;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
@@ -76,7 +74,6 @@ public class SwerveChassis extends SubsystemBase {
   private final SwerveModule[] modules;
   private final BaseStatusSignal[][] signalGroups;
   private final OverPigeon pigeon;
-  private final OnboardIMU simOnboardImu;
   private final AccelerationSource accelerationSource;
   private final SwerveDriveKinematics kinematics;
   private final SlipAwarePoseEstimator odometry;
@@ -119,8 +116,6 @@ public class SwerveChassis extends SubsystemBase {
 
   private boolean acceptingVisionMeasurements = true;
   private boolean characterizing = false;
-  private boolean pigeonActive = false;
-  private boolean simOnboardImuActive = false;
   private ChassisState latestChassisState = null;
   private boolean outputsFlushed = true;
   private double lastPeriodicTimestamp = Timer.getMonotonicTimestamp();
@@ -137,8 +132,6 @@ public class SwerveChassis extends SubsystemBase {
     Objects.requireNonNull(config, "config");
     this.profile = config.profile;
     this.pigeon = config.pigeon;
-    this.simOnboardImu =
-        RobotBase.isSimulation() ? new OnboardIMU(OnboardIMU.MountOrientation.FLAT) : null;
     this.accelerationSource = config.accelerationSource;
     this.headingController = config.headingController;
 
@@ -284,41 +277,11 @@ public class SwerveChassis extends SubsystemBase {
     return currentAccels;
   }
 
-  private boolean useSimOnboardGyro() {
-    if (simOnboardImu == null) {
-      return false;
-    }
-    if (!pigeonActive) {
-      Rotation2d pRot = pigeon.getLatencyCompensatedRotation2d();
-      double pOm = pigeon.getCachedAngularVelocityZRadiansPerSecond();
-      if (Math.abs(pRot.getRadians()) > 1e-3 || Math.abs(pOm) > 1e-3) {
-        pigeonActive = true;
-      }
-    }
-    if (!simOnboardImuActive) {
-      if (Math.abs(simOnboardImu.getYawRadians()) > 1e-6
-          || Math.abs(simOnboardImu.getGyroRateZ()) > 1e-6
-          || Math.abs(simOnboardImu.getAccelX()) > 1e-6
-          || Math.abs(simOnboardImu.getAccelY()) > 1e-6) {
-        simOnboardImuActive = true;
-      }
-    }
-    // In simulators with a single robot IMU slot (e.g. wpi-emulator), mapping OnboardIMU leaves
-    // Pigeon2 unmapped at 0 deg; seamlessly fall back to OnboardIMU yaw and yaw-rate when active.
-    return simOnboardImuActive && !pigeonActive;
-  }
-
   private double getGyroOmegaRadiansPerSecond() {
-    if (useSimOnboardGyro()) {
-      return simOnboardImu.getGyroRateZ();
-    }
     return pigeon.getCachedAngularVelocityZRadiansPerSecond();
   }
 
   public Rotation2d getRotation2d() {
-    if (useSimOnboardGyro()) {
-      return simOnboardImu.getRotation2d();
-    }
     return pigeon.getLatencyCompensatedRotation2d();
   }
 
