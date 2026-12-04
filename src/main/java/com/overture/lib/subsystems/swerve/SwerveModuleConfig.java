@@ -52,7 +52,7 @@ public class SwerveModuleConfig {
   public String ModuleName = "";
 
   /** CAN bus every device on this module lives on. */
-  public CANBus CanBus = new CANBus("");
+  public CANBus CanBus = null;
 
   /** Wheel diameter, in meters. */
   public double WheelDiameter = 0.1016;

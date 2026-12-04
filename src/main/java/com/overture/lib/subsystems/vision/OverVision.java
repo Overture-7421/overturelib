@@ -21,12 +21,11 @@ import edu.wpi.first.math.geometry.Pose3d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Transform2d;
 import edu.wpi.first.math.geometry.Transform3d;
-import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.math.util.Units;
 import edu.wpi.first.networktables.BooleanEntry;
 import edu.wpi.first.networktables.NetworkTableInstance;
-import edu.wpi.first.wpilibj.RobotState;
+import edu.wpi.first.wpilibj.DriverStation;
 import edu.wpi.first.wpilibj.Timer;
 import edu.wpi.first.wpilibj2.command.SubsystemBase;
 import java.util.ArrayList;
@@ -41,12 +40,6 @@ import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
-import org.photonvision.EstimatedRobotPose;
-import org.photonvision.PhotonCamera;
-import org.photonvision.PhotonPoseEstimator;
-import org.photonvision.PhotonPoseEstimator.PoseStrategy;
-import org.photonvision.targeting.PhotonPipelineResult;
-import org.photonvision.targeting.PhotonTrackedTarget;
 
 /**
  * Unified AprilTag vision subsystem managing an arbitrary list of Limelight and PhotonVision
@@ -238,13 +231,13 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
       new CameraSourceFactory() {
         @Override
         public LimelightSource createLimelight(String cameraName) {
-          return new HardwareLimelightSource(cameraName);
+          return null;
         }
 
         @Override
         public PhotonSource createPhoton(
             String cameraName, AprilTagFieldLayout tagLayout, Transform3d initialRobotToCamera) {
-          return new HardwarePhotonSource(cameraName, tagLayout, initialRobotToCamera);
+          return null;
         }
       };
 
@@ -269,14 +262,10 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     double trustScale;
     boolean enabled;
 
-    LimelightSource limelight;
-    PhotonSource photon;
-    Transform3d lastPushedTransform;
+    VisionCamera camera;
     boolean lastRobotEnabled;
-    int lastThrottle = -1;
     int yawErrorStreak;
     double lastWatchdogTimestampSeconds = Double.NaN;
-    double lastConsumedTimestampSeconds = Double.NaN;
 
     CameraSlot(int cameraId, CameraConfig cfg, Defaults defaults) {
       this.cameraId = cameraId;
@@ -369,7 +358,7 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
         cameras,
         kDefaultSourceFactory,
         kDefaultTelemetry,
-        RobotState::isEnabled,
+        DriverStation::isEnabled,
         throttleWhenDisabledEntry::get,
         Timer::getFPGATimestamp);
   }
@@ -412,12 +401,24 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
               "robotToCameraSupplier returned null for camera " + slot.name);
 
       if (slot.kind == CameraKind.LIMELIGHT) {
-        slot.limelight = sourceFactory.createLimelight(slot.name);
-        pushLimelightCameraPose(slot, initialTransform);
-        slot.limelight.setImuMode(1);
-        slot.limelight.setImuAssistAlpha(slot.imuAssistAlpha);
+        slot.camera =
+            new LimelightVisionCamera(
+                slot.name,
+                this.tagLayout,
+                slot.limelightMode,
+                slot.limelightYawLatencySeconds,
+                slot.imuAssistAlpha,
+                initialTransform,
+                false,
+                sourceFactory.createLimelight(slot.name));
       } else {
-        slot.photon = sourceFactory.createPhoton(slot.name, this.tagLayout, initialTransform);
+        slot.camera =
+            new PhotonVisionCamera(
+                slot.name,
+                this.tagLayout,
+                slot.singleTagStrategy,
+                initialTransform,
+                sourceFactory.createPhoton(slot.name, this.tagLayout, initialTransform));
       }
 
       cameraSlots.add(slot);
@@ -485,13 +486,6 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
   private static Transform2d toPlanarTransform(Transform3d transform3d) {
     return new Transform2d(
         transform3d.getX(), transform3d.getY(), transform3d.getRotation().toRotation2d());
-  }
-
-  private static void pushLimelightCameraPose(CameraSlot slot, Transform3d transform) {
-    double[] llPose = toLimelightRobotSpacePose(transform);
-    slot.limelight.setCameraPoseRobotSpace(
-        llPose[0], llPose[1], llPose[2], llPose[3], llPose[4], llPose[5]);
-    slot.lastPushedTransform = transform;
   }
 
   /**
@@ -603,11 +597,7 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
       if (!slot.enabled) {
         continue;
       }
-      if (slot.kind == CameraKind.LIMELIGHT) {
-        pollLimelightCamera(slot, now, robotEnabled, throttleDisabled);
-      } else {
-        pollPhotonCamera(slot, now);
-      }
+      pollCamera(slot, now, robotEnabled, throttleDisabled);
     }
 
     if (pendingMeasurements.size() > 1) {
@@ -623,66 +613,53 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     }
   }
 
-  private void pollLimelightCamera(
+  private void pollCamera(
       CameraSlot slot, double now, boolean robotEnabled, boolean throttleDisabled) {
     Transform3d robotToCamera =
         Objects.requireNonNull(
             slot.robotToCameraSupplier.get(),
             "robotToCameraSupplier returned null for camera " + slot.name);
-    if (!robotToCamera.equals(slot.lastPushedTransform)) {
-      pushLimelightCameraPose(slot, robotToCamera);
-    }
-
     if (robotEnabled != slot.lastRobotEnabled) {
-      slot.limelight.setImuMode(robotEnabled ? 4 : 1);
-      slot.limelight.setImuAssistAlpha(slot.imuAssistAlpha);
       slot.lastRobotEnabled = robotEnabled;
       slot.yawErrorStreak = 0;
     }
 
-    int wantedThrottle = throttleDisabled ? kDisabledThrottleFrames : 0;
-    if (wantedThrottle != slot.lastThrottle) {
-      slot.limelight.setThrottle(wantedThrottle);
-      slot.lastThrottle = wantedThrottle;
+    VisionCamera.Context ctx =
+        new VisionCamera.Context(
+            now, robotEnabled, throttleDisabled, chassis.getEstimatedPose(), robotToCamera);
+    VisionCamera.PollResult result = slot.camera.poll(ctx);
+
+    if (result.watchdog() != null && runMegaTag1YawWatchdog(slot, result.watchdog(), now)) {
+      return;
+    }
+    if (result.clearTargetPoses()) {
+      telemetry.logTargetPoses(slot.targetPosesLogPath, kEmptyPoses3d);
     }
 
-    double robotYawDeg = chassis.getEstimatedPose().getRotation().getDegrees();
-    slot.limelight.setRobotOrientation(robotYawDeg);
-
-    if (slot.limelightMode == LimelightMode.MEGA_TAG_2 && robotEnabled) {
-      LimelightFrame mt1 = slot.limelight.getMegaTag1();
-      if (runMegaTag1YawWatchdog(slot, mt1, now)) {
-        return;
-      }
-
-      LimelightFrame mt2 = slot.limelight.getMegaTag2();
-      if (mt2 == null || mt2.tagCount() <= 0) {
-        telemetry.logTargetPoses(slot.targetPosesLogPath, kEmptyPoses3d);
-        return;
-      }
-      if (mt2.timestampSeconds() <= 0.0
-          || Double.compare(mt2.timestampSeconds(), slot.lastConsumedTimestampSeconds) == 0) {
-        return;
-      }
-      slot.lastConsumedTimestampSeconds = mt2.timestampSeconds();
-      enqueueLimelightFrame(slot, mt2, robotToCamera, false, slot.limelightYawLatencySeconds);
-    } else {
-      LimelightFrame mt1 = slot.limelight.getMegaTag1();
-      if (mt1 == null || mt1.tagCount() <= 0) {
-        telemetry.logTargetPoses(slot.targetPosesLogPath, kEmptyPoses3d);
-        return;
-      }
-      if (mt1.timestampSeconds() <= 0.0
-          || Double.compare(mt1.timestampSeconds(), slot.lastConsumedTimestampSeconds) == 0) {
-        return;
-      }
-      slot.lastConsumedTimestampSeconds = mt1.timestampSeconds();
-      boolean trustHeading = mt1.tagCount() >= 2;
-      enqueueLimelightFrame(slot, mt1, robotToCamera, trustHeading, 0.0);
+    Transform2d planarTransform = toPlanarTransform(robotToCamera);
+    List<VisionCamera.Observation> observations = result.observations();
+    for (int i = 0; i < observations.size(); i++) {
+      VisionCamera.Observation obs = observations.get(i);
+      telemetry.logTargetPoses(slot.targetPosesLogPath, obs.targetPoses());
+      VisionMeasurement meas =
+          new VisionMeasurement(
+              obs.pose(),
+              obs.timestampSeconds(),
+              slot.cameraId,
+              planarTransform,
+              obs.tagCount(),
+              obs.avgTagDistMeters(),
+              obs.ambiguity(),
+              obs.targetCentroid(),
+              obs.headingTrusted(),
+              obs.yawLatencySeconds(),
+              slot.trustScale);
+      pendingMeasurements.add(new PendingMeasurement(meas, slot.poseLogPath));
     }
   }
 
-  private boolean runMegaTag1YawWatchdog(CameraSlot slot, LimelightFrame mt1, double now) {
+  private boolean runMegaTag1YawWatchdog(
+      CameraSlot slot, VisionCamera.WatchdogReading mt1, double now) {
     ChassisSpeeds speeds = chassis.getCurrentSpeeds();
     double speedMag = Math.hypot(speeds.vxMetersPerSecond, speeds.vyMetersPerSecond);
 
@@ -720,7 +697,7 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
       if (++slot.yawErrorStreak >= slot.yawCorrectionMinStreak) {
         Rotation2d correctedNow = mt1.pose().getRotation().plus(rotationSinceSample);
         chassis.resetHeading(correctedNow.getDegrees());
-        resetPhotonHeadingBuffers(now, correctedNow);
+        resetCameraHeadingBuffers(now, correctedNow);
         slot.yawErrorStreak = 0;
         return true;
       }
@@ -730,141 +707,9 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     return false;
   }
 
-  private void resetPhotonHeadingBuffers(double timestampSeconds, Rotation2d heading) {
+  private void resetCameraHeadingBuffers(double timestampSeconds, Rotation2d heading) {
     for (int i = 0; i < cameraSlots.size(); i++) {
-      CameraSlot other = cameraSlots.get(i);
-      if (other.photon != null) {
-        other.photon.resetHeadingData(timestampSeconds, heading);
-      }
-    }
-  }
-
-  private void enqueueLimelightFrame(
-      CameraSlot slot,
-      LimelightFrame frame,
-      Transform3d robotToCamera,
-      boolean headingTrusted,
-      double yawLatencySeconds) {
-    RawTagObservation[] fids = frame.fiducials();
-    double sumX = 0.0;
-    double sumY = 0.0;
-    int knownTags = 0;
-    double ambiguitySum = 0.0;
-    int ambiguityCount = 0;
-
-    List<Pose3d> tagPoses3d =
-        (fids != null && fids.length > 0) ? new ArrayList<>(fids.length) : List.of();
-    if (fids != null) {
-      for (RawTagObservation fid : fids) {
-        Optional<Pose3d> tagPoseOpt = tagLayout.getTagPose(fid.id());
-        if (tagPoseOpt.isPresent()) {
-          Pose3d tagPose = tagPoseOpt.get();
-          tagPoses3d.add(tagPose);
-          sumX += tagPose.getX();
-          sumY += tagPose.getY();
-          knownTags++;
-        }
-        if (Double.isFinite(fid.ambiguity()) && fid.ambiguity() >= 0.0) {
-          ambiguitySum += fid.ambiguity();
-          ambiguityCount++;
-        }
-      }
-    }
-
-    telemetry.logTargetPoses(
-        slot.targetPosesLogPath,
-        tagPoses3d.isEmpty() ? kEmptyPoses3d : tagPoses3d.toArray(Pose3d[]::new));
-
-    Translation2d centroid =
-        knownTags > 0 ? new Translation2d(sumX / knownTags, sumY / knownTags) : null;
-    double ambiguity = ambiguityCount > 0 ? ambiguitySum / ambiguityCount : 0.0;
-
-    VisionMeasurement meas =
-        new VisionMeasurement(
-            frame.pose(),
-            frame.timestampSeconds(),
-            slot.cameraId,
-            toPlanarTransform(robotToCamera),
-            frame.tagCount(),
-            frame.avgTagDistMeters(),
-            ambiguity,
-            centroid,
-            headingTrusted,
-            yawLatencySeconds,
-            slot.trustScale);
-    pendingMeasurements.add(new PendingMeasurement(meas, slot.poseLogPath));
-  }
-
-  private void pollPhotonCamera(CameraSlot slot, double now) {
-    Transform3d robotToCamera =
-        Objects.requireNonNull(
-            slot.robotToCameraSupplier.get(),
-            "robotToCameraSupplier returned null for camera " + slot.name);
-    slot.photon.setRobotToCameraTransform(robotToCamera);
-    slot.photon.addHeadingData(now, chassis.getEstimatedPose().getRotation());
-
-    List<PhotonSolvedFrame> frames = slot.photon.pollUnreadFrames(slot.singleTagStrategy);
-    for (int i = 0; i < frames.size(); i++) {
-      PhotonSolvedFrame solved = frames.get(i);
-      if (solved.estimatedPose() == null) {
-        telemetry.logTargetPoses(slot.targetPosesLogPath, kEmptyPoses3d);
-        continue;
-      }
-
-      Pose2d pose2d = solved.estimatedPose().toPose2d();
-      List<PhotonTargetObservation> targets = solved.allTargets();
-      int numTags = 0;
-      double avgDist = 0.0;
-      double sumX = 0.0;
-      double sumY = 0.0;
-      double maxAmbiguity = 0.0;
-      List<Pose3d> targetPoses = new ArrayList<>(targets.size());
-      Pose3d currentRobot3d = new Pose3d(chassis.getEstimatedPose());
-
-      for (int t = 0; t < targets.size(); t++) {
-        PhotonTargetObservation tgt = targets.get(t);
-        targetPoses.add(
-            currentRobot3d.transformBy(robotToCamera).transformBy(tgt.bestCameraToTarget()));
-        if (Double.isFinite(tgt.poseAmbiguity()) && tgt.poseAmbiguity() > maxAmbiguity) {
-          maxAmbiguity = tgt.poseAmbiguity();
-        }
-        Optional<Pose3d> tagPoseOpt = tagLayout.getTagPose(tgt.fiducialId());
-        if (tagPoseOpt.isPresent()) {
-          Pose3d tagPose = tagPoseOpt.get();
-          numTags++;
-          avgDist += tagPose.toPose2d().getTranslation().getDistance(pose2d.getTranslation());
-          sumX += tagPose.getX();
-          sumY += tagPose.getY();
-        }
-      }
-
-      telemetry.logTargetPoses(
-          slot.targetPosesLogPath,
-          targetPoses.isEmpty() ? kEmptyPoses3d : targetPoses.toArray(Pose3d[]::new));
-
-      if (numTags <= 0) {
-        continue;
-      }
-      avgDist /= numTags;
-      Translation2d centroid = new Translation2d(sumX / numTags, sumY / numTags);
-      boolean headingTrusted = solved.isMultiTagCoproc() && numTags >= 2;
-      double ambiguity = (solved.isMultiTagCoproc() || solved.isTrigSolve()) ? 0.0 : maxAmbiguity;
-      double yawLag = solved.isTrigSolve() ? kPhotonTrigSolveYawLatencySeconds : 0.0;
-
-      VisionMeasurement meas =
-          new VisionMeasurement(
-              pose2d,
-              solved.timestampSeconds(),
-              slot.cameraId,
-              toPlanarTransform(robotToCamera),
-              numTags,
-              avgDist,
-              ambiguity,
-              centroid,
-              headingTrusted,
-              yawLag,
-              slot.trustScale);
-      pendingMeasurements.add(new PendingMeasurement(meas, slot.poseLogPath));
+      cameraSlots.get(i).camera.resetHeadingData(timestampSeconds, heading);
     }
   }
 
@@ -915,140 +760,5 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
   @Override
   public void close() {
     TunableRegistry.remove(this);
-  }
-
-  /* ------------------------------ Production hardware adapters ------------------------------ */
-
-  private static final class HardwareLimelightSource implements LimelightSource {
-    private static final RawTagObservation[] kEmptyFiducials = new RawTagObservation[0];
-    private final String cameraName;
-
-    HardwareLimelightSource(String cameraName) {
-      this.cameraName = cameraName;
-    }
-
-    @Override
-    public void setCameraPoseRobotSpace(
-        double forward,
-        double sideRight,
-        double up,
-        double rollDeg,
-        double pitchDeg,
-        double yawDeg) {
-      LimelightHelpers.setCameraPose_RobotSpace(
-          cameraName, forward, sideRight, up, rollDeg, pitchDeg, yawDeg);
-    }
-
-    @Override
-    public void setImuMode(int mode) {
-      LimelightHelpers.SetIMUMode(cameraName, mode);
-    }
-
-    @Override
-    public void setImuAssistAlpha(double alpha) {
-      LimelightHelpers.SetIMUAssistAlpha(cameraName, alpha);
-    }
-
-    @Override
-    public void setThrottle(int throttle) {
-      LimelightHelpers.SetThrottle(cameraName, throttle);
-    }
-
-    @Override
-    public void setRobotOrientation(double yawDegrees) {
-      LimelightHelpers.SetRobotOrientation(cameraName, yawDegrees, 0.0, 0.0, 0.0, 0.0, 0.0);
-    }
-
-    @Override
-    public LimelightFrame getMegaTag1() {
-      return convert(LimelightHelpers.getBotPoseEstimate_wpiBlue(cameraName));
-    }
-
-    @Override
-    public LimelightFrame getMegaTag2() {
-      return convert(LimelightHelpers.getBotPoseEstimate_wpiBlue_MegaTag2(cameraName));
-    }
-
-    private static LimelightFrame convert(LimelightHelpers.PoseEstimate est) {
-      if (est == null || est.pose == null) {
-        return null;
-      }
-      RawTagObservation[] obs;
-      if (est.rawFiducials == null || est.rawFiducials.length == 0) {
-        obs = kEmptyFiducials;
-      } else {
-        obs = new RawTagObservation[est.rawFiducials.length];
-        for (int i = 0; i < est.rawFiducials.length; i++) {
-          LimelightHelpers.RawFiducial rf = est.rawFiducials[i];
-          obs[i] = new RawTagObservation(rf.id, rf.distToCamera, rf.ambiguity);
-        }
-      }
-      return new LimelightFrame(est.pose, est.timestampSeconds, est.tagCount, est.avgTagDist, obs);
-    }
-  }
-
-  private static final class HardwarePhotonSource implements PhotonSource {
-    private final PhotonCamera camera;
-    private final PhotonPoseEstimator poseEstimator;
-
-    HardwarePhotonSource(
-        String cameraName, AprilTagFieldLayout tagLayout, Transform3d initialRobotToCamera) {
-      this.camera = new PhotonCamera(cameraName);
-      this.poseEstimator = new PhotonPoseEstimator(tagLayout, initialRobotToCamera);
-    }
-
-    @Override
-    public void setRobotToCameraTransform(Transform3d robotToCamera) {
-      poseEstimator.setRobotToCameraTransform(robotToCamera);
-    }
-
-    @Override
-    public void addHeadingData(double timestampSeconds, Rotation2d heading) {
-      poseEstimator.addHeadingData(timestampSeconds, heading);
-    }
-
-    @Override
-    public void resetHeadingData(double timestampSeconds, Rotation2d heading) {
-      poseEstimator.resetHeadingData(timestampSeconds, heading);
-    }
-
-    @Override
-    public List<PhotonSolvedFrame> pollUnreadFrames(SingleTagStrategy singleTagStrategy) {
-      List<PhotonPipelineResult> unread = camera.getAllUnreadResults();
-      if (unread.isEmpty()) {
-        return List.of();
-      }
-      List<PhotonSolvedFrame> out = new ArrayList<>(unread.size());
-      for (PhotonPipelineResult result : unread) {
-        Optional<EstimatedRobotPose> visionEst = poseEstimator.estimateCoprocMultiTagPose(result);
-        if (visionEst.isEmpty()) {
-          visionEst =
-              singleTagStrategy == SingleTagStrategy.TRIG_SOLVE
-                  ? poseEstimator.estimatePnpDistanceTrigSolvePose(result)
-                  : poseEstimator.estimateLowestAmbiguityPose(result);
-        }
-        if (visionEst.isEmpty()) {
-          out.add(
-              new PhotonSolvedFrame(null, result.getTimestampSeconds(), false, false, List.of()));
-          continue;
-        }
-        EstimatedRobotPose solved = visionEst.get();
-        List<PhotonTrackedTarget> rawTargets = result.getTargets();
-        List<PhotonTargetObservation> targets = new ArrayList<>(rawTargets.size());
-        for (PhotonTrackedTarget t : rawTargets) {
-          targets.add(
-              new PhotonTargetObservation(
-                  t.getFiducialId(), t.getBestCameraToTarget(), t.getPoseAmbiguity()));
-        }
-        out.add(
-            new PhotonSolvedFrame(
-                solved.estimatedPose,
-                solved.timestampSeconds,
-                solved.strategy == PoseStrategy.MULTI_TAG_PNP_ON_COPROCESSOR,
-                solved.strategy == PoseStrategy.PNP_DISTANCE_TRIG_SOLVE,
-                targets));
-      }
-      return out;
-    }
   }
 }
