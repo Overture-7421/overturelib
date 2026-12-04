@@ -8,6 +8,7 @@ import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.configs.CurrentLimitsConfigs;
 import com.ctre.phoenix6.configs.MotorOutputConfigs;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.configs.TorqueCurrentConfigs;
 import com.ctre.phoenix6.configs.VoltageConfigs;
 import com.ctre.phoenix6.signals.InvertedValue;
 import com.ctre.phoenix6.signals.NeutralModeValue;
@@ -138,6 +139,11 @@ public class SwerveModuleConfig {
                 .withSupplyCurrentLimit(70.0)
                 .withSupplyCurrentLowerLimit(40)
                 .withSupplyCurrentLowerTime(0.5))
+        .withTorqueCurrent(
+            new TorqueCurrentConfigs()
+                .withPeakForwardTorqueCurrent(120.0)
+                .withPeakReverseTorqueCurrent(-120.0)
+                .withTorqueNeutralDeadband(1.0))
         .withVoltage(
             new VoltageConfigs().withPeakForwardVoltage(12.0).withPeakReverseVoltage(-12.0))
         .withMotorOutput(

@@ -8,11 +8,11 @@ import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.controls.PositionVoltage;
-import com.ctre.phoenix6.controls.TorqueCurrentFOC;
 import com.ctre.phoenix6.controls.VelocityTorqueCurrentFOC;
 import com.ctre.phoenix6.controls.VelocityVoltage;
 import com.ctre.phoenix6.controls.VoltageOut;
 import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
+import com.ctre.phoenix6.signals.StaticFeedforwardSignValue;
 import com.overture.lib.motorcontrollers.OverTalonFX;
 import com.overture.lib.sensors.OverCANCoder;
 import com.overture.lib.subsystems.swerve.SwerveModuleConfig.DriveControlMode;
@@ -59,7 +59,6 @@ public class SwerveModule {
   private final VelocityVoltage driveVelocityVoltage = new VelocityVoltage(0);
   private final VelocityTorqueCurrentFOC driveVelocityTorqueCurrent =
       new VelocityTorqueCurrentFOC(0);
-  private final TorqueCurrentFOC driveTorqueCurrent = new TorqueCurrentFOC(0);
   private final VoltageOut driveVoltageOut = new VoltageOut(0);
   private final VoltageOut turnVoltageOut = new VoltageOut(0);
 
@@ -73,6 +72,14 @@ public class SwerveModule {
         this.config.driveControlMode == DriveControlMode.VELOCITY_TORQUE_CURRENT_FOC
             || (this.config.driveControlMode == DriveControlMode.PREFER_TORQUE_CURRENT_FOC
                 && this.config.useFOCDrive);
+    if (this.useTorqueCurrentControl
+        && this.config.DriveMotorConfig.Slot1.kP == 0.0
+        && this.config.DriveMotorConfig.Slot1.kS == 0.0) {
+      this.config.DriveMotorConfig.Slot1.withKP(14.0)
+          .withKV(0.35)
+          .withKS(1.5)
+          .withStaticFeedforwardSign(StaticFeedforwardSignValue.UseVelocitySign);
+    }
 
     this.config.TurnMotorConfig.ClosedLoopGeneral.withContinuousWrap(true);
     this.config.TurnMotorConfig.Feedback.withFeedbackRemoteSensorID(
@@ -173,50 +180,9 @@ public class SwerveModule {
   }
 
   /**
-   * Commands the module with direct grip- and battery-clamped {@link TorqueCurrentFOC} stator
-   * current, analytical azimuth velocity feedforward, and an anti-overspeed duty-cycle ceiling (so
-   * bump-lifted wheels cannot run away).
-   */
-  public void setDirectTorqueCurrentState(
-      SwerveModuleVelocity conditionedTarget,
-      double azimuthVelocityRadPerSec,
-      double statorCurrentAmps,
-      double maxAbsDutyCycle,
-      boolean brakeOverride) {
-    targetState = conditionedTarget;
-
-    double azimuthVelRps = azimuthVelocityRadPerSec / (2.0 * Math.PI);
-    double azimuthErrorDeg =
-        Math.abs(conditionedTarget.angle.minus(latestState.angle).getDegrees());
-    if (azimuthErrorDeg <= config.TurnDeadbandDegrees
-        && Math.abs(conditionedTarget.velocity) < 0.05
-        && Math.abs(azimuthVelRps) < 0.02) {
-      turnMotor.setControl(turnVoltageOut.withOutput(0.0));
-    } else {
-      turnMotor.setControl(
-          turnVoltage
-              .withPosition(conditionedTarget.angle.getRotations())
-              .withVelocity(azimuthVelRps)
-              .withEnableFOC(config.useFOCTurn)
-              .withSlot(0));
-    }
-
-    if ((brakeOverride && Math.abs(conditionedTarget.velocity) < 0.02)
-        || (Math.abs(conditionedTarget.velocity) < 0.03 && Math.abs(latestState.velocity) < 0.08)) {
-      driveMotor.setControl(
-          driveVelocityTorqueCurrent.withVelocity(0.0).withFeedForward(0.0).withSlot(1));
-    } else {
-      driveMotor.setControl(
-          driveTorqueCurrent
-              .withOutput(statorCurrentAmps)
-              .withMaxAbsDutyCycle(Math.clamp(maxAbsDutyCycle, 0.25, 1.0))
-              .withOverrideCoastDurNeutral(false));
-    }
-  }
-
-  /**
-   * Commands the module with physics-derived velocity, acceleration, voltage, and torque-current
-   * feedforward.
+   * Commands the module with 1000 Hz onboard TalonFX velocity control ({@link
+   * VelocityTorqueCurrentFOC} or {@link VelocityVoltage}), grip- and battery-clamped feedforward,
+   * and passive {@code 0 V} neutral brake at standstill so motors never hunt inside gear lash.
    */
   public void setState(
       SwerveModuleVelocity state,
@@ -225,9 +191,13 @@ public class SwerveModule {
       double feedforwardStatorAmps,
       double feedforwardVolts,
       boolean brakeOverride) {
-    SwerveModuleVelocity cmd = conditionTargetState(state);
+    SwerveModuleVelocity cmd = new SwerveModuleVelocity(state.velocity, state.angle);
+    cmd = cmd.optimize(latestState.angle);
+    double cosErr = Math.max(0.0, cmd.angle.minus(latestState.angle).getCos());
+    double cosScale = cosErr * cosErr * cosErr;
+    cmd.velocity *= cosScale;
     boolean flipped = wasAngleFlipped(state.angle, cmd.angle);
-    double sign = flipped ? -1.0 : 1.0;
+    double signedScale = (flipped ? -1.0 : 1.0) * cosScale;
     targetState = cmd;
 
     double azimuthVelRps = azimuthVelocityRadPerSec / (2.0 * Math.PI);
@@ -245,21 +215,34 @@ public class SwerveModule {
               .withSlot(0));
     }
 
+    double effFfAmps = signedScale * feedforwardStatorAmps;
+    boolean idleAtRest =
+        Math.abs(cmd.velocity) < 0.03
+            && Math.abs(latestState.velocity) < 0.06
+            && Math.abs(effFfAmps) < 2.0;
+    if (idleAtRest) {
+      driveMotor.setControl(driveVoltageOut.withOutput(0.0).withOverrideBrakeDurNeutral(true));
+      return;
+    }
+
     double wheelRps = cmd.velocity / wheelCircumferenceMeters;
     if (useTorqueCurrentControl) {
       driveMotor.setControl(
           driveVelocityTorqueCurrent
               .withVelocity(wheelRps)
-              .withFeedForward(sign * feedforwardStatorAmps)
+              .withFeedForward(effFfAmps)
               .withOverrideCoastDurNeutral(false)
               .withSlot(1));
     } else {
-      double wheelAccelRps2 = (sign * feedforwardAccelMps2) / wheelCircumferenceMeters;
+      double wheelAccelRps2 =
+          config.DriveMotorConfig.Slot0.kA > 0.0
+              ? (signedScale * feedforwardAccelMps2) / wheelCircumferenceMeters
+              : 0.0;
       driveMotor.setControl(
           driveVelocityVoltage
               .withVelocity(wheelRps)
               .withAcceleration(wheelAccelRps2)
-              .withFeedForward(sign * feedforwardVolts)
+              .withFeedForward(signedScale * feedforwardVolts)
               .withEnableFOC(config.useFOCDrive)
               .withOverrideBrakeDurNeutral(brakeOverride)
               .withSlot(0));

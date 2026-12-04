@@ -47,7 +47,7 @@ class SwerveChassisOrchestrationTest {
       new SwerveModuleVelocity()
     };
     final double[] lastTorqueAmps = new double[4];
-    int directTorqueCalls = 0;
+    int velocityStateCalls = 0;
     Rotation2d yaw = Rotation2d.ZERO;
     double gyroOmega = 0.0;
     Translation2d linearAccel = new Translation2d(0.0, 0.0);
@@ -69,29 +69,6 @@ class SwerveChassisOrchestrationTest {
     }
 
     @Override
-    public boolean isUsingTorqueCurrentControl() {
-      return true;
-    }
-
-    @Override
-    public SwerveModuleVelocity conditionTargetState(int index, SwerveModuleVelocity raw) {
-      return new SwerveModuleVelocity(raw.velocity, raw.angle);
-    }
-
-    @Override
-    public void setDirectTorqueCurrentState(
-        int index,
-        SwerveModuleVelocity conditioned,
-        double azimuthVelocityRadPerSec,
-        double torqueCurrentA,
-        double maxAbsDutyCycle,
-        boolean forceAngle) {
-      lastCommanded[index] = conditioned;
-      lastTorqueAmps[index] = torqueCurrentA;
-      directTorqueCalls++;
-    }
-
-    @Override
     public void setVelocityState(
         int index,
         SwerveModuleVelocity target,
@@ -101,6 +78,8 @@ class SwerveChassisOrchestrationTest {
         double ffVolts,
         boolean forceAngle) {
       lastCommanded[index] = target;
+      lastTorqueAmps[index] = ffAmps;
+      velocityStateCalls++;
     }
 
     @Override
@@ -176,30 +155,43 @@ class SwerveChassisOrchestrationTest {
     SwerveChassisConfig cfg = buildConfig();
     assertEquals(7.03, cfg.frontLeft.DriveGearRatio, 1e-9);
     assertEquals(120.0, cfg.frontRight.DriveMotorConfig.CurrentLimits.StatorCurrentLimit, 1e-9);
+    assertTrue(
+        cfg.frontLeft.DriveMotorConfig.Slot1.kP >= 12.0
+            && cfg.frontLeft.DriveMotorConfig.Slot1.kP <= 18.0,
+        "Expected backlash-stable Slot1.kP in [12, 18] A/wheel_rps, got "
+            + cfg.frontLeft.DriveMotorConfig.Slot1.kP);
+    assertEquals(1.0, cfg.frontLeft.DriveMotorConfig.TorqueCurrent.TorqueNeutralDeadband, 1e-9);
 
     FakeDrivetrainIO io = new FakeDrivetrainIO();
     double[] clock = {1.0};
     AtomicBoolean enabled = new AtomicBoolean(true);
 
     try (SwerveChassis chassis = new SwerveChassis(cfg, io, () -> clock[0], enabled::get)) {
+      clock[0] += 0.02;
+      OvertureLoop.run();
+      assertEquals(4, io.velocityStateCalls);
+      assertEquals(0.0, io.lastCommanded[0].velocity, 1e-9);
+      assertEquals(0.0, io.lastTorqueAmps[0], 1e-9);
+
       Command drive =
           chassis.run(() -> chassis.setTargetSpeeds(new ChassisVelocities(2.0, 0.0, 0.0)));
       Command slow = chassis.scaleSpeed(0.5);
       CommandScheduler.getInstance().schedule(drive);
       CommandScheduler.getInstance().schedule(slow);
 
-      // Tick 1: OvertureLoop.run() runs periodic() -> drive + slow -> auto-flush on the SAME tick!
+      // Tick 2: OvertureLoop.run() runs periodic() -> drive + slow -> auto-flush on the SAME tick!
       clock[0] += 0.02;
       OvertureLoop.run();
-      assertEquals(4, io.directTorqueCalls, "Expected all 4 modules flushed on same tick");
+      assertEquals(8, io.velocityStateCalls, "Expected all 4 modules flushed on same tick");
       double slowedVel = io.lastCommanded[0].velocity;
       assertTrue(slowedVel > 0.0, "Expected forward wheel command, got " + slowedVel);
+      assertTrue(io.lastTorqueAmps[0] > 0.0, "Expected positive grip-clamped ffAmps");
 
       // Cancel slowMode: next tick must automatically expire the modifier and accelerate harder.
       slow.cancel();
       clock[0] += 0.02;
       OvertureLoop.run();
-      assertEquals(8, io.directTorqueCalls);
+      assertEquals(12, io.velocityStateCalls);
       assertTrue(
           io.lastCommanded[0].velocity > slowedVel,
           "Expected full speed command after slowMode expired: "

@@ -43,22 +43,10 @@ interface DrivetrainIO {
   /** Refreshes all hardware inputs in a single batched pass and populates {@code out}. */
   void readInputs(Inputs out);
 
-  /** Returns whether the drive motors use direct grip-clamped torque-current control. */
-  boolean isUsingTorqueCurrentControl();
-
-  /** Optimizes and cosine-scales a raw setpoint velocity against module {@code index}'s azimuth. */
-  SwerveModuleVelocity conditionTargetState(int index, SwerveModuleVelocity raw);
-
-  /** Commands module {@code index} with direct grip-clamped torque current and azimuth steering. */
-  void setDirectTorqueCurrentState(
-      int index,
-      SwerveModuleVelocity conditioned,
-      double azimuthVelocityRadPerSec,
-      double torqueCurrentA,
-      double maxAbsDutyCycle,
-      boolean forceAngle);
-
-  /** Commands module {@code index} with closed-loop wheel velocity and azimuth steering. */
+  /**
+   * Commands module {@code index} with 1000 Hz onboard TalonFX velocity control and grip- /
+   * battery-clamped feedforward.
+   */
   void setVelocityState(
       int index,
       SwerveModuleVelocity target,
@@ -91,9 +79,4 @@ interface DrivetrainIO {
 
   /** Updates hardware connection alerts for IMU and all four modules. */
   void updateConnectionAlerts();
-
-  /** Returns whether optimizing {@code raw} to {@code conditioned} flipped the wheel direction. */
-  static boolean wasAngleFlipped(Rotation2d raw, Rotation2d conditioned) {
-    return Math.abs(raw.minus(conditioned).getRadians()) > (Math.PI * 0.5);
-  }
 }
