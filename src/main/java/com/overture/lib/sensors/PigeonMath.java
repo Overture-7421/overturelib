@@ -76,4 +76,41 @@ public final class PigeonMath {
             subtractGravityMetersPerSecondSquared(accelZGs, gravityZGs));
     return pigeonLinear.rotateBy(mountPoseToRobotRotation(mountPose));
   }
+
+  /**
+   * Returns the HAL {@link edu.wpi.first.hal.SimDevice} name used in simulation to receive
+   * chassis-frame proper acceleration ({@code accelX}, {@code accelY}, {@code accelZ} in {@code
+   * m/s^2}) on the same mapped {@code phoenix6/pigeon2} device.
+   *
+   * @param deviceId CAN id of the Pigeon 2
+   * @return companion HAL SimDevice name
+   */
+  public static String simAccelDeviceName(int deviceId) {
+    return "CANGyro:Pigeon 2 (v6)[" + deviceId + "]/Accel";
+  }
+
+  /**
+   * Subtracts 3D gravity from chassis-frame proper acceleration (in {@code m/s^2}) using robot roll
+   * and pitch (in radians). Returns {@code (NaN, NaN, NaN)} if the proper-acceleration magnitude is
+   * below {@code 1 m/s^2} (indicating an unpopulated simulator channel).
+   *
+   * @param axMps2 chassis-frame proper X acceleration in {@code m/s^2}
+   * @param ayMps2 chassis-frame proper Y acceleration in {@code m/s^2}
+   * @param azMps2 chassis-frame proper Z acceleration in {@code m/s^2}
+   * @param rollRad robot roll angle in radians
+   * @param pitchRad robot pitch angle in radians
+   * @return gravity-compensated chassis-frame linear acceleration in {@code m/s^2}
+   */
+  public static Translation3d subtractChassisGravity(
+      double axMps2, double ayMps2, double azMps2, double rollRad, double pitchRad) {
+    double normSq = axMps2 * axMps2 + ayMps2 * ayMps2 + azMps2 * azMps2;
+    if (!Double.isFinite(normSq) || normSq < 1.0) {
+      return new Translation3d(Double.NaN, Double.NaN, Double.NaN);
+    }
+    double g = kStandardGravityMetersPerSecondSquared;
+    double gx = -g * Math.sin(pitchRad);
+    double gy = g * Math.cos(pitchRad) * Math.sin(rollRad);
+    double gz = g * Math.cos(pitchRad) * Math.cos(rollRad);
+    return new Translation3d(axMps2 - gx, ayMps2 - gy, azMps2 - gz);
+  }
 }
