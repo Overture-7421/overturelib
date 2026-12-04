@@ -66,6 +66,44 @@ class OnlineEstimatorsTest {
   }
 
   @Test
+  void gripEstimatorAdaptsDownQuicklyAndComputesSmoothedPersistedMu() {
+    ChassisProfile p = profile();
+    GripEstimator est = new GripEstimator(p);
+    double[] loads = {167.0, 167.0, 167.0, 167.0};
+
+    // Too little driving (< 20 m) must not overwrite persisted mu.
+    SwerveModuleVelocity[] slipStates = {
+      new SwerveModuleVelocity(3.2, Rotation2d.ZERO),
+      new SwerveModuleVelocity(2.0, Rotation2d.ZERO),
+      new SwerveModuleVelocity(2.0, Rotation2d.ZERO),
+      new SwerveModuleVelocity(2.0, Rotation2d.ZERO)
+    };
+    double[] slipCurrents = {40.0, 40.0, 40.0, 40.0};
+    for (int i = 0; i < 15; i++) {
+      est.update(slipStates, slipCurrents, loads, 0.0, 6.0, 0.02);
+    }
+    assertTrue(
+        est.getEstimatedMu() < 0.85,
+        "Expected fast downward adaptation within 0.3s of confirmed slip, got "
+            + est.getEstimatedMu());
+    assertTrue(Double.isNaN(est.finishSessionAndComputePersistedMu(1.10)));
+
+    // Drive > 20 m on slick carpet -> persisted mu blends 50/50 with previous saved value.
+    for (int i = 0; i < 600; i++) {
+      est.update(slipStates, slipCurrents, loads, 0.0, 6.0, 0.02);
+    }
+    double saved = est.finishSessionAndComputePersistedMu(1.10);
+    assertTrue(Double.isFinite(saved) && saved < 0.92 && saved >= 0.65, "Saved mu=" + saved);
+
+    // Boot-time seed & reset behavior.
+    GripEstimator rebooted = new GripEstimator(p);
+    rebooted.setEstimatedMu(saved);
+    assertTrue(Math.abs(rebooted.getEstimatedMu() - saved) < 1e-9);
+    rebooted.resetEstimatedMu();
+    assertTrue(Math.abs(rebooted.getEstimatedMu() - p.defaultCoF()) < 1e-9);
+  }
+
+  @Test
   void batteryBudgetIdentifiesResistanceUnderBackgroundLoadAndPreventsSag() {
     BatteryBudget budget = new BatteryBudget(10.2, 40.0, 160.0);
     double trueR = 0.015;

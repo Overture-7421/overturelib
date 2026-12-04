@@ -37,6 +37,7 @@ import org.wpilib.command2.Command;
 import org.wpilib.command2.Commands;
 import org.wpilib.command2.SubsystemBase;
 import org.wpilib.command2.sysid.SysIdRoutine;
+import org.wpilib.driverstation.RobotState;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
@@ -44,8 +45,13 @@ import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
+import org.wpilib.preferences.Preferences;
 import org.wpilib.system.RobotController;
 import org.wpilib.system.Timer;
+import org.wpilib.tunable.ComplexTunable;
+import org.wpilib.tunable.TunableConfig;
+import org.wpilib.tunable.TunableOption;
+import org.wpilib.tunable.TunableTable;
 import org.wpilib.tunable.Tunables;
 
 /**
@@ -125,6 +131,8 @@ public class SwerveChassis extends SubsystemBase {
   private double filteredAccelY = 0.0;
 
   private static final double kFieldSkewLeadSeconds = 0.015;
+  private static final String kPersistedGripKey = "OvertureLib/Swerve/EstimatedMu";
+  private boolean wasEnabled = false;
 
   private final SysIdRoutine sysIdRoutine;
 
@@ -174,6 +182,31 @@ public class SwerveChassis extends SubsystemBase {
         new SlipAwarePoseEstimator(
             kinematics, initialGyro, modulePositions, new Pose2d(), config.estimatorConfig);
     Tunables.publish("/Swerve/Chassis/PoseEstimator", odometry);
+
+    if (Preferences.containsKey(kPersistedGripKey)) {
+      gripEstimator.setEstimatedMu(Preferences.getDouble(kPersistedGripKey, profile.defaultCoF()));
+    }
+    Tunables.publish(
+        "/Swerve/Chassis/Dynamics",
+        new ComplexTunable() {
+          @Override
+          public String getTunableType() {
+            return "SwerveDynamics";
+          }
+
+          @Override
+          public void publishTunable(TunableTable table) {
+            table.publishBoolean(
+                "ResetGrip",
+                () -> false,
+                v -> {
+                  if (v) {
+                    resetEstimatedGrip();
+                  }
+                },
+                TunableConfig.of(TunableOption.GET_ON_CHANGE));
+          }
+        });
 
     Rotation2d[] initAngles = {
       moduleStates[0].angle, moduleStates[1].angle, moduleStates[2].angle, moduleStates[3].angle
@@ -313,6 +346,15 @@ public class SwerveChassis extends SubsystemBase {
 
   public double getEstimatedGripMu() {
     return gripEstimator.getEstimatedMu();
+  }
+
+  /**
+   * Resets the online carpet grip estimate to the chassis profile default and clears any persisted
+   * {@code Preferences} entry (use when swapping to fresh tread or changing fields).
+   */
+  public void resetEstimatedGrip() {
+    gripEstimator.resetEstimatedMu();
+    Preferences.remove(kPersistedGripKey);
   }
 
   public double getEstimatedBatteryResistanceOhm() {
@@ -620,6 +662,19 @@ public class SwerveChassis extends SubsystemBase {
 
   @Override
   public void periodic() {
+    boolean enabled = RobotState.isEnabled();
+    if (wasEnabled && !enabled) {
+      double prev =
+          Preferences.containsKey(kPersistedGripKey)
+              ? Preferences.getDouble(kPersistedGripKey, Double.NaN)
+              : Double.NaN;
+      double next = gripEstimator.finishSessionAndComputePersistedMu(prev);
+      if (Double.isFinite(next)) {
+        Preferences.setDouble(kPersistedGripKey, next);
+      }
+    }
+    wasEnabled = enabled;
+
     // Fallback for callers that do not invoke flushOutputs() after CommandScheduler.run().
     if (!outputsFlushed && latestChassisState != null) {
       flushOutputs();
