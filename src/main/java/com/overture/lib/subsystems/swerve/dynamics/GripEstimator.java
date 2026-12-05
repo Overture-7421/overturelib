@@ -98,9 +98,10 @@ public final class GripEstimator {
         wheelSlipStreak[i]++;
         // Immediate TCS trim on the slipping wheel
         wheelGripScale[i] = Math.max(0.75, wheelGripScale[i] - 1.2 * dt);
-        // Only lower carpet mu on sustained wheelspin (>= 3 loops) under real torque,
-        // never on a 1-loop bump or game-piece hit.
+        // Only lower carpet mu on sustained wheelspin (>= 3 loops) at real translational speed
+        // (> 0.60 m/s) under real torque, never on a 1-loop bump or slow spin-in-place.
         if (wheelSpinningUp
+            && medianSpeed > 0.60
             && wheelSlipStreak[i] >= 3
             && loadN > kMinNormalLoadN
             && wheelForceN > 0.55 * loadN) {
@@ -124,7 +125,7 @@ public final class GripEstimator {
     // 0.02 g IMU accel for 1.45 g of carpet grip).
     boolean hasImu = Double.isFinite(imuAccelMagMps2);
     if (hasImu) {
-      double imuAlpha = MathUtil.clamp(dt / (0.04 + dt), 0.15, 0.60);
+      double imuAlpha = MathUtil.clamp(dt / (0.03 + dt), 0.20, 0.65);
       filteredImuAccelMps2 += imuAlpha * (Math.max(0.0, imuAccelMagMps2) - filteredImuAccelMps2);
     }
 
@@ -145,32 +146,33 @@ public final class GripEstimator {
 
       if (straightLine && medianSpeed > kMinWheelSpeedMps) {
         double expectedAccel = Math.hypot(sumFx, sumFy) / profile.massKg();
-        boolean spinningUpFasterThanBody = wheelAccelMag > cleanImuAccel + 3.0;
-        boolean sustainedWallOrIceSpin = medianSpeed > 1.2 && cleanImuAccel < 1.2;
+        // Require wheels visibly accelerating faster than the body so steady-speed ramp/bump
+        // climbing or pushing game pieces against gravity/drag is never mistaken for ice spin.
         if (expectedAccel > cleanImuAccel + 3.5
-            && (spinningUpFasterThanBody || sustainedWallOrIceSpin)
+            && wheelAccelMag > cleanImuAccel + 3.0
             && imuMu < estimatedMu) {
           estimatedMu += kDownwardAlpha * (MathUtil.clamp(imuMu, kMinMu, kMaxMu) - estimatedMu);
           symmetricSlip = true;
         }
       }
 
-      // Upward mu recovery requires rolling motion, sustained (non-spike) IMU acceleration, and
+      // Upward mu recovery requires rolling motion, sustained filtered IMU acceleration, and
       // corroborating tire/centripetal force so coasting into a bump or wall at ~0 A never
-      // inflates mu.
-      double sustainedAccel = Math.min(cleanImuAccel, filteredImuAccelMps2);
+      // inflates mu, while +0.15 probing headroom lets mu recover cleanly when setpoint-limited.
+      double sustainedAccel = filteredImuAccelMps2;
       double sustainedMu = sustainedAccel / ChassisProfile.kGravityMps2;
       double centripetalForceN = profile.massKg() * Math.abs(gyroOmegaRadPerSec) * medianSpeed;
       boolean forceCorroborated =
-          (totalAbsTireForceN + centripetalForceN) >= 0.55 * profile.massKg() * sustainedAccel;
+          (totalAbsTireForceN + centripetalForceN) >= 0.50 * profile.massKg() * sustainedAccel;
       if (!symmetricSlip
           && medianSpeed > kMinWheelSpeedMps
           && sustainedAccel > 2.5
           && forceCorroborated
-          && sustainedMu > 0.60 * estimatedMu) {
-        double targetMu = MathUtil.clamp(sustainedMu + 0.05, kMinMu, kMaxMu);
+          && sustainedMu > 0.68 * estimatedMu) {
+        double probeTarget = Math.max(sustainedMu + 0.04, Math.min(1.12, sustainedMu + 0.15));
+        double targetMu = MathUtil.clamp(probeTarget, kMinMu, kMaxMu);
         if (targetMu > estimatedMu) {
-          estimatedMu += 0.04 * (targetMu - estimatedMu);
+          estimatedMu += 0.045 * (targetMu - estimatedMu);
         }
       }
     } else if (!anySlip
