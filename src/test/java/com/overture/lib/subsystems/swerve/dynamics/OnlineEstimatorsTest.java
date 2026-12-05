@@ -104,6 +104,46 @@ class OnlineEstimatorsTest {
   }
 
   @Test
+  void gripEstimatorDoesNotInflateMuWhenPinnedAgainstWallOrCoastingOverBump() {
+    ChassisProfile p = profile();
+    GripEstimator est = new GripEstimator(p);
+    est.setEstimatedMu(0.85);
+    double[] loads = {167.0, 167.0, 167.0, 167.0};
+
+    // 1. Pinned against a wall pulling 120 A per motor with 0.03 g IMU acceleration (reproduces
+    // real-robot log 221430 t=81.3s): must NEVER fall through to current-only mu inflation!
+    SwerveModuleVelocity[] stalledStates = {
+      new SwerveModuleVelocity(0.05, Rotation2d.ZERO),
+      new SwerveModuleVelocity(0.05, Rotation2d.ZERO),
+      new SwerveModuleVelocity(0.05, Rotation2d.ZERO),
+      new SwerveModuleVelocity(0.05, Rotation2d.ZERO)
+    };
+    double[] pinnedCurrents = {120.0, 120.0, 120.0, 120.0};
+    for (int i = 0; i < 60; i++) {
+      est.update(stalledStates, pinnedCurrents, loads, 0.0, 0.30, 0.02);
+    }
+    assertTrue(
+        est.getEstimatedMu() <= 0.85 + 1e-6,
+        "Wall-pinned 120 A stall must never inflate mu, got " + est.getEstimatedMu());
+
+    // 2. Coasting at 2.5 m/s with near-zero motor current (3 A) over a 1.4 g bump/wall graze:
+    // uncorroborated external impact must not inflate mu either.
+    SwerveModuleVelocity[] coastStates = {
+      new SwerveModuleVelocity(2.5, Rotation2d.ZERO),
+      new SwerveModuleVelocity(2.5, Rotation2d.ZERO),
+      new SwerveModuleVelocity(2.5, Rotation2d.ZERO),
+      new SwerveModuleVelocity(2.5, Rotation2d.ZERO)
+    };
+    double[] coastCurrents = {3.0, 3.0, 3.0, 3.0};
+    for (int i = 0; i < 10; i++) {
+      est.update(coastStates, coastCurrents, loads, 0.0, 13.7, 0.02);
+    }
+    assertTrue(
+        est.getEstimatedMu() <= 0.85 + 1e-6,
+        "Uncorroborated bump/wall impact at 3 A must not inflate mu, got " + est.getEstimatedMu());
+  }
+
+  @Test
   void batteryBudgetIdentifiesResistanceUnderBackgroundLoadAndPreventsSag() {
     BatteryBudget budget = new BatteryBudget(10.2, 40.0, 160.0);
     double trueR = 0.015;

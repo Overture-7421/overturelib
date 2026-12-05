@@ -32,6 +32,7 @@ public final class GripEstimator {
   private final boolean[] wheelSlipping = {false, false, false, false};
   private final int[] wheelSlipStreak = {0, 0, 0, 0};
   private double prevMedianSpeed = Double.NaN;
+  private double filteredImuAccelMps2 = 0.0;
   private double sessionDrivenMeters = 0.0;
   private double sessionMuWeightedSum = 0.0;
 
@@ -117,41 +118,66 @@ public final class GripEstimator {
       }
     }
 
-    // Symmetric 4-wheel slip check using IMU acceleration. Downward slip detection requires nearly
-    // straight-line motion so yaw-torque forces are not mistaken for linear wheelspin, whereas any
-    // clean non-slipping horizontal acceleration (including cornering) is a valid lower bound on
-    // mu.
-    if (!anySlip && Double.isFinite(imuAccelMagMps2) && imuAccelMagMps2 > 2.0) {
-      double imuMu = imuAccelMagMps2 / ChassisProfile.kGravityMps2;
+    // Symmetric 4-wheel slip & upward recovery. Importantly, when an IMU is present we NEVER fall
+    // back to raw motor-current utilization (which would mistake a 120 A stationary wall-pin at
+    // 0.02 g IMU accel for 1.45 g of carpet grip).
+    boolean hasImu = Double.isFinite(imuAccelMagMps2);
+    if (hasImu) {
+      double imuAlpha = Math.clamp(dt / (0.04 + dt), 0.15, 0.60);
+      filteredImuAccelMps2 += imuAlpha * (Math.max(0.0, imuAccelMagMps2) - filteredImuAccelMps2);
+    }
+
+    if (!anySlip && hasImu) {
+      double cleanImuAccel = Math.max(0.0, imuAccelMagMps2);
+      double imuMu = cleanImuAccel / ChassisProfile.kGravityMps2;
       boolean straightLine = Math.abs(gyroOmegaRadPerSec) < 0.5;
       boolean symmetricSlip = false;
-      if (straightLine) {
-        double sumFx = 0.0;
-        double sumFy = 0.0;
-        for (int i = 0; i < 4; i++) {
-          double f = driveStatorCurrentsA[i] * newtonsPerAmp;
-          sumFx += f * measuredStates[i].angle.getCos();
-          sumFy += f * measuredStates[i].angle.getSin();
-        }
+      double totalAbsTireForceN = 0.0;
+      double sumFx = 0.0;
+      double sumFy = 0.0;
+      for (int i = 0; i < 4; i++) {
+        double fSigned = driveStatorCurrentsA[i] * newtonsPerAmp;
+        totalAbsTireForceN += Math.abs(fSigned);
+        sumFx += fSigned * measuredStates[i].angle.getCos();
+        sumFy += fSigned * measuredStates[i].angle.getSin();
+      }
+
+      if (straightLine && medianSpeed > kMinWheelSpeedMps) {
         double expectedAccel = Math.hypot(sumFx, sumFy) / profile.massKg();
-        // True symmetric 4-wheel slip requires BOTH motor force exceeding IMU accel AND wheels
-        // visibly accelerating faster than the chassis (prevents false mu collapse during clean
-        // launches/braking).
-        if (expectedAccel > imuAccelMagMps2 + 3.5
-            && wheelAccelMag > imuAccelMagMps2 + 3.0
+        boolean spinningUpFasterThanBody = wheelAccelMag > cleanImuAccel + 3.0;
+        boolean sustainedWallOrIceSpin = medianSpeed > 1.2 && cleanImuAccel < 1.2;
+        if (expectedAccel > cleanImuAccel + 3.5
+            && (spinningUpFasterThanBody || sustainedWallOrIceSpin)
             && imuMu < estimatedMu) {
           estimatedMu += kDownwardAlpha * (Math.clamp(imuMu, kMinMu, kMaxMu) - estimatedMu);
           symmetricSlip = true;
         }
       }
-      if (!symmetricSlip && imuMu > 0.60 * estimatedMu) {
-        double targetMu = Math.clamp(imuMu + 0.12, kMinMu, kMaxMu);
+
+      // Upward mu recovery requires rolling motion, sustained (non-spike) IMU acceleration, and
+      // corroborating tire/centripetal force so coasting into a bump or wall at ~0 A never
+      // inflates mu.
+      double sustainedAccel = Math.min(cleanImuAccel, filteredImuAccelMps2);
+      double sustainedMu = sustainedAccel / ChassisProfile.kGravityMps2;
+      double centripetalForceN = profile.massKg() * Math.abs(gyroOmegaRadPerSec) * medianSpeed;
+      boolean forceCorroborated =
+          (totalAbsTireForceN + centripetalForceN) >= 0.55 * profile.massKg() * sustainedAccel;
+      if (!symmetricSlip
+          && medianSpeed > kMinWheelSpeedMps
+          && sustainedAccel > 2.5
+          && forceCorroborated
+          && sustainedMu > 0.60 * estimatedMu) {
+        double targetMu = Math.clamp(sustainedMu + 0.05, kMinMu, kMaxMu);
         if (targetMu > estimatedMu) {
           estimatedMu += 0.04 * (targetMu - estimatedMu);
         }
       }
-    } else if (!anySlip && maxCleanUtil > 0.65 * estimatedMu) {
-      double targetMu = Math.clamp(maxCleanUtil + 0.10, kMinMu, kMaxMu);
+    } else if (!anySlip
+        && !hasImu
+        && medianSpeed > 0.80
+        && wheelAccelMag > 1.5
+        && maxCleanUtil > 0.65 * estimatedMu) {
+      double targetMu = Math.clamp(maxCleanUtil + 0.05, kMinMu, kMaxMu);
       if (targetMu > estimatedMu) {
         estimatedMu += 0.03 * (targetMu - estimatedMu);
       }
@@ -185,6 +211,7 @@ public final class GripEstimator {
     Arrays.fill(wheelSlipping, false);
     Arrays.fill(wheelSlipStreak, 0);
     prevMedianSpeed = Double.NaN;
+    filteredImuAccelMps2 = 0.0;
     sessionDrivenMeters = 0.0;
     sessionMuWeightedSum = 0.0;
   }
