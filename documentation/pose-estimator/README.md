@@ -1,0 +1,151 @@
+# `SlipAwarePoseEstimator`
+
+`SlipAwarePoseEstimator` is OvertureLib's field-position tracker for swerve drivetrains. It
+replaces WPILib's default `SwerveDrivePoseEstimator` inside `SwerveBase` and works hand in
+hand with [`OverVision`](../vision/README.md).
+
+This guide explains what the estimator does in plain English — no matrix algebra needed —
+along with how to read its logs and tune it on a real robot.
+
+> **Important note on default numbers:** Every default threshold and noise number in
+> `SlipAwarePoseEstimator.Config` was tuned in physics simulations (wheel slip, defense hits,
+> camera delay, and slightly bent camera brackets), **not yet on carpet**. Review logs on a
+> practice field before relying on them in a match.
+
+## Quick glossary (terms explained before we use them)
+
+- **Odometry:** Estimating where the robot moved by counting wheel rotations and reading the
+  gyroscope angle. Fast and smooth, but drifts whenever wheels slip or another robot pushes
+  you.
+- **IMU (Inertial Measurement Unit):** The motion sensor chip on the robot (such as a CTRE
+  Pigeon 2) containing both a **gyroscope** (measures turning) and an **accelerometer**
+  (measures shoves and acceleration).
+- **PnP (Perspective-n-Point):** The camera geometry math that figures out where a camera is
+  from the corners of one or more AprilTags in its image.
+- **MegaTag1 vs. MegaTag2:** Limelight's two AprilTag modes. **MegaTag1** solves both
+  position and heading from tag corners alone (great with 2+ tags, jumpy on 1 distant tag).
+  **MegaTag2** locks in the robot's gyro heading to get a much steadier single-tag position,
+  at the cost of trusting whatever heading we sent the camera.
+- **Uncertainty (1-sigma / standard deviation):** The estimator's own "error bar" (in meters
+  or radians) for how sure it is about where the robot is right now. Bigger uncertainty means
+  "doubt the wheels, listen to the cameras."
+
+## What it does differently from WPILib's default estimator
+
+1. **Catches wheel slip and collisions with the IMU.**
+   Every loop, the estimator compares how hard the wheels *claim* the robot accelerated
+   against what the Pigeon 2's gravity-compensated accelerometer *actually felt*. During
+   normal grip driving they agree, so the estimator trusts the smooth wheel encoders. When
+   wheels spin on carpet, lock up, or another robot slams into you, the two disagree sharply:
+   the estimator immediately widens its position error bar along the direction of the slip so
+   the very next AprilTag frame snaps the pose back onto the field instead of fighting
+   stubborn wheel history for several seconds.
+2. **Shapes camera trust by direction (range vs. side-to-side).**
+   Cameras judge left/right angle to an AprilTag much more accurately than depth (distance
+   away). Instead of treating every camera reading as a round circle of error, the estimator
+   stretches its error bar along each camera's line of sight to the tags. Two cameras viewing
+   tags from different angles cross-check each other's weak depth axis automatically.
+3. **Accounts for spinning MegaTag2 yaw lag.**
+   When the robot spins fast, a Limelight's MegaTag2 pose uses a robot heading that is a few
+   milliseconds old (~15 ms over NetworkTables on a Limelight 3/3G, ~3 ms on a Limelight 4's
+   internal IMU). The estimator widens side-to-side uncertainty proportionally to
+   `distance * turnRate * yawLag` so fast spins do not tug the position sideways.
+4. **Replays out-of-order camera frames without erasing newer ones.**
+   If a slower PhotonVision frame from 90 ms ago arrives *after* a faster Limelight frame
+   from 30 ms ago, WPILib's default estimator rewinds to 90 ms and throws the 30 ms update
+   away. `SlipAwarePoseEstimator` inserts the older frame into its 1.5-second history and
+   re-applies every newer wheel step and camera frame on top of it.
+5. **Rejects bad frames, yet recovers after a heavy crash.**
+   Wild single-frame camera glitches (such as an ambiguous single-tag flip) are rejected or
+   softened before they can yank the robot pose. However, if **3 clean frames in a row** all
+   insist the robot is in a new spot (for example, after being shoved across the field out of
+   camera view), the estimator widens its uncertainty and relocalizes immediately.
+6. **Learns small camera mounting errors per camera (including 3+ cameras).**
+   A bracket bent by 2 degrees or measured 3 cm off pulls a normal estimator back and forth
+   as different cameras see tags. When the robot is well localized and moving gently,
+   `SlipAwarePoseEstimator` learns each camera's individual `(X, Y, Yaw)` mounting offset
+   (clamped to `+/-9 cm` and `+/-0.08 rad`) and subtracts it automatically. With 3 or more
+   cameras, each camera gets its own independent offset slot, and multiple viewing angles make
+   a single bent mount stand out even more clearly.
+
+## Reading the logs in AdvantageScope
+
+| Topic | Where | What to look for |
+| ----- | ----- | ---------------- |
+| `/Swerve/Chassis/Pose` | Dashboard + Log | Final fused robot pose used by driving and auto paths |
+| `/Swerve/Chassis/PoseEstimator/Slipping` | Dashboard + Log | Turns `true` during wheel spin, hard braking, or defense hits |
+| `/Swerve/Chassis/PoseEstimator/SlipMagnitude` | Log | Filtered IMU-vs-wheel disagreement (`m/s^2`). Compare carpet seams vs real skids here to tune `Slip/ReactionThreshold` |
+| `/Swerve/Chassis/PoseEstimator/PositionStdDev` | Dashboard + Log | 1-sigma position error bar (`m`). Grows while driving blind or slipping; shrinks when tags are visible |
+| `/Swerve/Chassis/PoseEstimator/HeadingStdDev` | Dashboard + Log | 1-sigma heading error bar (`rad`) |
+| `/Swerve/Chassis/PoseEstimator/AcceptedVisionFrames` | Log | Should climb steadily whenever any camera sees AprilTags |
+| `/Swerve/Chassis/PoseEstimator/RejectedVisionFrames` | Log | Occasional bumps are normal outlier rejections; rapid climbing means camera poses or field layout do not match reality |
+
+## Live `/Tunables` reference
+
+`SwerveBase.configureSwerveBase()` publishes the estimator at
+`/Tunables/Swerve/Chassis/PoseEstimator/`, and `OverVision` publishes per-camera controls at
+`/Tunables/Vision/<cameraName>/`.
+
+- **No persistence across reboots:** Every boot starts from the `Config` in robot code. Copy
+  any tuned numbers you want to keep into your `SlipAwarePoseEstimator.Config` or
+  `CameraConfig`.
+- **Safe setters:** Values are clamped to safe ranges and `NaN` / infinity is ignored.
+  **Leave `/Tunables` untouched during an official match.**
+- **Layout:** The 12 everyday **Core** knobs sit directly under `<Group>/<Name>`; the 29
+  deeper filter parameters sit under `Advanced/<Group>/<Name>`.
+
+### Estimator knobs (`/Tunables/Swerve/Chassis/PoseEstimator/...`)
+
+| Path | Unit | Default | Safe range | What it controls |
+| ---- | ---- | ------- | ---------- | ---------------- |
+| `Odometry/PositionNoise` *(Core)* | `m` / loop | `0.003` | `0 - 0.05` | Baseline wheel position drift added each loop |
+| `Odometry/DistanceNoise` *(Core)* | fraction | `0.022` | `0 - 0.2` | Extra wheel position uncertainty per meter driven |
+| `Advanced/Odometry/HeadingNoise` | `rad` / loop | `0.0004` | `0 - 0.02` | Baseline gyro drift per loop |
+| `Advanced/Odometry/TurnNoise` | fraction | `0.004` | `0 - 0.1` | Extra gyro uncertainty per radian turned |
+| `Slip/ReactionThreshold` *(Core)* | `m/s^2` | `2.8` | `0.5 - 10` | IMU-vs-wheel disagreement where slip reaction turns on. Raise if field bumps trigger `Slipping` falsely |
+| `Slip/AlongSlipGain` *(Core)* | multiplier | `1.4` | `0 - 5` | How strongly uncertainty stretches along the slip direction |
+| `Advanced/Slip/FilterSmoothing` | `0 - 0.95` | `0.65` | `0 - 0.95` | Low-pass smoothing on accelerometer-vs-wheel disagreement |
+| `Advanced/Slip/IsotropicNoise` | `m / (m/s^2)` | `0.022` | `0 - 0.2` | All-direction position uncertainty added during slip |
+| `Advanced/Slip/HeadingNoise` | `rad / (m/s^2)` | `0.003` | `0 - 0.05` | Extra heading uncertainty added during hard hits |
+| `ImuBlend/Enabled` *(Core)* | boolean | `false` | - | Blends integrated accelerometer velocity into odometry during slip. Keep `false` on bumpy fields unless tested |
+| `Advanced/ImuBlend/Threshold` | `m/s^2` | `3.0` | `0.5 - 10` | Disagreement threshold where IMU velocity blend starts |
+| `Advanced/ImuBlend/WheelTrustFalloff` | multiplier | `0.85` | `0 - 5` | How quickly wheel velocity weight drops above threshold |
+| `Advanced/ImuBlend/MinWheelTrust` | `0 - 1` | `0.12` | `0 - 1` | Minimum weight kept on wheel velocity during severe slip |
+| `Advanced/ImuBlend/MaxWheelTrust` | `0 - 1` | `0.90` | `0 - 1` | Maximum wheel weight once IMU blend activates |
+| `Vision/TrustScale` *(Core)* | multiplier | `1.0` | `0.1 - 10` | Global camera trust (`> 1` trusts all cameras more; `< 1` less) |
+| `Vision/MaxSingleTagDistance` *(Core)* | `m` (`0`=off) | `0.0` | `0 - 20` | Optional hard range cutoff for 1-tag frames (`0` lets noise and gates decide) |
+| `Advanced/Vision/RangeNoiseBase` | `m` | `0.025` | `0 - 1` | Close-range error along camera line of sight |
+| `Advanced/Vision/RangeNoisePerM2` | `m / m^2` | `0.015` | `0 - 1` | Distance-squared growth of line-of-sight error |
+| `Advanced/Vision/CrossNoiseBase` | `m` | `0.018` | `0 - 1` | Close-range error perpendicular to line of sight |
+| `Advanced/Vision/CrossNoisePerM2` | `m / m^2` | `0.009` | `0 - 1` | Distance-squared growth of cross-range error |
+| `Advanced/Vision/HeadingNoiseBase` | `rad` | `0.08` | `0 - 1` | Close-range heading noise on 2+ tag frames |
+| `Advanced/Vision/HeadingNoisePerM2` | `rad / m^2` | `0.025` | `0 - 1` | Distance-squared growth of 2+ tag heading noise |
+| `Advanced/Vision/MinDistance` | `m` | `0.4` | `0.1 - 2` | Floor on tag distance used in noise formulas |
+| `Gates/MaxMahalanobisSq` *(Core)* | chi-square | `22.0` | `5 - 100` | Hard statistical outlier cutoff |
+| `Gates/PositionGateMin` *(Core)* | `m` | `0.70` | `0.1 - 5` | Minimum jump distance allowed before the position gate triggers |
+| `Advanced/Gates/SoftMahalanobisSq` | chi-square | `3.24` | `1 - 22` | Threshold where suspicious frames begin getting down-weighted |
+| `Advanced/Gates/SoftInflation` | multiplier | `0.85` | `0 - 5` | Strength of soft down-weighting on suspicious frames |
+| `Advanced/Gates/PositionGateSigmas` | sigma | `4.5` | `1 - 10` | How many current position error bars the jump gate allows |
+| `Advanced/Gates/PositionGateMargin` | `m` | `0.35` | `0 - 2` | Extra meter margin added to the jump gate |
+| `Advanced/Gates/RecoveryRejects` | frames | `3` | `1 - 10` | Consecutive clean rejected frames before post-crash recovery |
+| `Advanced/Gates/RecoveryMaxAmbiguity` | `0 - 1` | `0.25` | `0 - 1` | Maximum PnP ambiguity allowed to count toward crash recovery |
+| `CameraOffsets/Learn` *(Core)* | boolean | `true` | - | Turn `false` to freeze all learned camera mounting offsets |
+| `CameraOffsets/Apply` *(Core)* | boolean | `true` | - | Turn `false` to stop subtracting learned camera offsets |
+| `CameraOffsets/Reset` *(Core)* | button | `false` | - | Toggle `true` to zero all learned camera offsets immediately |
+| `Advanced/CameraOffsets/LearningGain` | `0 - 1` | `0.25` | `0 - 1` | How fast camera offsets adapt |
+| `Advanced/CameraOffsets/MaxOffset` | `m` | `0.09` | `0 - 0.3` | Clamp on learned X and Y camera offsets (`+/-9 cm` default) |
+| `Advanced/CameraOffsets/MaxYawOffset` | `rad` | `0.08` | `0 - 0.3` | Clamp on learned camera yaw offset (`+/-4.6 deg` default) |
+| `Advanced/CameraOffsets/MaxPositionVariance` | `m^2` | `0.012` | `0.001 - 0.1` | Robot pose must be tighter than this to learn camera offsets |
+| `Advanced/CameraOffsets/MaxMahalanobisSq` | chi-square | `4.5` | `0.5 - 22` | Frame agreement required to update camera offsets |
+| `Advanced/CameraOffsets/MaxAmbiguity` | `0 - 1` | `0.22` | `0 - 1` | Maximum tag ambiguity allowed when learning offsets |
+| `Advanced/CameraOffsets/MaxTurnRate` | `rad/s` | `1.5` | `0.1 - 10` | Maximum turn rate allowed when learning offsets |
+
+### Read-only estimator state (`/Tunables/Swerve/Chassis/PoseEstimator/State/...`)
+
+- `State/SlipMagnitude` (`m/s^2`), `State/Slipping` (`boolean`), `State/PositionStdDev` (`m`),
+  and `State/HeadingStdDev` (`rad`).
+
+### Per-camera controls (`/Tunables/Vision/<cameraName>/...`)
+
+- `TrustScale` (`0.1 - 10.0`, live), `Enabled` (`boolean`, live), and read-only
+  `LearnedOffset/X` (`m`), `LearnedOffset/Y` (`m`), `LearnedOffset/Yaw` (`rad`).

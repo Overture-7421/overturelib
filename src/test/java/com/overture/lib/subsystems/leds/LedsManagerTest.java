@@ -40,12 +40,10 @@ class LedsManagerTest {
   }
 
   @Test
-  void zeroLengthRangeIsRejected() {
-    // endLed <= startLed, so a single LED slice is rejected too. Worth pinning: it is the C++
-    // behaviour, and it means a one LED indicator has to be written as a two LED range.
+  void negativeStartIndexIsRejected() {
     assertThrows(
         IllegalArgumentException.class,
-        () -> new LedsManager(1, kStripLength, Map.of("bad", new LedStripRange(3, 3))));
+        () -> new LedsManager(1, kStripLength, Map.of("bad", new LedStripRange(-1, 3))));
   }
 
   @Test

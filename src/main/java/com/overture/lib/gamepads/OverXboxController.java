@@ -4,9 +4,11 @@
 
 package com.overture.lib.gamepads;
 
-import com.overture.lib.math.Utils;
 import com.overture.lib.utils.Logging;
+import com.overture.lib.utils.UtilityFunctions;
+import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Rotation2d;
+import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.wpilibj.Alert;
 import edu.wpi.first.wpilibj.GenericHID;
 import edu.wpi.first.wpilibj2.command.Command;
@@ -19,8 +21,7 @@ public class OverXboxController extends CommandXboxController {
   private final double stickDeadzone;
   private final double triggerDeadzone;
 
-  private final Alert isConnectedAlert =
-      new Alert("Controllers", "A Xbox Controller is not connected", Alert.AlertType.kWarning);
+  private final Alert isConnectedAlert;
 
   /**
    * Constructs an OverXboxController.
@@ -33,6 +34,11 @@ public class OverXboxController extends CommandXboxController {
     super(port);
     this.stickDeadzone = stickDeadzone;
     this.triggerDeadzone = triggerDeadzone;
+    this.isConnectedAlert =
+        new Alert(
+            "Controllers",
+            "Xbox Controller " + port + " is not connected",
+            Alert.AlertType.kWarning);
   }
 
   /**
@@ -53,14 +59,7 @@ public class OverXboxController extends CommandXboxController {
    * @return the left stick direction, or zero when the stick is centered
    */
   public Rotation2d getLeftStickDirection() {
-    double x = Utils.applyAxisFilter(-getLeftY(), stickDeadzone);
-    double y = Utils.applyAxisFilter(-getLeftX(), stickDeadzone);
-
-    if (Math.hypot(x, y) < 1e-6) {
-      return Rotation2d.fromDegrees(0);
-    }
-
-    return new Rotation2d(x, y);
+    return radialStickDirection(-getLeftY(), -getLeftX());
   }
 
   /**
@@ -69,13 +68,24 @@ public class OverXboxController extends CommandXboxController {
    * @return the right stick direction, or zero when the stick is centered
    */
   public Rotation2d getRightStickDirection() {
-    double x = Utils.applyAxisFilter(-getRightY(), stickDeadzone);
-    double y = Utils.applyAxisFilter(-getRightX(), stickDeadzone);
+    return radialStickDirection(-getRightY(), -getRightX());
+  }
 
-    if (Math.hypot(x, y) < 1e-6) {
-      return Rotation2d.fromDegrees(0);
+  /**
+   * Returns the alliance-aware field-oriented 2D right-stick vector (in {@code [-1, 1]^2}), where
+   * {@code +X} is blue-to-red upfield and {@code +Y} is blue-left (matching field-oriented drive).
+   *
+   * @return field-oriented 2D right-stick vector
+   */
+  public Translation2d getFieldOrientedRightStick() {
+    double alliance = UtilityFunctions.isRedAlliance() ? -1.0 : 1.0;
+    return new Translation2d(alliance * -getRightY(), alliance * -getRightX());
+  }
+
+  private Rotation2d radialStickDirection(double x, double y) {
+    if (Math.hypot(x, y) < stickDeadzone) {
+      return Rotation2d.kZero;
     }
-
     return new Rotation2d(x, y);
   }
 
@@ -134,19 +144,42 @@ public class OverXboxController extends CommandXboxController {
   }
 
   /**
+   * Sets symmetric controller rumble intensity immediately ({@code 0.0} stops rumble).
+   *
+   * @param intensity rumble intensity in {@code [0, 1]}
+   */
+  public void setRumble(double intensity) {
+    double clamped = MathUtil.clamp(intensity, 0.0, 1.0);
+    getHID().setRumble(GenericHID.RumbleType.kLeftRumble, clamped);
+    getHID().setRumble(GenericHID.RumbleType.kRightRumble, clamped);
+  }
+
+  /**
    * Returns a command that rumbles the controller.
    *
    * @param intensity the rumble intensity, from 0 to 1
    * @return the command
    */
   public Command getRumbleCommand(double intensity) {
-    return Commands.runOnce(() -> setRumble(GenericHID.RumbleType.kBothRumble, intensity));
+    // startEnd stops rumble automatically when the button is released or the command is
+    // interrupted.
+    return Commands.startEnd(() -> setRumble(intensity), () -> setRumble(0.0));
+  }
+
+  /**
+   * Returns whether the controller is plugged in.
+   *
+   * @return true if the controller is connected
+   */
+  public boolean isConnected() {
+    return getHID().isConnected();
   }
 
   /** Publishes the connection state of the controller. */
   public void updateTelemetry() {
     isConnectedAlert.set(!isConnected());
 
+    // In 2027 getHID() is the CommandGenericHID, and the raw GenericHID sits one level below it.
     Logging.logBoolean(
         "/Controllers/XboxController-" + getHID().getPort() + "/IsConnected", isConnected());
   }

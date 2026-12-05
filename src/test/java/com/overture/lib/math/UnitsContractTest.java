@@ -70,9 +70,8 @@ class UnitsContractTest {
     assertEquals(120.0, config.DriveMotorConfig.CurrentLimits.StatorCurrentLimit, 1e-12);
     assertEquals(80.0, config.TurnMotorConfig.CurrentLimits.StatorCurrentLimit, 1e-12);
 
-    // Open loop only, so it softens setVoltageDrive and SysId without slowing the closed
-    // velocity loop setState drives.
-    assertEquals(0.25, config.DriveMotorConfig.OpenLoopRamps.VoltageOpenLoopRampPeriod, 1e-12);
+    // No open-loop ramp so SysId dynamic characterization measures true kA.
+    assertEquals(0.0, config.DriveMotorConfig.OpenLoopRamps.VoltageOpenLoopRampPeriod, 1e-12);
     assertEquals(0.0, config.DriveMotorConfig.ClosedLoopRamps.VoltageClosedLoopRampPeriod, 1e-12);
 
     // Phoenix defaults the peak to 16 V; the modules have always been clamped to a battery.

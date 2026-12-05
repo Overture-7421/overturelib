@@ -63,9 +63,13 @@ public class LedsManager extends SubsystemBase {
   public LedsManager(int pwmPort, int ledLength, Map<String, LedStripRange> ledStripMap) {
     for (Map.Entry<String, LedStripRange> entry : ledStripMap.entrySet()) {
       LedStripRange range = entry.getValue();
-      if (range.endLed <= range.startLed) {
+      if (range.startLed < 0 || range.endLed < range.startLed) {
         throw new IllegalArgumentException(
-            "Led strip has an end led that is before the start led!!!");
+            "Led strip has an invalid start/end range ("
+                + range.startLed
+                + ".."
+                + range.endLed
+                + ")");
       }
 
       if (range.startLed >= ledLength || range.endLed >= ledLength) {
@@ -85,7 +89,6 @@ public class LedsManager extends SubsystemBase {
     ledStrip = new AddressableLED(pwmPort);
     ledStrip.setLength(ledLength);
     ledStrip.setData(ledBuffer);
-    ledStrip.start();
   }
 
   /**
