@@ -761,7 +761,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
       collisionDetector.update(effectiveAccelMag / ChassisProfile.kGravityMps2, now);
     }
 
-    if (!collisionDetector.isColliding(now)) {
+    if (!collisionDetector.isColliding(now) && ioInputs.batteryVoltageV >= 8.0) {
       double gyroOmega = getGyroOmegaRadiansPerSecond();
       gripEstimator.update(
           ioInputs.moduleStates,
