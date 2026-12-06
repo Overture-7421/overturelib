@@ -18,9 +18,7 @@ import org.wpilib.math.util.Units;
 import org.wpilib.tunable.ComplexTunable;
 import org.wpilib.tunable.TunableConfig;
 import org.wpilib.tunable.TunableOption;
-import org.wpilib.tunable.TunableRegistry;
 import org.wpilib.tunable.TunableTable;
-import org.wpilib.tunable.Tunables;
 
 /**
  * Alliance-aware 2D field-oriented swerve dodge controlled by {@code RB} + 2D Right Stick, keeping
@@ -435,8 +433,6 @@ public final class SwerveDodge {
     Objects.requireNonNull(fieldFlickSupplier, "fieldFlickSupplier");
     Objects.requireNonNull(config, "config");
 
-    TunableRegistry.remove("/Swerve/Chassis/Dodge");
-    Tunables.publish("/Swerve/Chassis/Dodge", config);
     return new DodgeCommand(
         chassis,
         holdButton,
@@ -511,7 +507,7 @@ public final class SwerveDodge {
 
     @Override
     public boolean isFinished() {
-      return engine.isFinished();
+      return !holdButton.getAsBoolean() || engine.isFinished();
     }
   }
 }

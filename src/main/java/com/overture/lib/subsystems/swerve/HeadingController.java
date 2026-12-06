@@ -278,7 +278,7 @@ public final class HeadingController {
     double maxLinAccel = mu * ChassisProfile.kGravityMps2;
     Translation3d com = profile.currentCenterOfMass();
     if (com.getZ() > 1e-3) {
-      double minSpan = minWheelSpan(com);
+      double minSpan = profile.minSupportMarginMeters(com);
       if (minSpan > 1e-3) {
         double antiTip = ChassisProfile.kGravityMps2 * (minSpan / com.getZ()) * 0.88;
         maxLinAccel = Math.min(maxLinAccel, antiTip);
@@ -294,15 +294,5 @@ public final class HeadingController {
     double transScale =
         Math.clamp(Math.sqrt(1.0 - 0.50 * uLin * uLin) * (1.0 - 0.25 * sVel * sVel), 0.40, 1.0);
     return Math.clamp(0.46 * idealAlpha * transScale, 4.0, 32.0);
-  }
-
-  private double minWheelSpan(Translation3d com) {
-    double minSpan = Double.POSITIVE_INFINITY;
-    for (Translation2d loc : profile.moduleLocations()) {
-      double dx = Math.abs(loc.getX() - com.getX());
-      double dy = Math.abs(loc.getY() - com.getY());
-      minSpan = Math.min(minSpan, Math.min(dx, dy));
-    }
-    return Double.isFinite(minSpan) ? minSpan : 0.25;
   }
 }

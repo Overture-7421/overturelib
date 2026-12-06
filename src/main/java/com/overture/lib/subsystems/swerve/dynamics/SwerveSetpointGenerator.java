@@ -31,7 +31,7 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  */
 public final class SwerveSetpointGenerator {
   private static final double kMinTipLoadFraction = 0.12;
-  private static final double kTractionMargin = 0.96;
+  static final double kTractionMargin = 0.96;
   private static final double kEps = 1e-6;
 
   private final ChassisProfile profile;
@@ -106,7 +106,7 @@ public final class SwerveSetpointGenerator {
     boolean lockPivot = centerOfRotation != null && centerOfRotation.getNorm() > 1e-4;
 
     double maxPhysicalLinearAccel = mu * ChassisProfile.kGravityMps2;
-    double halfSpan = minWheelSpan(com);
+    double halfSpan = profile.minSupportMarginMeters(com);
     if (com.getZ() > 1e-3 && halfSpan > 1e-3) {
       double antiTipAccel =
           ChassisProfile.kGravityMps2 * (halfSpan / com.getZ()) * (1.0 - kMinTipLoadFraction);
@@ -205,7 +205,7 @@ public final class SwerveSetpointGenerator {
       double deltaReqFy = profile.massKg() * deltaAy;
       double deltaReqTau = profile.moiKgM2() * deltaAlpha;
 
-      double avgRadius = averageWheelRadius();
+      double avgRadius = profile.averageWheelRadiusMeters();
       double maxPhysicalAlpha =
           (profile.massKg() * maxPhysicalLinearAccel * avgRadius)
               / Math.max(0.5, profile.moiKgM2());
@@ -294,19 +294,14 @@ public final class SwerveSetpointGenerator {
           (reqLinAccel > maxPhysicalLinearAccel && reqLinAccel > kEps)
               ? maxPhysicalLinearAccel / reqLinAccel
               : 1.0;
-      double avgRadius = averageWheelRadius();
+      double avgRadius = profile.averageWheelRadiusMeters();
       double maxPhysicalAlpha =
           (profile.massKg() * maxPhysicalLinearAccel * avgRadius)
               / Math.max(0.5, profile.moiKgM2());
       double angClamp =
           (Math.abs(reqAlpha) > maxPhysicalAlpha && Math.abs(reqAlpha) > kEps)
-              ? maxPhysicalAlpha / reqAlpha
+              ? maxPhysicalAlpha / Math.abs(reqAlpha)
               : 1.0;
-      if (Math.abs(reqAlpha) > maxPhysicalAlpha && Math.abs(reqAlpha) > kEps) {
-        angClamp = maxPhysicalAlpha / Math.abs(reqAlpha);
-      } else {
-        angClamp = 1.0;
-      }
       reqAx *= linClamp;
       reqAy *= linClamp;
       reqAlpha *= angClamp;
@@ -598,32 +593,6 @@ public final class SwerveSetpointGenerator {
    * <p>Heavily loaded wheels carry a larger share of both translation and rotation forces, matching
    * their larger friction circle mu * N_i and preventing light wheels from breaking loose.
    */
-  private double averageWheelRadius() {
-    double sum = 0.0;
-    for (int i = 0; i < 4; i++) {
-      Translation2d loc = profile.moduleLocation(i);
-      sum += Math.hypot(loc.getX(), loc.getY());
-    }
-    return sum * 0.25;
-  }
-
-  private double minWheelSpan(Translation3d com) {
-    double minX = Double.POSITIVE_INFINITY;
-    double maxX = Double.NEGATIVE_INFINITY;
-    double minY = Double.POSITIVE_INFINITY;
-    double maxY = Double.NEGATIVE_INFINITY;
-    for (int i = 0; i < 4; i++) {
-      Translation2d loc = profile.moduleLocation(i);
-      minX = Math.min(minX, loc.getX());
-      maxX = Math.max(maxX, loc.getX());
-      minY = Math.min(minY, loc.getY());
-      maxY = Math.max(maxY, loc.getY());
-    }
-    double marginX = Math.min(maxX - com.getX(), com.getX() - minX);
-    double marginY = Math.min(maxY - com.getY(), com.getY() - minY);
-    return Math.max(0.05, Math.min(marginX, marginY));
-  }
-
   private void allocateWrenchByWeights(
       double[] weights, double reqFx, double reqFy, double reqTau, double[] outFx, double[] outFy) {
     double sumW = 0.0;
