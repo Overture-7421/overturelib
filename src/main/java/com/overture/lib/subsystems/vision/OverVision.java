@@ -112,9 +112,12 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
 
   private static final CameraFactory kDefaultCameraFactory =
       (cfg, defaults, tagLayout, initialTransform) ->
-          cfg.getKind() == CameraKind.LIMELIGHT
-              ? LimelightVisionCamera.fromConfig(cfg, defaults, tagLayout, initialTransform, null)
-              : PhotonVisionCamera.fromConfig(cfg, defaults, tagLayout, initialTransform, null);
+          switch (cfg) {
+            case CameraConfig.Limelight ll ->
+                LimelightVisionCamera.fromConfig(ll, defaults, tagLayout, initialTransform, null);
+            case CameraConfig.Photon pv ->
+                PhotonVisionCamera.fromConfig(pv, defaults, tagLayout, initialTransform, null);
+          };
 
   private record PendingMeasurement(VisionMeasurement measurement, String poseLogPath) {}
 
@@ -195,7 +198,7 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     Set<String> seenNames = new HashSet<>();
     for (int i = 0; i < cameras.size(); i++) {
       CameraConfig rawCfg = Objects.requireNonNull(cameras.get(i), "cameras[" + i + "]");
-      CameraConfig cfg = new CameraConfig(rawCfg);
+      CameraConfig cfg = rawCfg.copy();
       if (!seenNames.add(cfg.getName())) {
         throw new IllegalArgumentException("Duplicate camera name in OverVision: " + cfg.getName());
       }

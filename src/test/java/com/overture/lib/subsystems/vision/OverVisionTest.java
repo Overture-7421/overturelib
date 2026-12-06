@@ -198,16 +198,20 @@ class OverVisionTest {
         OverVision.Defaults defaults,
         Field tagLayout,
         Transform3d initialRobotToCamera) {
-      if (config.getKind() == CameraKind.LIMELIGHT) {
-        FakeLimelight ll = new FakeLimelight();
-        limelights.put(config.getName(), ll);
-        return LimelightVisionCamera.fromConfig(
-            config, defaults, tagLayout, initialRobotToCamera, ll);
-      }
-      FakePhoton pv = new FakePhoton();
-      pv.lastTransform = initialRobotToCamera;
-      photons.put(config.getName(), pv);
-      return PhotonVisionCamera.fromConfig(config, defaults, tagLayout, initialRobotToCamera, pv);
+      return switch (config) {
+        case CameraConfig.Limelight llCfg -> {
+          FakeLimelight ll = new FakeLimelight();
+          limelights.put(llCfg.getName(), ll);
+          yield LimelightVisionCamera.fromConfig(
+              llCfg, defaults, tagLayout, initialRobotToCamera, ll);
+        }
+        case CameraConfig.Photon pvCfg -> {
+          FakePhoton pv = new FakePhoton();
+          pv.lastTransform = initialRobotToCamera;
+          photons.put(pvCfg.getName(), pv);
+          yield PhotonVisionCamera.fromConfig(pvCfg, defaults, tagLayout, initialRobotToCamera, pv);
+        }
+      };
     }
   }
 
@@ -228,8 +232,8 @@ class OverVisionTest {
                     Units.degreesToRadians(180.0))));
 
     CameraConfig llCfg =
-        new CameraConfig("limelight-turret", CameraKind.LIMELIGHT, turretTransform::get)
-            .withLimelightModel(LimelightModel.LL4);
+        CameraConfig.limelight("limelight-turret", turretTransform::get)
+            .withModel(LimelightModel.LL4);
 
     OverVision vision =
         new OverVision(
@@ -266,9 +270,9 @@ class OverVisionTest {
     AtomicBoolean throttleSwitch = new AtomicBoolean(true);
 
     CameraConfig llCfg =
-        new CameraConfig("limelight-left", CameraKind.LIMELIGHT, Transform3d.ZERO)
-            .withLimelightMode(LimelightMode.MEGA_TAG_2)
-            .withLimelightModel(LimelightModel.LL4);
+        CameraConfig.limelight("limelight-left", Transform3d.ZERO)
+            .withMode(LimelightMode.MEGA_TAG_2)
+            .withModel(LimelightModel.LL4);
 
     OverVision vision =
         new OverVision(
@@ -342,13 +346,13 @@ class OverVisionTest {
     FakeFactory factory = new FakeFactory();
 
     CameraConfig llCfg =
-        new CameraConfig("limelight-main", CameraKind.LIMELIGHT, Transform3d.ZERO)
+        CameraConfig.limelight("limelight-main", Transform3d.ZERO)
             .withYawCorrectionThresholdDegrees(5.0)
             .withYawCorrectionMinTags(2)
             .withYawCorrectionMinStreak(3)
             .withYawCorrectionMaxSpeedMetersPerSecond(0.5);
     CameraConfig pvCfg =
-        new CameraConfig("photon-aux", CameraKind.PHOTON_VISION, Transform3d.ZERO)
+        CameraConfig.photon("photon-aux", Transform3d.ZERO)
             .withSingleTagStrategy(SingleTagStrategy.TRIG_SOLVE);
 
     OverVision vision =
@@ -394,9 +398,9 @@ class OverVisionTest {
     chassis.offsets.put(0, new SlipAwarePoseEstimator.CameraOffset(0.03, -0.02, 0.01));
     FakeFactory factory = new FakeFactory();
 
-    CameraConfig llCfg = new CameraConfig("ll", CameraKind.LIMELIGHT, Transform3d.ZERO);
+    CameraConfig llCfg = CameraConfig.limelight("ll", Transform3d.ZERO);
     CameraConfig pvCfg =
-        new CameraConfig("pv", CameraKind.PHOTON_VISION, Transform3d.ZERO)
+        CameraConfig.photon("pv", Transform3d.ZERO)
             .withSingleTagStrategy(SingleTagStrategy.TRIG_SOLVE)
             .withTrustScale(1.5);
 
@@ -494,12 +498,14 @@ class OverVisionTest {
     assertEquals(1.8, defaultsCopy.trustScale, 1e-9);
     assertEquals(9.0, defaultsCopy.yawCorrectionThresholdDegrees, 1e-9);
 
-    CameraConfig orig =
-        new CameraConfig("cam", CameraKind.LIMELIGHT, Transform3d.ZERO)
+    CameraConfig.Limelight orig =
+        CameraConfig.limelight("cam", Transform3d.ZERO)
+            .withModel(LimelightModel.LL4)
             .withTrustScale(2.0)
             .withEnabled(true);
-    CameraConfig copy = new CameraConfig(orig);
-    orig.withTrustScale(0.3).withEnabled(false);
+    CameraConfig.Limelight copy = orig.copy();
+    orig.withModel(LimelightModel.LL3G).withTrustScale(0.3).withEnabled(false);
+    assertEquals(LimelightModel.LL4, copy.getModel());
     assertEquals(2.0, copy.getTrustScale(), 1e-9);
     assertTrue(copy.isEnabled());
   }

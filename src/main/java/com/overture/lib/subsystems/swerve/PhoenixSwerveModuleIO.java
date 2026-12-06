@@ -1,0 +1,167 @@
+// Copyright (c) FIRST and other WPILib contributors.
+// Open Source Software; you can modify and/or share it under the terms of
+// the WPILib BSD license file in the root directory of this project.
+
+package com.overture.lib.subsystems.swerve;
+
+import com.ctre.phoenix6.BaseStatusSignal;
+import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.controls.PositionVoltage;
+import com.ctre.phoenix6.controls.VelocityTorqueCurrentFOC;
+import com.ctre.phoenix6.controls.VelocityVoltage;
+import com.ctre.phoenix6.controls.VoltageOut;
+import com.overture.lib.motorcontrollers.OverTalonFX;
+import com.overture.lib.sensors.OverCANCoder;
+import com.overture.lib.subsystems.swerve.SwerveChassisConfig.ResolvedModuleConfig;
+import org.wpilib.units.measure.Angle;
+import org.wpilib.units.measure.AngularVelocity;
+import org.wpilib.units.measure.Current;
+import org.wpilib.units.measure.Voltage;
+
+/**
+ * Production Phoenix 6 adapter for {@link SwerveModuleIO}, owning the two TalonFX motors, fused
+ * CANcoder, status signal subscriptions, and reusable CTRE control requests for one corner.
+ */
+final class PhoenixSwerveModuleIO implements SwerveModuleIO {
+  private final OverTalonFX driveMotor;
+  private final OverTalonFX turnMotor;
+  private final OverCANCoder canCoder;
+
+  private final StatusSignal<Angle> drivePositionSignal;
+  private final StatusSignal<AngularVelocity> driveVelocitySignal;
+  private final StatusSignal<Voltage> driveVoltageSignal;
+  private final StatusSignal<Double> driveFeedForwardSignal;
+  private final StatusSignal<Current> driveStatorCurrentSignal;
+  private final StatusSignal<Current> driveSupplyCurrentSignal;
+  private final StatusSignal<Angle> turnAngleSignal;
+  private final StatusSignal<AngularVelocity> turnVelocitySignal;
+  private final BaseStatusSignal[] inputSignals;
+
+  private final PositionVoltage turnVoltage = new PositionVoltage(0);
+  private final VelocityVoltage driveVelocityVoltage = new VelocityVoltage(0);
+  private final VelocityTorqueCurrentFOC driveVelocityTorqueCurrent =
+      new VelocityTorqueCurrentFOC(0);
+  private final VoltageOut driveVoltageOut = new VoltageOut(0);
+  private final VoltageOut turnVoltageOut = new VoltageOut(0);
+
+  PhoenixSwerveModuleIO(ResolvedModuleConfig config) {
+    this.driveMotor =
+        new OverTalonFX(config.driveMotorConfigInternal(), config.driveMotorId(), config.canBus());
+    this.turnMotor =
+        new OverTalonFX(config.turnMotorConfigInternal(), config.turnMotorId(), config.canBus());
+    this.canCoder = new OverCANCoder(config.encoderConfigInternal(), config.canBus());
+
+    turnMotor.setControl(turnVoltage.withPosition(0).withEnableFOC(config.useFOCTurn()));
+    driveMotor.setPosition(0);
+
+    this.drivePositionSignal = driveMotor.getPosition(false);
+    this.driveVelocitySignal = driveMotor.getVelocity(false);
+    this.driveVoltageSignal = driveMotor.getMotorVoltage(false);
+    this.driveFeedForwardSignal = driveMotor.getClosedLoopFeedForward(false);
+    this.driveStatorCurrentSignal = driveMotor.getStatorCurrent(false);
+    this.driveSupplyCurrentSignal = driveMotor.getSupplyCurrent(false);
+    this.turnAngleSignal = turnMotor.getPosition(false);
+    this.turnVelocitySignal = turnMotor.getVelocity(false);
+
+    BaseStatusSignal.setUpdateFrequencyForAll(
+        200.0, drivePositionSignal, driveVelocitySignal, turnAngleSignal, turnVelocitySignal);
+    BaseStatusSignal.setUpdateFrequencyForAll(
+        100.0,
+        driveStatorCurrentSignal,
+        driveSupplyCurrentSignal,
+        driveVoltageSignal,
+        driveFeedForwardSignal);
+
+    this.inputSignals =
+        new BaseStatusSignal[] {
+          drivePositionSignal,
+          driveVelocitySignal,
+          driveVoltageSignal,
+          driveFeedForwardSignal,
+          driveStatorCurrentSignal,
+          driveSupplyCurrentSignal,
+          turnAngleSignal,
+          turnVelocitySignal
+        };
+
+    BaseStatusSignal.refreshAll(inputSignals);
+  }
+
+  @Override
+  public BaseStatusSignal[] getInputSignals() {
+    return inputSignals;
+  }
+
+  @Override
+  public void readInputs(Inputs out) {
+    out.turnAngleRotations =
+        BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnAngleSignal, turnVelocitySignal);
+    out.drivePositionRotations =
+        BaseStatusSignal.getLatencyCompensatedValueAsDouble(
+            drivePositionSignal, driveVelocitySignal);
+    out.driveVelocityRps = driveVelocitySignal.getValueAsDouble();
+    out.driveVoltageV = driveVoltageSignal.getValueAsDouble();
+    out.driveFeedForward = driveFeedForwardSignal.getValueAsDouble();
+    out.driveStatorCurrentA = driveStatorCurrentSignal.getValueAsDouble();
+    out.driveSupplyCurrentA = driveSupplyCurrentSignal.getValueAsDouble();
+  }
+
+  @Override
+  public void setTurnZeroVolts() {
+    turnMotor.setControl(turnVoltageOut.withOutput(0.0));
+  }
+
+  @Override
+  public void setTurnPosition(double targetRotations, double velocityRps, boolean enableFoc) {
+    turnMotor.setControl(
+        turnVoltage
+            .withPosition(targetRotations)
+            .withVelocity(velocityRps)
+            .withEnableFOC(enableFoc)
+            .withSlot(0));
+  }
+
+  @Override
+  public void setDriveIdleBrake() {
+    driveMotor.setControl(driveVoltageOut.withOutput(0.0).withOverrideBrakeDurNeutral(true));
+  }
+
+  @Override
+  public void setDriveVelocityTorqueCurrent(double wheelRps, double feedForwardAmps) {
+    driveMotor.setControl(
+        driveVelocityTorqueCurrent
+            .withVelocity(wheelRps)
+            .withFeedForward(feedForwardAmps)
+            .withOverrideCoastDurNeutral(false)
+            .withSlot(1));
+  }
+
+  @Override
+  public void setDriveVelocityVoltage(
+      double wheelRps,
+      double wheelAccelRps2,
+      double feedForwardVolts,
+      boolean enableFoc,
+      boolean brakeOverride) {
+    driveMotor.setControl(
+        driveVelocityVoltage
+            .withVelocity(wheelRps)
+            .withAcceleration(wheelAccelRps2)
+            .withFeedForward(feedForwardVolts)
+            .withEnableFOC(enableFoc)
+            .withOverrideBrakeDurNeutral(brakeOverride)
+            .withSlot(0));
+  }
+
+  @Override
+  public void setDriveVoltage(double volts, boolean enableFoc) {
+    driveMotor.setControl(driveVoltageOut.withOutput(volts).withEnableFOC(enableFoc));
+  }
+
+  @Override
+  public void updateConnectionAlerts() {
+    driveMotor.updateConnectionAlert();
+    turnMotor.updateConnectionAlert();
+    canCoder.updateConnectionAlert();
+  }
+}

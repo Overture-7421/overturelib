@@ -75,15 +75,13 @@ final class LimelightVisionCamera implements VisionCamera {
   private double lastWatchdogTimestampSeconds = Double.NaN;
 
   static LimelightVisionCamera fromConfig(
-      CameraConfig cfg,
+      CameraConfig.Limelight cfg,
       OverVision.Defaults defaults,
       Field tagLayout,
       Transform3d initialRobotToCamera,
       Source source) {
-    LimelightMode mode =
-        cfg.getLimelightMode() != null ? cfg.getLimelightMode() : defaults.limelightMode;
-    LimelightModel model =
-        cfg.getLimelightModel() != null ? cfg.getLimelightModel() : defaults.limelightModel;
+    LimelightMode mode = cfg.getMode() != null ? cfg.getMode() : defaults.limelightMode;
+    LimelightModel model = cfg.getModel() != null ? cfg.getModel() : defaults.limelightModel;
     double yawLatency =
         model != null ? model.getYawLatencySeconds() : LimelightModel.kDefaultYawLatencySeconds;
     double imuAlpha =

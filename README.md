@@ -155,8 +155,8 @@ changed underneath it:
   the new type. Their fields are `vx`, `vy`, `omega` and `velocity`.
 - **Vision is now a single `OverVision` subsystem instead of one `AprilTags` per camera.**
   `AprilTags` is gone. Pass `Field.loadField(Fields.FRC_2026_REBUILT_WELDED)`, the chassis,
-  and a `List<CameraConfig>` (each with its camera name, `CameraKind.LIMELIGHT` or
-  `CameraKind.PHOTON_VISION`, and required `robotToCamera` transform — using the exact same
+  and a `List<CameraConfig>` (built via `CameraConfig.limelight(...)` or
+  `CameraConfig.photon(...)` with the camera name and required `robotToCamera` transform — using the exact same
   robot-to-camera numbers `cameraToRobotSupplier` took before) to one `OverVision`
   instance. See [documentation/vision](documentation/vision/README.md).
 - **`SwerveBase` uses `SlipAwarePoseEstimator` instead of `SwerveDrivePoseEstimator`.**

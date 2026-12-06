@@ -3,8 +3,8 @@
 `OverVision` manages all AprilTag cameras on a robot in one subsystem and feeds their
 measurements to a `SwerveChassis` (which fuses them with
 [`SlipAwarePoseEstimator`](../pose-estimator/README.md)). Each entry in the camera list is a
-`CameraConfig` naming the camera, its kind (`CameraKind.LIMELIGHT` or
-`CameraKind.PHOTON_VISION`), and its `robotToCamera` transform.
+typed `CameraConfig` created via `CameraConfig.limelight(...)` or `CameraConfig.photon(...)`
+with its coprocessor name and `robotToCamera` transform.
 
 [examples/Vision.java](examples/Vision.java) sets up Shelby's two Limelights and shows an
 optional PhotonVision camera alongside them.
@@ -18,11 +18,11 @@ OverVision.Defaults defaults = new OverVision.Defaults();
 defaults.yawCorrectionThresholdDegrees = 10.0;
 
 List<CameraConfig> cameras = List.of(
-    new CameraConfig("limelight-left", CameraKind.LIMELIGHT, leftRobotToCamera)
-        .withLimelightModel(LimelightModel.LL4),
-    new CameraConfig("limelight-right", CameraKind.LIMELIGHT, rightRobotToCamera)
-        .withLimelightModel(LimelightModel.LL4),
-    new CameraConfig("camFront", CameraKind.PHOTON_VISION, frontRobotToCamera)
+    CameraConfig.limelight("limelight-left", leftRobotToCamera)
+        .withModel(LimelightModel.LL4),
+    CameraConfig.limelight("limelight-right", rightRobotToCamera)
+        .withModel(LimelightModel.LL4),
+    CameraConfig.photon("camFront", frontRobotToCamera)
         .withSingleTagStrategy(SingleTagStrategy.TRIG_SOLVE));
 
 OverVision vision = new OverVision(tagLayout, chassis, defaults, cameras);

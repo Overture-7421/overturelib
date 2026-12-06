@@ -50,7 +50,7 @@ final class PhotonVisionCamera implements VisionCamera {
   private final SingleTagStrategy singleTagStrategy;
 
   static PhotonVisionCamera fromConfig(
-      CameraConfig cfg,
+      CameraConfig.Photon cfg,
       OverVision.Defaults defaults,
       Field tagLayout,
       Transform3d initialRobotToCamera,
