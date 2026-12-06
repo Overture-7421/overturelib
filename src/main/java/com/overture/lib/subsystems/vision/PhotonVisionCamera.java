@@ -26,16 +26,49 @@ final class PhotonVisionCamera implements VisionCamera {
   private static final double kTrigSolveYawLatencySeconds = 0.025;
   private static final Pose3d[] kEmptyPoses3d = new Pose3d[0];
 
+  record TargetObservation(int fiducialId, Transform3d bestCameraToTarget, double poseAmbiguity) {}
+
+  record SolvedFrame(
+      Pose3d estimatedPose,
+      double timestampSeconds,
+      boolean isMultiTagCoproc,
+      boolean isTrigSolve,
+      List<TargetObservation> allTargets) {}
+
+  interface Source {
+    void setRobotToCameraTransform(Transform3d robotToCamera);
+
+    void addHeadingData(double timestampSeconds, Rotation2d heading);
+
+    void resetHeadingData(double timestampSeconds, Rotation2d heading);
+
+    List<SolvedFrame> pollUnreadFrames(SingleTagStrategy singleTagStrategy);
+  }
+
   private final AprilTagFieldLayout tagLayout;
-  private final OverVision.PhotonSource source;
+  private final Source source;
   private final SingleTagStrategy singleTagStrategy;
+
+  static PhotonVisionCamera fromConfig(
+      CameraConfig cfg,
+      OverVision.Defaults defaults,
+      AprilTagFieldLayout tagLayout,
+      Transform3d initialRobotToCamera,
+      Source source) {
+    SingleTagStrategy strategy =
+        cfg.getSingleTagStrategy() != null
+            ? cfg.getSingleTagStrategy()
+            : defaults.singleTagStrategy;
+    return new PhotonVisionCamera(
+        cfg.getName(), tagLayout, strategy, initialRobotToCamera, source);
+  }
 
   PhotonVisionCamera(
       String cameraName,
       AprilTagFieldLayout tagLayout,
       SingleTagStrategy singleTagStrategy,
       Transform3d initialRobotToCamera,
-      OverVision.PhotonSource source) {
+      Source source) {
     this.tagLayout = Objects.requireNonNull(tagLayout, "tagLayout");
     this.singleTagStrategy = Objects.requireNonNull(singleTagStrategy, "singleTagStrategy");
     this.source =
@@ -52,7 +85,7 @@ final class PhotonVisionCamera implements VisionCamera {
     source.setRobotToCameraTransform(ctx.robotToCamera());
     source.addHeadingData(ctx.nowSeconds(), ctx.estimatedPose().getRotation());
 
-    List<OverVision.PhotonSolvedFrame> frames = source.pollUnreadFrames(singleTagStrategy);
+    List<SolvedFrame> frames = source.pollUnreadFrames(singleTagStrategy);
     if (frames.isEmpty()) {
       return PollResult.EMPTY;
     }
@@ -62,14 +95,14 @@ final class PhotonVisionCamera implements VisionCamera {
     Pose3d currentRobot3d = new Pose3d(ctx.estimatedPose());
 
     for (int i = 0; i < frames.size(); i++) {
-      OverVision.PhotonSolvedFrame solved = frames.get(i);
+      SolvedFrame solved = frames.get(i);
       if (solved.estimatedPose() == null) {
         clearTargets = true;
         continue;
       }
 
       Pose2d pose2d = solved.estimatedPose().toPose2d();
-      List<OverVision.PhotonTargetObservation> targets = solved.allTargets();
+      List<TargetObservation> targets = solved.allTargets();
       int numTags = 0;
       double avgDist = 0.0;
       double sumX = 0.0;
@@ -78,7 +111,7 @@ final class PhotonVisionCamera implements VisionCamera {
       List<Pose3d> targetPoses = new ArrayList<>(targets.size());
 
       for (int t = 0; t < targets.size(); t++) {
-        OverVision.PhotonTargetObservation tgt = targets.get(t);
+        TargetObservation tgt = targets.get(t);
         targetPoses.add(
             currentRobot3d.transformBy(ctx.robotToCamera()).transformBy(tgt.bestCameraToTarget()));
         if (Double.isFinite(tgt.poseAmbiguity()) && tgt.poseAmbiguity() > maxAmbiguity) {
@@ -117,7 +150,7 @@ final class PhotonVisionCamera implements VisionCamera {
               yawLag));
     }
 
-    return new PollResult(out, null, clearTargets && out.isEmpty());
+    return new PollResult(out, Optional.empty(), clearTargets && out.isEmpty());
   }
 
   @Override
@@ -125,7 +158,7 @@ final class PhotonVisionCamera implements VisionCamera {
     source.resetHeadingData(nowSeconds, heading);
   }
 
-  private static final class HardwarePhotonSource implements OverVision.PhotonSource {
+  private static final class HardwarePhotonSource implements Source {
     private final PhotonCamera camera;
     private final PhotonPoseEstimator poseEstimator;
 
@@ -151,13 +184,12 @@ final class PhotonVisionCamera implements VisionCamera {
     }
 
     @Override
-    public List<OverVision.PhotonSolvedFrame> pollUnreadFrames(
-        SingleTagStrategy singleTagStrategy) {
+    public List<SolvedFrame> pollUnreadFrames(SingleTagStrategy singleTagStrategy) {
       List<PhotonPipelineResult> unread = camera.getAllUnreadResults();
       if (unread.isEmpty()) {
         return List.of();
       }
-      List<OverVision.PhotonSolvedFrame> out = new ArrayList<>(unread.size());
+      List<SolvedFrame> out = new ArrayList<>(unread.size());
       for (PhotonPipelineResult result : unread) {
         Optional<EstimatedRobotPose> visionEst = poseEstimator.estimateCoprocMultiTagPose(result);
         if (visionEst.isEmpty()) {
@@ -167,21 +199,19 @@ final class PhotonVisionCamera implements VisionCamera {
                   : poseEstimator.estimateLowestAmbiguityPose(result);
         }
         if (visionEst.isEmpty()) {
-          out.add(
-              new OverVision.PhotonSolvedFrame(
-                  null, result.getTimestampSeconds(), false, false, List.of()));
+          out.add(new SolvedFrame(null, result.getTimestampSeconds(), false, false, List.of()));
           continue;
         }
         EstimatedRobotPose solved = visionEst.get();
         List<PhotonTrackedTarget> rawTargets = result.getTargets();
-        List<OverVision.PhotonTargetObservation> targets = new ArrayList<>(rawTargets.size());
+        List<TargetObservation> targets = new ArrayList<>(rawTargets.size());
         for (PhotonTrackedTarget t : rawTargets) {
           targets.add(
-              new OverVision.PhotonTargetObservation(
+              new TargetObservation(
                   t.getFiducialId(), t.getBestCameraToTarget(), t.getPoseAmbiguity()));
         }
         out.add(
-            new OverVision.PhotonSolvedFrame(
+            new SolvedFrame(
                 solved.estimatedPose,
                 solved.timestampSeconds,
                 solved.strategy == PoseStrategy.MULTI_TAG_PNP_ON_COPROCESSOR,

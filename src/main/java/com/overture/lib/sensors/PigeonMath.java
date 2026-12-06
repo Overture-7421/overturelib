@@ -6,19 +6,126 @@ package com.overture.lib.sensors;
 
 import com.ctre.phoenix6.configs.MountPoseConfigs;
 import edu.wpi.first.math.geometry.Rotation3d;
+import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.geometry.Translation3d;
 import edu.wpi.first.math.util.Units;
 import java.util.Objects;
 
 /**
- * Pure-Java 3D gravity subtraction and {@link MountPoseConfigs} rotation helpers for {@link
- * OverPigeon}.
+ * Pure-Java 3D gravity subtraction and precomputed {@link MountPoseConfigs} rotation transform
+ * shared directly by {@link OverPigeon} and in-process tests.
  */
 public final class PigeonMath {
   /** Standard gravity in meters per second squared ({@code 9.80665 m/s^2}). */
   public static final double kStandardGravityMetersPerSecondSquared = 9.80665;
 
   private PigeonMath() {}
+
+  /**
+   * Immutable 3x3 rotation matrix mapping Pigeon 2 case-axis linear acceleration into the robot
+   * coordinate frame (+X forward, +Y left, +Z up) without per-loop matrix reconstruction.
+   */
+  public static final class MountPoseTransform {
+    public static final MountPoseTransform IDENTITY =
+        new MountPoseTransform(1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0);
+
+    private final double r00, r01, r02;
+    private final double r10, r11, r12;
+    private final double r20, r21, r22;
+
+    private MountPoseTransform(
+        double r00,
+        double r01,
+        double r02,
+        double r10,
+        double r11,
+        double r12,
+        double r20,
+        double r21,
+        double r22) {
+      this.r00 = r00;
+      this.r01 = r01;
+      this.r02 = r02;
+      this.r10 = r10;
+      this.r11 = r11;
+      this.r12 = r12;
+      this.r20 = r20;
+      this.r21 = r21;
+      this.r22 = r22;
+    }
+
+    /** Precomputes the Pigeon-to-robot 3x3 rotation matrix for {@code mountPose}. */
+    public static MountPoseTransform fromMountPose(MountPoseConfigs mountPose) {
+      Rotation3d rot = mountPoseToRobotRotation(Objects.requireNonNull(mountPose, "mountPose"));
+      Translation3d ex = new Translation3d(1.0, 0.0, 0.0).rotateBy(rot);
+      Translation3d ey = new Translation3d(0.0, 1.0, 0.0).rotateBy(rot);
+      Translation3d ez = new Translation3d(0.0, 0.0, 1.0).rotateBy(rot);
+      return new MountPoseTransform(
+          ex.getX(), ey.getX(), ez.getX(),
+          ex.getY(), ey.getY(), ez.getY(),
+          ex.getZ(), ey.getZ(), ez.getZ());
+    }
+
+    /** Subtracts gravity (in g) and returns robot-frame +X linear acceleration (m/s^2). */
+    public double toRobotX(
+        double accelXGs,
+        double accelYGs,
+        double accelZGs,
+        double gravityXGs,
+        double gravityYGs,
+        double gravityZGs) {
+      double lx = subtractGravityMetersPerSecondSquared(accelXGs, gravityXGs);
+      double ly = subtractGravityMetersPerSecondSquared(accelYGs, gravityYGs);
+      double lz = subtractGravityMetersPerSecondSquared(accelZGs, gravityZGs);
+      return r00 * lx + r01 * ly + r02 * lz;
+    }
+
+    /** Subtracts gravity (in g) and returns robot-frame +Y linear acceleration (m/s^2). */
+    public double toRobotY(
+        double accelXGs,
+        double accelYGs,
+        double accelZGs,
+        double gravityXGs,
+        double gravityYGs,
+        double gravityZGs) {
+      double lx = subtractGravityMetersPerSecondSquared(accelXGs, gravityXGs);
+      double ly = subtractGravityMetersPerSecondSquared(accelYGs, gravityYGs);
+      double lz = subtractGravityMetersPerSecondSquared(accelZGs, gravityZGs);
+      return r10 * lx + r11 * ly + r12 * lz;
+    }
+
+    /** Subtracts gravity (in g) and returns robot-frame planar linear acceleration (m/s^2). */
+    public Translation2d toRobot2d(
+        double accelXGs,
+        double accelYGs,
+        double accelZGs,
+        double gravityXGs,
+        double gravityYGs,
+        double gravityZGs) {
+      double lx = subtractGravityMetersPerSecondSquared(accelXGs, gravityXGs);
+      double ly = subtractGravityMetersPerSecondSquared(accelYGs, gravityYGs);
+      double lz = subtractGravityMetersPerSecondSquared(accelZGs, gravityZGs);
+      return new Translation2d(
+          r00 * lx + r01 * ly + r02 * lz, r10 * lx + r11 * ly + r12 * lz);
+    }
+
+    /** Subtracts gravity (in g) and returns robot-frame 3D linear acceleration (m/s^2). */
+    public Translation3d toRobot3d(
+        double accelXGs,
+        double accelYGs,
+        double accelZGs,
+        double gravityXGs,
+        double gravityYGs,
+        double gravityZGs) {
+      double lx = subtractGravityMetersPerSecondSquared(accelXGs, gravityXGs);
+      double ly = subtractGravityMetersPerSecondSquared(accelYGs, gravityYGs);
+      double lz = subtractGravityMetersPerSecondSquared(accelZGs, gravityZGs);
+      return new Translation3d(
+          r00 * lx + r01 * ly + r02 * lz,
+          r10 * lx + r11 * ly + r12 * lz,
+          r20 * lx + r21 * ly + r22 * lz);
+    }
+  }
 
   /**
    * Builds the {@link Rotation3d} mapping vectors from Pigeon 2 case axes into the robot coordinate
@@ -50,7 +157,8 @@ public final class PigeonMath {
 
   /**
    * Subtracts 3D gravity (in {@code g}) and rotates the linear acceleration into the robot frame
-   * (+X forward, +Y left, +Z up) in {@code m/s^2}.
+   * (+X forward, +Y left, +Z up) in {@code m/s^2} using the same {@link MountPoseTransform} 3x3
+   * rotation path executed by {@link OverPigeon} at runtime.
    *
    * @param accelXGs raw Pigeon X acceleration in {@code g}
    * @param accelYGs raw Pigeon Y acceleration in {@code g}
@@ -69,12 +177,8 @@ public final class PigeonMath {
       double gravityYGs,
       double gravityZGs,
       MountPoseConfigs mountPose) {
-    Translation3d pigeonLinear =
-        new Translation3d(
-            subtractGravityMetersPerSecondSquared(accelXGs, gravityXGs),
-            subtractGravityMetersPerSecondSquared(accelYGs, gravityYGs),
-            subtractGravityMetersPerSecondSquared(accelZGs, gravityZGs));
-    return pigeonLinear.rotateBy(mountPoseToRobotRotation(mountPose));
+    return MountPoseTransform.fromMountPose(mountPose)
+        .toRobot3d(accelXGs, accelYGs, accelZGs, gravityXGs, gravityYGs, gravityZGs);
   }
 
   /**

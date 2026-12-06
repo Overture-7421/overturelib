@@ -127,5 +127,37 @@ class OverPigeonMountPoseTest {
     assertEquals(trueRobotAccelMps2.getX(), recovered.getX(), 1e-9);
     assertEquals(trueRobotAccelMps2.getY(), recovered.getY(), 1e-9);
     assertEquals(trueRobotAccelMps2.getZ(), recovered.getZ(), 1e-9);
+
+    PigeonMath.MountPoseTransform xform = PigeonMath.MountPoseTransform.fromMountPose(skewed);
+    assertEquals(
+        recovered.getX(),
+        xform.toRobotX(
+            rawAccelPigeonGs.getX(),
+            rawAccelPigeonGs.getY(),
+            rawAccelPigeonGs.getZ(),
+            gravityPigeonGs.getX(),
+            gravityPigeonGs.getY(),
+            gravityPigeonGs.getZ()),
+        1e-9);
+    assertEquals(
+        recovered.getY(),
+        xform.toRobotY(
+            rawAccelPigeonGs.getX(),
+            rawAccelPigeonGs.getY(),
+            rawAccelPigeonGs.getZ(),
+            gravityPigeonGs.getX(),
+            gravityPigeonGs.getY(),
+            gravityPigeonGs.getZ()),
+        1e-9);
+    var planar =
+        xform.toRobot2d(
+            rawAccelPigeonGs.getX(),
+            rawAccelPigeonGs.getY(),
+            rawAccelPigeonGs.getZ(),
+            gravityPigeonGs.getX(),
+            gravityPigeonGs.getY(),
+            gravityPigeonGs.getZ());
+    assertEquals(recovered.getX(), planar.getX(), 1e-9);
+    assertEquals(recovered.getY(), planar.getY(), 1e-9);
   }
 }

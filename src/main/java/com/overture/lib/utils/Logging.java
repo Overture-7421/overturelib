@@ -22,6 +22,7 @@ import edu.wpi.first.util.struct.Struct;
 import edu.wpi.first.wpilibj.DataLogManager;
 import edu.wpi.first.wpilibj.DriverStation;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -93,9 +94,72 @@ public final class Logging {
   private static final Map<String, BooleanPublisher> booleanPublishers = new ConcurrentHashMap<>();
   private static final Map<String, StringPublisher> stringPublishers = new ConcurrentHashMap<>();
 
+  private static final LogSink kPhoenixSink =
+      new LogSink() {
+        @Override
+        public void start() {
+          SignalLogger.start();
+        }
+
+        @Override
+        public void stop() {
+          SignalLogger.stop();
+        }
+
+        @Override
+        public <T> void writeStruct(String path, Struct<T> struct, T value) {
+          SignalLogger.writeStruct(path, struct, value);
+        }
+
+        @Override
+        public <T> void writeStruct(String path, Struct<T> struct, T value, double latencySeconds) {
+          SignalLogger.writeStruct(path, struct, value, latencySeconds);
+        }
+
+        @Override
+        public <T> void writeStructArray(String path, Struct<T> struct, T[] values) {
+          SignalLogger.writeStructArray(path, struct, values);
+        }
+
+        @Override
+        public void writeValue(String path, Measure<?> value) {
+          SignalLogger.writeValue(path, value);
+        }
+
+        @Override
+        public void writeDouble(String path, double value, String unit) {
+          SignalLogger.writeDouble(path, value, unit);
+        }
+
+        @Override
+        public void writeBoolean(String path, boolean value) {
+          SignalLogger.writeBoolean(path, value);
+        }
+
+        @Override
+        public void writeString(String path, String value) {
+          SignalLogger.writeString(path, value);
+        }
+      };
+
+  private static volatile LogSink logSink = kPhoenixSink;
   private static volatile Destination defaultDestination = Destination.LOG_ONLY;
 
   private Logging() {}
+
+  /**
+   * Replaces the active log sink (for example with an in-memory adapter in JUnit tests).
+   *
+   * @param sink log sink adapter to install
+   */
+  public static void registerSink(LogSink sink) {
+    logSink = Objects.requireNonNull(sink, "sink");
+  }
+
+  /** Restores the default Phoenix {@link SignalLogger} sink. */
+  public static void resetSink() {
+    logSink = kPhoenixSink;
+  }
 
   /**
    * Sets the destination used by calls that do not name one.
@@ -140,7 +204,7 @@ public final class Logging {
    *     which produces a second log file alongside the hoot files
    */
   public static void startLogging(boolean logDriverStation) {
-    SignalLogger.start();
+    logSink.start();
 
     if (logDriverStation) {
       // NetworkTables mirroring is left on, which is the data log manager's default. It is
@@ -157,7 +221,7 @@ public final class Logging {
 
   /** Stops the signal logger. The data log manager keeps running until the program exits. */
   public static void stopLogging() {
-    SignalLogger.stop();
+    logSink.stop();
   }
 
   /* ------------------------------------------------------------------ structs */
@@ -178,7 +242,7 @@ public final class Logging {
   public static <T> void logStruct(
       String path, Struct<T> struct, T value, Destination destination) {
     if (writesToLog(destination)) {
-      SignalLogger.writeStruct(path, struct, value);
+      logSink.writeStruct(path, struct, value);
     }
     if (writesToDashboard(destination)) {
       structPublisher(path, struct).set(value);
@@ -213,7 +277,7 @@ public final class Logging {
   public static <T> void logStruct(
       String path, Struct<T> struct, T value, double latencySeconds, Destination destination) {
     if (writesToLog(destination)) {
-      SignalLogger.writeStruct(path, struct, value, latencySeconds);
+      logSink.writeStruct(path, struct, value, latencySeconds);
     }
     if (writesToDashboard(destination)) {
       structPublisher(path, struct).set(value);
@@ -232,7 +296,7 @@ public final class Logging {
   public static <T> void logStructArray(
       String path, Struct<T> struct, T[] values, Destination destination) {
     if (writesToLog(destination)) {
-      SignalLogger.writeStructArray(path, struct, values);
+      logSink.writeStructArray(path, struct, values);
     }
     if (writesToDashboard(destination)) {
       structArrayPublisher(path, struct).set(values);
@@ -393,7 +457,7 @@ public final class Logging {
    */
   public static void logValue(String path, Measure<?> value, Destination destination) {
     if (writesToLog(destination)) {
-      SignalLogger.writeValue(path, value);
+      logSink.writeValue(path, value);
     }
     if (writesToDashboard(destination)) {
       doublePublisher(path).set(value.baseUnitMagnitude());
@@ -420,7 +484,7 @@ public final class Logging {
    */
   public static void logDouble(String path, double value, String unit, Destination destination) {
     if (writesToLog(destination)) {
-      SignalLogger.writeDouble(path, value, unit);
+      logSink.writeDouble(path, value, unit);
     }
     if (writesToDashboard(destination)) {
       doublePublisher(path).set(value);
@@ -447,7 +511,7 @@ public final class Logging {
    */
   public static void logBoolean(String path, boolean value, Destination destination) {
     if (writesToLog(destination)) {
-      SignalLogger.writeBoolean(path, value);
+      logSink.writeBoolean(path, value);
     }
     if (writesToDashboard(destination)) {
       booleanPublisher(path).set(value);
@@ -473,7 +537,7 @@ public final class Logging {
    */
   public static void logString(String path, String value, Destination destination) {
     if (writesToLog(destination)) {
-      SignalLogger.writeString(path, value);
+      logSink.writeString(path, value);
     }
     if (writesToDashboard(destination)) {
       stringPublisher(path).set(value);

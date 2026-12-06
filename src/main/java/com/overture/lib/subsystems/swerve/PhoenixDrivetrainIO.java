@@ -5,14 +5,8 @@
 package com.overture.lib.subsystems.swerve;
 
 import com.ctre.phoenix6.BaseStatusSignal;
-import com.ctre.phoenix6.CANBus;
 import com.overture.lib.sensors.OverPigeon;
-import com.overture.lib.utils.Logging;
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Translation2d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
-import edu.wpi.first.math.kinematics.SwerveModulePosition;
-import edu.wpi.first.math.kinematics.SwerveModuleState;
+import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import edu.wpi.first.wpilibj.RobotController;
 import java.util.Arrays;
 import java.util.stream.Stream;
@@ -24,28 +18,18 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
   private final SwerveModule[] modules;
   private final OverPigeon pigeon;
   private final BaseStatusSignal[][] signalGroups;
-  private final SwerveModuleState[] targetStates = new SwerveModuleState[4];
 
   PhoenixDrivetrainIO(SwerveChassisConfig config) {
-    CANBus bus = new CANBus(config.canBusName);
-    this.pigeon = config.pigeon != null ? config.pigeon : new OverPigeon(config.pigeonId, bus);
-    SwerveModuleConfig fl = withBus(config.frontLeft, bus);
-    SwerveModuleConfig fr = withBus(config.frontRight, bus);
-    SwerveModuleConfig bl = withBus(config.backLeft, bus);
-    SwerveModuleConfig br = withBus(config.backRight, bus);
+    this.pigeon =
+        config.pigeon != null ? config.pigeon : new OverPigeon(config.pigeonId, config.canBus);
     this.modules =
         new SwerveModule[] {
-          new SwerveModule(fl), new SwerveModule(fr), new SwerveModule(bl), new SwerveModule(br)
+          new SwerveModule(config.frontLeft),
+          new SwerveModule(config.frontRight),
+          new SwerveModule(config.backLeft),
+          new SwerveModule(config.backRight)
         };
     this.signalGroups = buildSignalGroups(this.modules, this.pigeon);
-  }
-
-  private static SwerveModuleConfig withBus(SwerveModuleConfig cfg, CANBus bus) {
-    SwerveModuleConfig copy = new SwerveModuleConfig(cfg);
-    if (copy.CanBus == null || copy.CanBus.getName().isEmpty()) {
-      copy.CanBus = bus;
-    }
-    return copy;
   }
 
   private static BaseStatusSignal[][] buildSignalGroups(SwerveModule[] mods, OverPigeon pigeon) {
@@ -57,7 +41,7 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
       BaseStatusSignal[] all =
           Stream.concat(
                   Arrays.stream(mods).flatMap(m -> Arrays.stream(m.getInputSignals())),
-                  Arrays.stream(pigeon.getOdometrySignals()))
+                  Arrays.stream(pigeon.getChassisSignals()))
               .toArray(BaseStatusSignal[]::new);
       return new BaseStatusSignal[][] {all};
     }
@@ -65,7 +49,7 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
     for (int i = 0; i < mods.length; i++) {
       groups[i] = mods[i].getInputSignals();
     }
-    groups[mods.length] = pigeon.getOdometrySignals();
+    groups[mods.length] = pigeon.getChassisSignals();
     return groups;
   }
 
@@ -76,29 +60,25 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
     }
     for (int i = 0; i < 4; i++) {
       modules[i].readInputs();
-      out.modulePositions[i] = modules[i].getPosition();
-      out.moduleStates[i] = modules[i].getState();
+      modules[i].copyPositionInto(out.modulePositions[i]);
+      modules[i].copyStateInto(out.moduleStates[i]);
       out.driveStatorCurrentsA[i] = modules[i].getDriveStatorCurrentAmps();
       out.driveSupplyCurrentsA[i] = modules[i].getDriveSupplyCurrentAmps();
       out.driveVoltagesV[i] = modules[i].getVoltageDrive();
+      out.driveClosedLoopFeedForward[i] = modules[i].getClosedLoopFeedForward();
+      out.usesTorqueCurrentControl[i] = modules[i].usesTorqueCurrentControl();
     }
     out.yaw = pigeon.getLatencyCompensatedRotation2d();
     out.gyroOmegaRadPerSec = pigeon.getCachedAngularVelocityZRadiansPerSecond();
-    out.linearAccelRobot = pigeon.getLinearAccelerationMetersPerSecondSquared();
+    out.linearAccelRobot = pigeon.getCachedLinearAccelerationMetersPerSecondSquared();
     out.batteryVoltageV = RobotController.getBatteryVoltage();
   }
 
   @Override
-  public void setVelocityState(
-      int index,
-      SwerveModuleState target,
-      double azimuthVelocityRadPerSec,
-      double wheelAccelMps2,
-      double ffAmps,
-      double ffVolts,
-      boolean forceAngle) {
-    modules[index].setState(
-        target, azimuthVelocityRadPerSec, wheelAccelMps2, ffAmps, ffVolts, forceAngle);
+  public void setModuleCommands(ModuleCommand[] commands, boolean forceAngleAndBrake) {
+    for (int i = 0; i < 4; i++) {
+      modules[i].setCommand(commands[i], forceAngleAndBrake);
+    }
   }
 
   @Override
@@ -106,74 +86,6 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
     for (SwerveModule m : modules) {
       m.setVoltageDriveStraight(volts);
     }
-  }
-
-  @Override
-  public SwerveModuleState getTargetState(int index) {
-    return modules[index].getTargetState();
-  }
-
-  @Override
-  public void publishTelemetry(
-      Pose2d latestPose,
-      ChassisSpeeds desiredSpeeds,
-      ChassisSpeeds currentSpeeds,
-      double estimatedMu,
-      double estimatedBatteryROhm,
-      double currentBudgetA,
-      Translation2d activeCenterOfRotation,
-      boolean slipping,
-      double posStdDevM,
-      double headingStdDevRad,
-      SwerveModuleState[] measuredStates,
-      SwerveModulePosition[] measuredPositions) {
-    Logging.logPose("/Swerve/Chassis/Pose", latestPose, Logging.Destination.BOTH);
-    Logging.logChassisSpeeds(
-        "/Swerve/Chassis/DesiredSpeeds", desiredSpeeds, Logging.Destination.BOTH);
-    Logging.logChassisSpeeds(
-        "/Swerve/Chassis/CurrentSpeeds", currentSpeeds, Logging.Destination.BOTH);
-
-    Logging.logDouble(
-        "/Swerve/Chassis/Dynamics/EstimatedMu", estimatedMu, "", Logging.Destination.BOTH);
-    Logging.logDouble(
-        "/Swerve/Chassis/Dynamics/EstimatedBatteryR",
-        estimatedBatteryROhm,
-        "ohm",
-        Logging.Destination.BOTH);
-    Logging.logDouble(
-        "/Swerve/Chassis/Dynamics/CurrentBudgetA", currentBudgetA, "A", Logging.Destination.BOTH);
-    Logging.logDouble(
-        "/Swerve/Chassis/CenterOfRotation/X",
-        activeCenterOfRotation.getX(),
-        "m",
-        Logging.Destination.BOTH);
-    Logging.logDouble(
-        "/Swerve/Chassis/CenterOfRotation/Y",
-        activeCenterOfRotation.getY(),
-        "m",
-        Logging.Destination.BOTH);
-
-    Logging.logBoolean(
-        "/Swerve/Chassis/PoseEstimator/Slipping", slipping, Logging.Destination.BOTH);
-    Logging.logDouble(
-        "/Swerve/Chassis/PoseEstimator/PositionStdDev",
-        posStdDevM,
-        "m",
-        Logging.Destination.LOG_ONLY);
-    Logging.logDouble(
-        "/Swerve/Chassis/PoseEstimator/HeadingStdDev",
-        headingStdDevRad,
-        "rad",
-        Logging.Destination.LOG_ONLY);
-
-    Logging.logModuleStates("/Swerve/Modules/States", measuredStates, Logging.Destination.BOTH);
-    for (int i = 0; i < 4; i++) {
-      targetStates[i] = modules[i].getTargetState();
-      modules[i].logTelemetry();
-    }
-    Logging.logModuleStates("/Swerve/Modules/TargetStates", targetStates, Logging.Destination.BOTH);
-    Logging.logModulePositions(
-        "/Swerve/Modules/Positions", measuredPositions, Logging.Destination.LOG_ONLY);
   }
 
   @Override

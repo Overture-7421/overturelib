@@ -173,15 +173,28 @@ public class TargetingWhileMoving {
    */
   public static double getFieldAimRate(
       Translation2d shooterLocation, ChassisSpeeds shooterVelocity, Translation2d aimPoint) {
+    return getFieldAimRate(shooterLocation, shooterVelocity, aimPoint, 0.0);
+  }
+
+  /**
+   * Field bearing angular rate with an optional minimum effective range floor ({@code
+   * minRangeMeters}) so close-range passes do not amplify velocity or vision jitter.
+   */
+  public static double getFieldAimRate(
+      Translation2d shooterLocation,
+      ChassisSpeeds shooterVelocity,
+      Translation2d aimPoint,
+      double minRangeMeters) {
     double dx = aimPoint.getX() - shooterLocation.getX();
     double dy = aimPoint.getY() - shooterLocation.getY();
-    double distanceSquared = dx * dx + dy * dy;
-    if (distanceSquared < 1e-9) {
+    double r2 = dx * dx + dy * dy;
+    if (r2 < 1e-9) {
       return 0.0;
     }
+    double effR2 = Math.max(minRangeMeters * minRangeMeters, r2);
     // d/dt atan2(dy, dx), with the aim point fixed so d(dx)/dt = -vx and d(dy)/dt = -vy.
     return (dy * shooterVelocity.vxMetersPerSecond - dx * shooterVelocity.vyMetersPerSecond)
-        / distanceSquared;
+        / effR2;
   }
 
   /**
@@ -203,22 +216,36 @@ public class TargetingWhileMoving {
       ChassisSpeeds shooterVelocity,
       ChassisAccels fieldRelativeAccel,
       Translation2d aimPoint) {
+    return getFieldAimAccel(shooterLocation, shooterVelocity, fieldRelativeAccel, aimPoint, 0.0);
+  }
+
+  /**
+   * Second derivative of the field bearing to a fixed point with an optional minimum effective range
+   * floor ({@code minRangeMeters}) to prevent close-range spin spikes.
+   */
+  public static double getFieldAimAccel(
+      Translation2d shooterLocation,
+      ChassisSpeeds shooterVelocity,
+      ChassisAccels fieldRelativeAccel,
+      Translation2d aimPoint,
+      double minRangeMeters) {
     double dx = aimPoint.getX() - shooterLocation.getX();
     double dy = aimPoint.getY() - shooterLocation.getY();
     double r2 = dx * dx + dy * dy;
     if (r2 < 1e-4) {
       return 0.0;
     }
+    double effR2 = Math.max(minRangeMeters * minRangeMeters, r2);
     double vx = shooterVelocity.vxMetersPerSecond;
     double vy = shooterVelocity.vyMetersPerSecond;
-    double omegaFf = (dy * vx - dx * vy) / r2;
-    double coriolis = 2.0 * omegaFf * (dx * vx + dy * vy) / r2;
+    double omegaFf = (dy * vx - dx * vy) / effR2;
+    double coriolis = 2.0 * omegaFf * (dx * vx + dy * vy) / effR2;
     double linTerm = 0.0;
     if (fieldRelativeAccel != null) {
       double ax = fieldRelativeAccel.axMetersPerSecondSquared;
       double ay = fieldRelativeAccel.ayMetersPerSecondSquared;
       if (Double.isFinite(ax) && Double.isFinite(ay)) {
-        linTerm = (dy * ax - dx * ay) / r2;
+        linTerm = (dy * ax - dx * ay) / effR2;
       }
     }
     return coriolis + linTerm;
