@@ -10,7 +10,6 @@ import com.overture.lib.subsystems.swerve.SwerveChassis;
 import com.overture.lib.tunables.ComplexTunable;
 import com.overture.lib.tunables.TunableConfig;
 import com.overture.lib.tunables.TunableOption;
-import com.overture.lib.tunables.TunableRegistry;
 import com.overture.lib.tunables.TunableTable;
 import com.overture.lib.tunables.Tunables;
 import com.overture.lib.utils.Logging;
@@ -22,7 +21,6 @@ import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Transform2d;
 import edu.wpi.first.math.geometry.Transform3d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
-import edu.wpi.first.math.util.Units;
 import edu.wpi.first.networktables.BooleanEntry;
 import edu.wpi.first.networktables.NetworkTableInstance;
 import edu.wpi.first.wpilibj.DriverStation;
@@ -53,8 +51,6 @@ import java.util.function.Supplier;
  */
 public class OverVision extends SubsystemBase implements ComplexTunable, AutoCloseable {
   private static final Pose3d[] kEmptyPoses3d = new Pose3d[0];
-  private static final double kPhotonTrigSolveYawLatencySeconds = 0.005;
-  private static final int kDisabledThrottleFrames = 200;
 
   /**
    * Shared default tuning applied to any {@link CameraConfig} that leaves an optional setting
@@ -146,61 +142,10 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     void logTargetPoses(String path, Pose3d[] poses);
   }
 
-  record RawTagObservation(int id, double distToCameraMeters, double ambiguity) {}
-
-  record LimelightFrame(
-      Pose2d pose,
-      double timestampSeconds,
-      int tagCount,
-      double avgTagDistMeters,
-      RawTagObservation[] fiducials) {}
-
-  interface LimelightSource {
-    void setCameraPoseRobotSpace(
-        double forward,
-        double sideRight,
-        double up,
-        double rollDeg,
-        double pitchDeg,
-        double yawDeg);
-
-    void setImuMode(int mode);
-
-    void setImuAssistAlpha(double alpha);
-
-    void setThrottle(int throttle);
-
-    void setRobotOrientation(double yawDegrees);
-
-    LimelightFrame getMegaTag1();
-
-    LimelightFrame getMegaTag2();
-  }
-
-  record PhotonSolvedFrame(
-      Pose3d estimatedPose,
-      double timestampSeconds,
-      boolean isMultiTagCoproc,
-      boolean isTrigSolve,
-      List<PhotonTargetObservation> allTargets) {}
-
-  record PhotonTargetObservation(
-      int fiducialId, Transform3d bestCameraToTarget, double poseAmbiguity) {}
-
-  interface PhotonSource {
-    void setRobotToCameraTransform(Transform3d robotToCamera);
-
-    void addHeadingData(double timestampSeconds, Rotation2d heading);
-
-    void resetHeadingData(double timestampSeconds, Rotation2d heading);
-
-    List<PhotonSolvedFrame> pollUnreadFrames(SingleTagStrategy singleTagStrategy);
-  }
-
   interface CameraSourceFactory {
-    LimelightSource createLimelight(String cameraName);
+    LimelightVisionCamera.Source createLimelight(String cameraName);
 
-    PhotonSource createPhoton(
+    PhotonVisionCamera.Source createPhoton(
         String cameraName, AprilTagFieldLayout tagLayout, Transform3d initialRobotToCamera);
   }
 
@@ -230,12 +175,12 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
   private static final CameraSourceFactory kDefaultSourceFactory =
       new CameraSourceFactory() {
         @Override
-        public LimelightSource createLimelight(String cameraName) {
+        public LimelightVisionCamera.Source createLimelight(String cameraName) {
           return null;
         }
 
         @Override
-        public PhotonSource createPhoton(
+        public PhotonVisionCamera.Source createPhoton(
             String cameraName, AprilTagFieldLayout tagLayout, Transform3d initialRobotToCamera) {
           return null;
         }
@@ -246,64 +191,31 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
   private final class CameraSlot {
     final int cameraId;
     final String name;
-    final CameraKind kind;
     final Supplier<Transform3d> robotToCameraSupplier;
-    final LimelightMode limelightMode;
-    final double limelightYawLatencySeconds;
-    final double imuAssistAlpha;
     final double yawCorrectionThresholdDegrees;
     final int yawCorrectionMinTags;
     final int yawCorrectionMinStreak;
     final double yawCorrectionMaxSpeed;
-    final SingleTagStrategy singleTagStrategy;
     final String poseLogPath;
     final String targetPosesLogPath;
+    final VisionCamera camera;
 
     double trustScale;
     boolean enabled;
 
-    VisionCamera camera;
     boolean lastRobotEnabled;
     int yawErrorStreak;
     double lastWatchdogTimestampSeconds = Double.NaN;
 
-    CameraSlot(int cameraId, CameraConfig cfg, Defaults defaults) {
+    CameraSlot(
+        int cameraId,
+        CameraConfig cfg,
+        Defaults defaults,
+        AprilTagFieldLayout layout,
+        CameraSourceFactory sourceFactory) {
       this.cameraId = cameraId;
       this.name = cfg.getName();
-      this.kind = cfg.getKind();
       this.robotToCameraSupplier = cfg.getRobotToCameraSupplier();
-      this.limelightMode =
-          cfg.getLimelightMode() != null ? cfg.getLimelightMode() : defaults.limelightMode;
-      LimelightModel model =
-          cfg.getLimelightModel() != null ? cfg.getLimelightModel() : defaults.limelightModel;
-      this.limelightYawLatencySeconds =
-          model != null ? model.getYawLatencySeconds() : LimelightModel.kDefaultYawLatencySeconds;
-      this.imuAssistAlpha =
-          cfg.getImuAssistAlpha() != null && Double.isFinite(cfg.getImuAssistAlpha())
-              ? cfg.getImuAssistAlpha()
-              : defaults.imuAssistAlpha;
-      this.yawCorrectionThresholdDegrees =
-          cfg.getYawCorrectionThresholdDegrees() != null
-                  && Double.isFinite(cfg.getYawCorrectionThresholdDegrees())
-              ? Math.max(0.1, cfg.getYawCorrectionThresholdDegrees())
-              : defaults.yawCorrectionThresholdDegrees;
-      this.yawCorrectionMinTags =
-          cfg.getYawCorrectionMinTags() != null
-              ? Math.max(1, cfg.getYawCorrectionMinTags())
-              : defaults.yawCorrectionMinTags;
-      this.yawCorrectionMinStreak =
-          cfg.getYawCorrectionMinStreak() != null
-              ? Math.max(1, cfg.getYawCorrectionMinStreak())
-              : defaults.yawCorrectionMinStreak;
-      this.yawCorrectionMaxSpeed =
-          cfg.getYawCorrectionMaxSpeedMetersPerSecond() != null
-                  && Double.isFinite(cfg.getYawCorrectionMaxSpeedMetersPerSecond())
-              ? Math.max(0.0, cfg.getYawCorrectionMaxSpeedMetersPerSecond())
-              : defaults.yawCorrectionMaxSpeedMetersPerSecond;
-      this.singleTagStrategy =
-          cfg.getSingleTagStrategy() != null
-              ? cfg.getSingleTagStrategy()
-              : defaults.singleTagStrategy;
       this.trustScale =
           cfg.getTrustScale() != null
               ? clampTrustScale(cfg.getTrustScale())
@@ -311,6 +223,68 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
       this.enabled = cfg.isEnabled();
       this.poseLogPath = "/Vision/" + name + "/Pose";
       this.targetPosesLogPath = "/Vision/" + name + "/TargetPoses";
+
+      Transform3d initialTransform =
+          Objects.requireNonNull(
+              this.robotToCameraSupplier.get(),
+              "robotToCameraSupplier returned null for camera " + this.name);
+
+      if (cfg instanceof CameraConfig.Limelight ll) {
+        LimelightMode mode = ll.getMode() != null ? ll.getMode() : defaults.limelightMode;
+        LimelightModel model = ll.getModel() != null ? ll.getModel() : defaults.limelightModel;
+        double yawLatencySeconds =
+            model != null ? model.getYawLatencySeconds() : LimelightModel.kDefaultYawLatencySeconds;
+        double imuAssistAlpha =
+            ll.getImuAssistAlpha() != null && Double.isFinite(ll.getImuAssistAlpha())
+                ? ll.getImuAssistAlpha()
+                : defaults.imuAssistAlpha;
+        this.yawCorrectionThresholdDegrees =
+            ll.getYawCorrectionThresholdDegrees() != null
+                    && Double.isFinite(ll.getYawCorrectionThresholdDegrees())
+                ? Math.max(0.1, ll.getYawCorrectionThresholdDegrees())
+                : defaults.yawCorrectionThresholdDegrees;
+        this.yawCorrectionMinTags =
+            ll.getYawCorrectionMinTags() != null
+                ? Math.max(1, ll.getYawCorrectionMinTags())
+                : defaults.yawCorrectionMinTags;
+        this.yawCorrectionMinStreak =
+            ll.getYawCorrectionMinStreak() != null
+                ? Math.max(1, ll.getYawCorrectionMinStreak())
+                : defaults.yawCorrectionMinStreak;
+        this.yawCorrectionMaxSpeed =
+            ll.getYawCorrectionMaxSpeedMetersPerSecond() != null
+                    && Double.isFinite(ll.getYawCorrectionMaxSpeedMetersPerSecond())
+                ? Math.max(0.0, ll.getYawCorrectionMaxSpeedMetersPerSecond())
+                : defaults.yawCorrectionMaxSpeedMetersPerSecond;
+        this.camera =
+            new LimelightVisionCamera(
+                this.name,
+                layout,
+                mode,
+                yawLatencySeconds,
+                imuAssistAlpha,
+                initialTransform,
+                false,
+                sourceFactory.createLimelight(this.name));
+      } else if (cfg instanceof CameraConfig.Photon pv) {
+        SingleTagStrategy strategy =
+            pv.getSingleTagStrategy() != null
+                ? pv.getSingleTagStrategy()
+                : defaults.singleTagStrategy;
+        this.yawCorrectionThresholdDegrees = defaults.yawCorrectionThresholdDegrees;
+        this.yawCorrectionMinTags = defaults.yawCorrectionMinTags;
+        this.yawCorrectionMinStreak = defaults.yawCorrectionMinStreak;
+        this.yawCorrectionMaxSpeed = defaults.yawCorrectionMaxSpeedMetersPerSecond;
+        this.camera =
+            new PhotonVisionCamera(
+                this.name,
+                layout,
+                strategy,
+                initialTransform,
+                sourceFactory.createPhoton(this.name, layout, initialTransform));
+      } else {
+        throw new IllegalStateException("Unsupported CameraConfig subtype: " + cfg.getClass());
+      }
     }
   }
 
@@ -389,43 +363,16 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     Set<String> seenNames = new HashSet<>();
     for (int i = 0; i < cameras.size(); i++) {
       CameraConfig rawCfg = Objects.requireNonNull(cameras.get(i), "cameras[" + i + "]");
-      CameraConfig cfg = new CameraConfig(rawCfg);
+      CameraConfig cfg = rawCfg.copy();
       if (!seenNames.add(cfg.getName())) {
         throw new IllegalArgumentException("Duplicate camera name in OverVision: " + cfg.getName());
       }
 
-      CameraSlot slot = new CameraSlot(i, cfg, safeDefaults);
-      Transform3d initialTransform =
-          Objects.requireNonNull(
-              slot.robotToCameraSupplier.get(),
-              "robotToCameraSupplier returned null for camera " + slot.name);
-
-      if (slot.kind == CameraKind.LIMELIGHT) {
-        slot.camera =
-            new LimelightVisionCamera(
-                slot.name,
-                this.tagLayout,
-                slot.limelightMode,
-                slot.limelightYawLatencySeconds,
-                slot.imuAssistAlpha,
-                initialTransform,
-                false,
-                sourceFactory.createLimelight(slot.name));
-      } else {
-        slot.camera =
-            new PhotonVisionCamera(
-                slot.name,
-                this.tagLayout,
-                slot.singleTagStrategy,
-                initialTransform,
-                sourceFactory.createPhoton(slot.name, this.tagLayout, initialTransform));
-      }
-
+      CameraSlot slot = new CameraSlot(i, cfg, safeDefaults, this.tagLayout, sourceFactory);
       cameraSlots.add(slot);
       slotsByName.put(slot.name, slot);
     }
 
-    TunableRegistry.remove("/Vision");
     Tunables.publish("/Vision", this);
   }
 
@@ -465,22 +412,6 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
 
   private static double clampTrustScale(double trustScale) {
     return Double.isFinite(trustScale) ? MathUtil.clamp(trustScale, 0.1, 10.0) : 1.0;
-  }
-
-  /**
-   * Converts a WPILib robot-to-camera {@link Transform3d} (+X forward, +Y left, +Z up, CCW+
-   * radians) into Limelight's robot-space pose convention (+X forward, +Y right, +Z up, degrees
-   * with inverted roll/pitch/yaw signs matching {@link LimelightHelpers#setCameraPose_RobotSpace}).
-   */
-  static double[] toLimelightRobotSpacePose(Transform3d robotToCamera) {
-    return new double[] {
-      robotToCamera.getX(),
-      -robotToCamera.getY(),
-      robotToCamera.getZ(),
-      -Units.radiansToDegrees(robotToCamera.getRotation().getX()),
-      -Units.radiansToDegrees(robotToCamera.getRotation().getY()),
-      -Units.radiansToDegrees(robotToCamera.getRotation().getZ())
-    };
   }
 
   private static Transform2d toPlanarTransform(Transform3d transform3d) {
@@ -759,6 +690,6 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
 
   @Override
   public void close() {
-    TunableRegistry.remove(this);
+    Tunables.remove(this);
   }
 }

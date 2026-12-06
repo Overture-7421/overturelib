@@ -14,6 +14,10 @@ _Avoid_: Main loop, periodic helper, flush pipeline
 An end-of-tick action owned by a subsystem and executed by the **Overture Loop** immediately after commands run, eliminating one-tick command lag.
 _Avoid_: Late callback, deferred update
 
+**Tunables**:
+The single live-tuning registry synchronized by the **Overture Loop** so dashboard edits and Java state stay in step during testing and matches.
+_Avoid_: Tuning helper, dashboard facade, tunable registry wrapper
+
 ### Swerve Drivetrain
 
 **Chassis**:

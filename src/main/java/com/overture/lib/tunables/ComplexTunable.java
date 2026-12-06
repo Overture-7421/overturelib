@@ -21,12 +21,12 @@ public interface ComplexTunable {
   void publishTunable(TunableTable table);
 
   /**
-   * Marks a relative child entry changed on the Java side so {@link TunableRegistry#update()}
-   * pushes the refreshed getter value out to backends.
+   * Marks a relative child entry changed on the Java side so {@link Tunables#update()} pushes the
+   * refreshed getter value out to backends.
    *
    * @param relativeKey child key relative to this tunable's root path
    */
   default void setChildTunableChanged(String relativeKey) {
-    TunableRegistry.markChildChanged(this, relativeKey);
+    Tunables.markChildChanged(this, relativeKey);
   }
 }

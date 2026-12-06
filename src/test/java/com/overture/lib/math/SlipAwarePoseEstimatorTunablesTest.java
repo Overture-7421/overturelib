@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.overture.lib.tunables.MockTunableBackend;
-import com.overture.lib.tunables.TunableRegistry;
 import com.overture.lib.tunables.Tunables;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
@@ -36,14 +35,14 @@ class SlipAwarePoseEstimatorTunablesTest {
 
   @BeforeEach
   void setUp() {
-    TunableRegistry.reset();
+    Tunables.reset();
     backend = new MockTunableBackend();
-    TunableRegistry.registerBackend("", backend);
+    Tunables.registerBackend("", backend);
   }
 
   @AfterEach
   void tearDown() {
-    TunableRegistry.reset();
+    Tunables.reset();
   }
 
   private static SwerveModulePosition[] zeroPositions() {
@@ -60,7 +59,7 @@ class SlipAwarePoseEstimatorTunablesTest {
     SlipAwarePoseEstimator est =
         new SlipAwarePoseEstimator(kKinematics, Rotation2d.kZero, zeroPositions(), Pose2d.kZero);
     assertTrue(Tunables.publish(kRoot, est));
-    TunableRegistry.update();
+    Tunables.update();
 
     // 12 core entries at top level
     String[] coreDoubles = {
@@ -102,13 +101,13 @@ class SlipAwarePoseEstimatorTunablesTest {
     SlipAwarePoseEstimator est =
         new SlipAwarePoseEstimator(kKinematics, Rotation2d.kZero, zeroPositions(), Pose2d.kZero);
     Tunables.publish(kRoot, est);
-    TunableRegistry.update();
+    Tunables.update();
 
     // Valid edit reaches config
     backend.setDouble(kRoot + "/Slip/ReactionThreshold", 4.5);
     backend.setBoolean(kRoot + "/ImuBlend/Enabled", true);
     backend.setDouble(kRoot + "/Vision/TrustScale", 2.5);
-    TunableRegistry.update();
+    Tunables.update();
 
     SlipAwarePoseEstimator.Config snap = est.getConfigSnapshot();
     assertEquals(4.5, snap.slipReactionThresholdMetersPerSecondSquared, 1e-12);
@@ -119,7 +118,7 @@ class SlipAwarePoseEstimatorTunablesTest {
     backend.setDouble(kRoot + "/Slip/ReactionThreshold", 999.0);
     backend.setDouble(kRoot + "/Vision/TrustScale", -5.0);
     backend.setInt(kRoot + "/Advanced/Gates/RecoveryRejects", 0);
-    TunableRegistry.update();
+    Tunables.update();
 
     snap = est.getConfigSnapshot();
     assertEquals(10.0, snap.slipReactionThresholdMetersPerSecondSquared, 1e-12);
@@ -129,7 +128,7 @@ class SlipAwarePoseEstimatorTunablesTest {
     // NaN / Infinity are ignored without corrupting the current value
     backend.setDouble(kRoot + "/Vision/TrustScale", Double.NaN);
     backend.setDouble(kRoot + "/Slip/ReactionThreshold", Double.POSITIVE_INFINITY);
-    TunableRegistry.update();
+    Tunables.update();
 
     snap = est.getConfigSnapshot();
     assertEquals(0.1, snap.visionTrustScale, 1e-12);
@@ -137,7 +136,7 @@ class SlipAwarePoseEstimatorTunablesTest {
 
     // Restore nominal vision trust before testing camera offset learning, freeze, and reset.
     backend.setDouble(kRoot + "/Vision/TrustScale", 1.0);
-    TunableRegistry.update();
+    Tunables.update();
 
     // Learn an offset on camera 0, then freeze learning, then trigger CameraOffsets/Reset
     est.updateWithTime(0.02, Rotation2d.kZero, zeroPositions(), 0.0, 0.0);
@@ -158,7 +157,7 @@ class SlipAwarePoseEstimatorTunablesTest {
     assertTrue(learnedBeforeFreeze > 0.001);
 
     backend.setBoolean(kRoot + "/CameraOffsets/Learn", false);
-    TunableRegistry.update();
+    Tunables.update();
     est.updateWithTime(0.04, Rotation2d.kZero, zeroPositions(), 0.0, 0.0);
     est.addVisionMeasurement(
         new VisionMeasurement(
@@ -177,7 +176,7 @@ class SlipAwarePoseEstimatorTunablesTest {
 
     // Reset button zeros all learned camera offsets
     backend.setBoolean(kRoot + "/CameraOffsets/Reset", true);
-    TunableRegistry.update();
+    Tunables.update();
     assertEquals(0.0, est.getLearnedCameraOffset(0).xMeters(), 1e-12);
   }
 }

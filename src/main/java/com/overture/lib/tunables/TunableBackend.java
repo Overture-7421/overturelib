@@ -4,7 +4,7 @@
 
 package com.overture.lib.tunables;
 
-/** Pluggable storage backend for {@link TunableRegistry} (NetworkTables by default). */
+/** Pluggable storage backend for {@link Tunables} (NetworkTables by default). */
 public interface TunableBackend extends AutoCloseable {
   /** Handle to a single published double entry. */
   interface DoubleHandle extends AutoCloseable {

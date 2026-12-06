@@ -4,7 +4,7 @@
 
 package com.overture.lib.robots;
 
-import com.overture.lib.tunables.TunableRegistry;
+import com.overture.lib.tunables.Tunables;
 import edu.wpi.first.wpilibj2.command.CommandScheduler;
 import java.util.List;
 import java.util.Objects;
@@ -15,7 +15,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * execution, and post-scheduler hardware flushes:
  *
  * <ol>
- *   <li>{@link TunableRegistry#update()}
+ *   <li>{@link Tunables#update()}
  *   <li>{@link CommandScheduler#run()}
  *   <li>Every registered post-scheduler flush hook (e.g. {@code SwerveChassis.flushOutputs()})
  * </ol>
@@ -54,7 +54,7 @@ public final class OvertureLoop {
 
   /** Executes one complete Overture robot loop: tunables, commands, then post-scheduler flushes. */
   public static void run() {
-    TunableRegistry.update();
+    Tunables.update();
     CommandScheduler.getInstance().run();
     for (Runnable hook : postFlushHooks) {
       hook.run();

@@ -6,8 +6,6 @@ package com.overture.lib.math;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
-import com.ctre.phoenix6.signals.NeutralModeValue;
-import com.overture.lib.subsystems.swerve.SwerveModuleConfig;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.util.Units;
 import org.junit.jupiter.api.Test;
@@ -44,56 +42,6 @@ class UnitsContractTest {
   void phoenixRotationsToRotation2d() {
     assertEquals(90.0, Rotation2d.fromRotations(0.25).getDegrees(), 1e-12);
     assertEquals(Math.PI, Rotation2d.fromRotations(0.5).getRadians(), 1e-12);
-  }
-
-  /**
-   * Pins the swerve module defaults carried over from the C++ ModuleConfig.h. The wheel diameter in
-   * particular is the factor SwerveModule multiplies drive rotations by, so a regression here
-   * silently rescales odometry.
-   *
-   * <p>The conversion itself lives in SwerveModule.periodic(), which needs real devices and so is
-   * not reachable from a plain unit test. This covers the inputs to it, not the arithmetic.
-   */
-  @Test
-  void swerveModuleConfigDefaults() {
-    SwerveModuleConfig config = new SwerveModuleConfig(1, 2);
-
-    // 4 inch wheel, expressed in meters.
-    assertEquals(0.1016, config.WheelDiameter, 1e-12);
-    assertEquals(1.0, config.DriveGearRatio, 1e-12);
-    assertEquals(1.0, config.TurnGearRatio, 1e-12);
-
-    // Drive brakes and is current limited harder than turn; turn coasts.
-    assertEquals(NeutralModeValue.Brake, config.DriveMotorConfig.MotorOutput.NeutralMode);
-    assertEquals(NeutralModeValue.Coast, config.TurnMotorConfig.MotorOutput.NeutralMode);
-    assertEquals(40.0, config.DriveMotorConfig.CurrentLimits.SupplyCurrentLowerLimit, 1e-12);
-    assertEquals(120.0, config.DriveMotorConfig.CurrentLimits.StatorCurrentLimit, 1e-12);
-    assertEquals(80.0, config.TurnMotorConfig.CurrentLimits.StatorCurrentLimit, 1e-12);
-
-    // No open-loop ramp so SysId dynamic characterization measures true kA.
-    assertEquals(0.0, config.DriveMotorConfig.OpenLoopRamps.VoltageOpenLoopRampPeriod, 1e-12);
-    assertEquals(0.0, config.DriveMotorConfig.ClosedLoopRamps.VoltageClosedLoopRampPeriod, 1e-12);
-
-    // Phoenix defaults the peak to 16 V; the modules have always been clamped to a battery.
-    assertEquals(12.0, config.DriveMotorConfig.Voltage.PeakForwardVoltage, 1e-12);
-    assertEquals(-12.0, config.DriveMotorConfig.Voltage.PeakReverseVoltage, 1e-12);
-  }
-
-  /**
-   * OverTalonFX clones the configuration it is handed, because the Java configs are references
-   * where the C++ members were held by value. Two modules built from one config must not share
-   * gains.
-   */
-  @Test
-  void moduleConfigsDoNotShareGainObjects() {
-    SwerveModuleConfig a = new SwerveModuleConfig(1, 2);
-    SwerveModuleConfig b = new SwerveModuleConfig(3, 4);
-
-    a.TurnMotorConfig.Slot0.withKP(40);
-    b.TurnMotorConfig.Slot0.withKP(12);
-
-    assertEquals(40.0, a.TurnMotorConfig.Slot0.kP, 1e-12);
-    assertEquals(12.0, b.TurnMotorConfig.Slot0.kP, 1e-12);
   }
 
   /**

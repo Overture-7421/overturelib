@@ -4,7 +4,7 @@
 
 package com.overture.lib.tunables;
 
-/** Standalone live-tunable double value backed by {@link TunableRegistry}. */
+/** Standalone live-tunable double value backed by {@link Tunables}. */
 public final class TunableDouble implements AutoCloseable {
   private final String path;
   private double value;
@@ -31,7 +31,7 @@ public final class TunableDouble implements AutoCloseable {
   public void set(double newValue) {
     if (Double.isFinite(newValue) && Double.compare(this.value, newValue) != 0) {
       this.value = newValue;
-      TunableRegistry.markPathChanged(path);
+      Tunables.markPathChanged(path);
     }
   }
 
@@ -43,6 +43,6 @@ public final class TunableDouble implements AutoCloseable {
 
   @Override
   public void close() {
-    TunableRegistry.remove(path);
+    Tunables.remove(path);
   }
 }

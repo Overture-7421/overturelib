@@ -6,7 +6,6 @@ package frc.robot.Subsystems.Vision;
 
 import com.overture.lib.subsystems.swerve.SwerveChassis;
 import com.overture.lib.subsystems.vision.CameraConfig;
-import com.overture.lib.subsystems.vision.CameraKind;
 import com.overture.lib.subsystems.vision.LimelightModel;
 import com.overture.lib.subsystems.vision.OverVision;
 import com.overture.lib.subsystems.vision.SingleTagStrategy;
@@ -60,8 +59,7 @@ public class Vision {
             Units.inchesToMeters(zInches),
             new Rotation3d(0.0, Units.degreesToRadians(pitchDegrees), Math.PI));
 
-    return new CameraConfig(name, CameraKind.LIMELIGHT, robotToCamera)
-        .withLimelightModel(LimelightModel.LL3G);
+    return CameraConfig.limelight(name, robotToCamera).withModel(LimelightModel.LL3G);
   }
 
   @SuppressWarnings("unused")
@@ -80,7 +78,7 @@ public class Vision {
             new Rotation3d(
                 0.0, Units.degreesToRadians(pitchDegrees), Units.degreesToRadians(yawDegrees)));
 
-    return new CameraConfig(name, CameraKind.PHOTON_VISION, robotToCamera)
+    return CameraConfig.photon(name, robotToCamera)
         .withSingleTagStrategy(SingleTagStrategy.TRIG_SOLVE);
   }
 }

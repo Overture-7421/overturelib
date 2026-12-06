@@ -8,7 +8,6 @@ import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.signals.StaticFeedforwardSignValue;
 import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.sensors.OverPigeon;
-import com.overture.lib.subsystems.swerve.SwerveModuleConfig.DriveControlMode;
 import com.overture.lib.subsystems.swerve.dynamics.ChassisProfile;
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Translation2d;
@@ -19,13 +18,14 @@ import java.util.function.Supplier;
 
 /**
  * Declarative configuration for {@link SwerveChassis}, built from CAD facts (module locations,
- * wheel diameter, gear ratios, motor models, mass, and center of mass).
+ * wheel diameter, gear ratios, motor models, mass, and center of mass) and four immutable {@link
+ * ModuleWiring} definitions.
  */
 public final class SwerveChassisConfig {
-  public final SwerveModuleConfig frontLeft;
-  public final SwerveModuleConfig frontRight;
-  public final SwerveModuleConfig backLeft;
-  public final SwerveModuleConfig backRight;
+  final SwerveModuleConfig frontLeft;
+  final SwerveModuleConfig frontRight;
+  final SwerveModuleConfig backLeft;
+  final SwerveModuleConfig backRight;
   public final String canBusName;
   public final OverPigeon pigeon;
   public final int pigeonId;
@@ -53,18 +53,14 @@ public final class SwerveChassisConfig {
             this.profile.driveMotor().nominalVoltageVolts
                 / Math.max(1.0, this.profile.driveMotor().stallCurrentAmps));
     // Backlash-stable 1 kHz TorqueCurrentFOC proportional gain (~15.5 A/wheel_rps = ~2.2
-    // A/rotor_rps
-    // on Kraken X60 7.03:1, well below the 1 kHz lash limit while keeping crisp tracking).
+    // A/rotor_rps on Kraken X60 7.03:1, well below the 1 kHz lash limit while keeping crisp
+    // tracking).
     double slot1Kp = MathUtil.clamp(0.45 * derivedKV / motorROhms, 12.0, 18.0);
 
-    this.frontLeft =
-        resolveModule(b, b.frontLeftWiring, b.frontLeft, derivedKV, derivedTurnKV, slot1Kp);
-    this.frontRight =
-        resolveModule(b, b.frontRightWiring, b.frontRight, derivedKV, derivedTurnKV, slot1Kp);
-    this.backLeft =
-        resolveModule(b, b.backLeftWiring, b.backLeft, derivedKV, derivedTurnKV, slot1Kp);
-    this.backRight =
-        resolveModule(b, b.backRightWiring, b.backRight, derivedKV, derivedTurnKV, slot1Kp);
+    this.frontLeft = resolveModule(b, b.frontLeftWiring, derivedKV, derivedTurnKV, slot1Kp);
+    this.frontRight = resolveModule(b, b.frontRightWiring, derivedKV, derivedTurnKV, slot1Kp);
+    this.backLeft = resolveModule(b, b.backLeftWiring, derivedKV, derivedTurnKV, slot1Kp);
+    this.backRight = resolveModule(b, b.backRightWiring, derivedKV, derivedTurnKV, slot1Kp);
 
     this.estimatorConfig = new SlipAwarePoseEstimator.Config(b.estimatorConfig);
     this.headingController =
@@ -77,62 +73,50 @@ public final class SwerveChassisConfig {
   }
 
   private SwerveModuleConfig resolveModule(
-      Builder b,
-      ModuleWiring wiring,
-      SwerveModuleConfig legacy,
-      double derivedKV,
-      double derivedTurnKV,
-      double slot1Kp) {
-    SwerveModuleConfig m;
-    if (wiring != null) {
-      m = new SwerveModuleConfig(wiring.driveMotorId(), wiring.turnMotorId());
-      m.ModuleName = wiring.name();
-      if (b.canBus != null) m.CanBus = b.canBus;
-      m.EncoderConfig.CanCoderId = wiring.canCoderId();
-      m.EncoderConfig.Offset = wiring.encoderOffsetRotations();
-      m.useFOCDrive = b.useFOCDrive;
-      m.useFOCTurn = b.useFOCTurn;
-      m.DriveMotorConfig.MotorOutput.Inverted = wiring.driveInverted();
-      m.TurnMotorConfig.MotorOutput.Inverted = wiring.turnInverted();
-      m.DriveMotorConfig.CurrentLimits.SupplyCurrentLowerLimit = b.supplyCurrentLowerLimitAmps;
-      m.DriveMotorConfig.CurrentLimits.SupplyCurrentLimit = this.profile.supplyCurrentLimitAmps();
-      m.DriveMotorConfig.CurrentLimits.StatorCurrentLimitEnable = true;
-      m.DriveMotorConfig.CurrentLimits.StatorCurrentLimit = this.profile.statorCurrentLimitAmps();
-      m.TurnMotorConfig.CurrentLimits.SupplyCurrentLimitEnable = true;
-      m.TurnMotorConfig.CurrentLimits.SupplyCurrentLimit = b.turnSupplyCurrentLimitAmps;
-      m.TurnMotorConfig.Slot0.withKP(b.turnKP).withKD(b.turnKD).withKS(b.turnKS);
-    } else if (legacy != null) {
-      m = new SwerveModuleConfig(legacy);
-      if (b.canBus != null) m.CanBus = b.canBus;
-    } else {
-      throw new NullPointerException("All four swerve modules must be configured via modules(...)");
+      Builder b, ModuleWiring wiring, double derivedKV, double derivedTurnKV, double slot1Kp) {
+    if (wiring == null) {
+      throw new NullPointerException(
+          "All four swerve modules must be configured via modules(ModuleWiring...)");
     }
+    SwerveModuleConfig m = new SwerveModuleConfig(wiring.driveMotorId(), wiring.turnMotorId());
+    m.ModuleName = wiring.name();
+    if (b.canBus != null) m.CanBus = b.canBus;
+    m.EncoderConfig.CanCoderId = wiring.canCoderId();
+    m.EncoderConfig.Offset = wiring.encoderOffsetRotations();
+    m.useFOCDrive = b.useFOCDrive;
+    m.useFOCTurn = b.useFOCTurn;
+    m.TurnDeadbandDegrees = b.turnDeadbandDegrees;
+    m.DriveMotorConfig.MotorOutput.Inverted = wiring.driveInverted();
+    m.TurnMotorConfig.MotorOutput.Inverted = wiring.turnInverted();
+    m.DriveMotorConfig.CurrentLimits.SupplyCurrentLowerLimit = b.supplyCurrentLowerLimitAmps;
+    m.DriveMotorConfig.CurrentLimits.SupplyCurrentLimit = this.profile.supplyCurrentLimitAmps();
+    m.DriveMotorConfig.CurrentLimits.StatorCurrentLimitEnable = true;
+    m.DriveMotorConfig.CurrentLimits.StatorCurrentLimit = this.profile.statorCurrentLimitAmps();
+    m.TurnMotorConfig.CurrentLimits.SupplyCurrentLimitEnable = true;
+    m.TurnMotorConfig.CurrentLimits.SupplyCurrentLimit = b.turnSupplyCurrentLimitAmps;
+    m.TurnMotorConfig.Slot0.withKP(b.turnKP).withKD(b.turnKD).withKS(b.turnKS);
 
     if (b.driveControlMode != null) m.driveControlMode = b.driveControlMode;
     if (b.wheelDiameterMeters > 0.0) m.WheelDiameter = b.wheelDiameterMeters;
     if (b.driveGearRatio > 0.0) m.DriveGearRatio = b.driveGearRatio;
     if (b.turnGearRatio > 0.0) m.TurnGearRatio = b.turnGearRatio;
+
     double statorLimit = this.profile.statorCurrentLimitAmps();
     m.DriveMotorConfig.TorqueCurrent.PeakForwardTorqueCurrent = statorLimit;
     m.DriveMotorConfig.TorqueCurrent.PeakReverseTorqueCurrent = -statorLimit;
     if (m.DriveMotorConfig.TorqueCurrent.TorqueNeutralDeadband == 0.0) {
       m.DriveMotorConfig.TorqueCurrent.TorqueNeutralDeadband = 1.0;
     }
-    if (m.DriveMotorConfig.Slot0.kV == 0.0) m.DriveMotorConfig.Slot0.kV = derivedKV;
-    if (m.DriveMotorConfig.Slot0.kS == 0.0) m.DriveMotorConfig.Slot0.kS = 0.2;
-    if (m.DriveMotorConfig.Slot0.kP == 0.0) m.DriveMotorConfig.Slot0.kP = 0.5;
-    if (m.TurnMotorConfig.Slot0.kV == 0.0) m.TurnMotorConfig.Slot0.kV = derivedTurnKV;
-    if (m.TurnMotorConfig.Slot0.kP == 0.0) {
-      m.TurnMotorConfig.Slot0.kP = b.turnKP;
-      m.TurnMotorConfig.Slot0.kD = b.turnKD;
-      m.TurnMotorConfig.Slot0.kS = b.turnKS;
-    }
-    if (m.DriveMotorConfig.Slot1.kP == 0.0 && m.DriveMotorConfig.Slot1.kS == 0.0) {
-      m.DriveMotorConfig.Slot1.kP = slot1Kp;
-      m.DriveMotorConfig.Slot1.kV = 0.35;
-      m.DriveMotorConfig.Slot1.kS = 1.5;
-      m.DriveMotorConfig.Slot1.StaticFeedforwardSign = StaticFeedforwardSignValue.UseVelocitySign;
-    }
+
+    m.DriveMotorConfig.Slot0.kV = derivedKV;
+    m.DriveMotorConfig.Slot0.kS = 0.2;
+    m.DriveMotorConfig.Slot0.kP = 0.5;
+    m.TurnMotorConfig.Slot0.kV = derivedTurnKV;
+
+    m.DriveMotorConfig.Slot1.kP = slot1Kp;
+    m.DriveMotorConfig.Slot1.kV = 0.35;
+    m.DriveMotorConfig.Slot1.kS = 1.5;
+    m.DriveMotorConfig.Slot1.StaticFeedforwardSign = StaticFeedforwardSignValue.UseVelocitySign;
     return m;
   }
 
@@ -149,16 +133,13 @@ public final class SwerveChassisConfig {
     private ModuleWiring frontRightWiring;
     private ModuleWiring backLeftWiring;
     private ModuleWiring backRightWiring;
-    private SwerveModuleConfig frontLeft;
-    private SwerveModuleConfig frontRight;
-    private SwerveModuleConfig backLeft;
-    private SwerveModuleConfig backRight;
     private double wheelDiameterMeters = 0.0;
     private double driveGearRatio = 0.0;
     private double turnGearRatio = 0.0;
     private DriveControlMode driveControlMode;
     private boolean useFOCDrive = true;
     private boolean useFOCTurn = true;
+    private double turnDeadbandDegrees = 0.5;
     private double supplyCurrentLowerLimitAmps = 40.0;
     private double turnSupplyCurrentLimitAmps = 40.0;
     private double turnKP = 75.0;
@@ -253,21 +234,18 @@ public final class SwerveChassisConfig {
       return this;
     }
 
-    public Builder modules(
-        SwerveModuleConfig frontLeft,
-        SwerveModuleConfig frontRight,
-        SwerveModuleConfig backLeft,
-        SwerveModuleConfig backRight) {
-      this.frontLeft = frontLeft;
-      this.frontRight = frontRight;
-      this.backLeft = backLeft;
-      this.backRight = backRight;
-      return this;
-    }
-
     public Builder useFOC(boolean drive, boolean turn) {
       this.useFOCDrive = drive;
       this.useFOCTurn = turn;
+      return this;
+    }
+
+    /**
+     * Sets how close the azimuth must be (in degrees) before the turn motor rests at zero volts
+     * while stationary. Zero disables the deadband.
+     */
+    public Builder turnDeadbandDegrees(double degrees) {
+      this.turnDeadbandDegrees = Math.max(0.0, degrees);
       return this;
     }
 

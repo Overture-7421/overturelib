@@ -27,7 +27,7 @@ public final class MockTunableBackend implements TunableBackend {
   private final Map<String, EntryRecord> entries = new LinkedHashMap<>();
 
   public EntryRecord getTunable(String path) {
-    return entries.get(TunableRegistry.normalizePath(path));
+    return entries.get(Tunables.normalizePath(path));
   }
 
   public double getDouble(String path) {
@@ -80,7 +80,7 @@ public final class MockTunableBackend implements TunableBackend {
 
   @Override
   public DoubleHandle createDouble(String fullPath, double initialValue, TunableConfig config) {
-    String norm = TunableRegistry.normalizePath(fullPath);
+    String norm = Tunables.normalizePath(fullPath);
     EntryRecord rec = new EntryRecord(config, initialValue);
     entries.put(norm, rec);
     return new DoubleHandle() {
@@ -105,7 +105,7 @@ public final class MockTunableBackend implements TunableBackend {
 
   @Override
   public BooleanHandle createBoolean(String fullPath, boolean initialValue, TunableConfig config) {
-    String norm = TunableRegistry.normalizePath(fullPath);
+    String norm = Tunables.normalizePath(fullPath);
     EntryRecord rec = new EntryRecord(config, initialValue);
     entries.put(norm, rec);
     return new BooleanHandle() {
@@ -130,7 +130,7 @@ public final class MockTunableBackend implements TunableBackend {
 
   @Override
   public IntHandle createInt(String fullPath, int initialValue, TunableConfig config) {
-    String norm = TunableRegistry.normalizePath(fullPath);
+    String norm = Tunables.normalizePath(fullPath);
     EntryRecord rec = new EntryRecord(config, initialValue);
     entries.put(norm, rec);
     return new IntHandle() {

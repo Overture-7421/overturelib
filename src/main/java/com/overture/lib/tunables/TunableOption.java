@@ -8,7 +8,7 @@ package com.overture.lib.tunables;
 public enum TunableOption {
   /** Pushes the Java getter value on registration and when explicitly marked changed. */
   GET_ON_CHANGE,
-  /** Pushes the Java getter value on every {@link TunableRegistry#update()} tick. */
+  /** Pushes the Java getter value on every {@link Tunables#update()} tick. */
   ALWAYS_GET,
   /** Marks the entry read-only so external dashboard edits are ignored. */
   IMMUTABLE,

@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.overture.lib.sensors.PigeonMath;
+import com.overture.lib.sensors.OverPigeon;
 import edu.wpi.first.math.estimator.SwerveDrivePoseEstimator;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
@@ -563,10 +563,10 @@ class SlipAwarePoseEstimatorTest {
 
     // Stationary tilted robot: raw accelerometer reads +0.25 g on X, gravity vector also reads
     // +0.25 g -> gravity-compensated linear acceleration is 0 m/s^2.
-    assertEquals(0.0, PigeonMath.subtractGravityMetersPerSecondSquared(0.25, 0.25), 1e-12);
+    assertEquals(0.0, OverPigeon.subtractGravityMetersPerSecondSquared(0.25, 0.25), 1e-12);
     assertEquals(
-        PigeonMath.kStandardGravityMetersPerSecondSquared,
-        PigeonMath.subtractGravityMetersPerSecondSquared(1.25, 0.25),
+        OverPigeon.kStandardGravityMetersPerSecondSquared,
+        OverPigeon.subtractGravityMetersPerSecondSquared(1.25, 0.25),
         1e-12);
   }
 }
