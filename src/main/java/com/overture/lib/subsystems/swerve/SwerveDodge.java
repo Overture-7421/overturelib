@@ -8,7 +8,6 @@ import com.overture.lib.tunables.ComplexTunable;
 import com.overture.lib.tunables.TunableConfig;
 import com.overture.lib.tunables.TunableOption;
 import com.overture.lib.tunables.TunableTable;
-import com.overture.lib.tunables.Tunables;
 import com.overture.lib.utils.Logging;
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Rotation2d;
@@ -441,7 +440,6 @@ public final class SwerveDodge {
     Objects.requireNonNull(fieldFlickSupplier, "fieldFlickSupplier");
     Objects.requireNonNull(config, "config");
 
-    Tunables.publish("/Swerve/Chassis/Dodge", config);
     return new DodgeCommand(
         chassis,
         holdButton,
@@ -518,7 +516,7 @@ public final class SwerveDodge {
 
     @Override
     public boolean isFinished() {
-      return engine.isFinished();
+      return !holdButton.getAsBoolean() || engine.isFinished();
     }
   }
 }

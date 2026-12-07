@@ -173,6 +173,42 @@ public final class ChassisProfile {
     return (driveMotor.KtNMPerAmp * driveGearRatio * driveEfficiency) / wheelRadiusMeters;
   }
 
+  /** Effective drive motor winding resistance (ohms), floored for numerical safety. */
+  public double driveMotorResistanceOhms() {
+    return Math.max(0.01, driveMotor.rOhms);
+  }
+
+  /** Average Euclidean distance from chassis center to the four swerve modules, in meters. */
+  public double averageWheelRadiusMeters() {
+    double sum = 0.0;
+    for (int i = 0; i < 4; i++) {
+      Translation2d loc = moduleLocations[i];
+      sum += Math.hypot(loc.getX(), loc.getY());
+    }
+    return sum * 0.25;
+  }
+
+  /**
+   * Minimum horizontal support-polygon margin from {@code com} to the module bounding box, in
+   * meters, used for anti-tip acceleration limits.
+   */
+  public double minSupportMarginMeters(Translation3d com) {
+    double minX = Double.POSITIVE_INFINITY;
+    double maxX = Double.NEGATIVE_INFINITY;
+    double minY = Double.POSITIVE_INFINITY;
+    double maxY = Double.NEGATIVE_INFINITY;
+    for (int i = 0; i < 4; i++) {
+      Translation2d loc = moduleLocations[i];
+      minX = Math.min(minX, loc.getX());
+      maxX = Math.max(maxX, loc.getX());
+      minY = Math.min(minY, loc.getY());
+      maxY = Math.max(maxY, loc.getY());
+    }
+    double marginX = Math.min(maxX - com.getX(), com.getX() - minX);
+    double marginY = Math.min(maxY - com.getY(), com.getY() - minY);
+    return Math.max(0.05, Math.min(marginX, marginY));
+  }
+
   /**
    * Maximum longitudinal force (N) one drive wheel can produce at its current linear speed and live
    * battery voltage, respecting both the stator current limit and back-EMF headroom.

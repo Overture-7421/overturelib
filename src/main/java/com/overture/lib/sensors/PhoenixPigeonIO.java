@@ -37,6 +37,7 @@ final class PhoenixPigeonIO implements PigeonIO {
   private final StatusSignal<AngularVelocity> angularVelocityZWorldSignal;
   private final BaseStatusSignal[] linearAccelSignals;
   private final BaseStatusSignal[] odometrySignals;
+  private final BaseStatusSignal[] chassisSignals;
   private final BaseStatusSignal[] simTiltSignals;
 
   // Companion HAL SimDevice ("CANGyro:Pigeon 2 (v6)[<id>]/Accel") created only in simulation so
@@ -92,6 +93,22 @@ final class PhoenixPigeonIO implements PigeonIO {
       simAccelZ = null;
     }
 
+    chassisSignals =
+        simAccelDevice != null
+            ? new BaseStatusSignal[] {
+              yawSignal, angularVelocityZWorldSignal, rollSignal, pitchSignal
+            }
+            : new BaseStatusSignal[] {
+              yawSignal,
+              angularVelocityZWorldSignal,
+              accelerationXSignal,
+              accelerationYSignal,
+              accelerationZSignal,
+              gravityVectorXSignal,
+              gravityVectorYSignal,
+              gravityVectorZSignal
+            };
+
     // High-rate yaw and yaw-rate for zero-lag odometry and heading latency compensation.
     BaseStatusSignal.setUpdateFrequencyForAll(
         kDefaultOdometrySignalHz, yawSignal, angularVelocityZWorldSignal);
@@ -113,8 +130,16 @@ final class PhoenixPigeonIO implements PigeonIO {
   }
 
   @Override
-  public void readSimAccel(SimAccelSample out) {
-    BaseStatusSignal.refreshAll(simTiltSignals);
+  public void refreshLinearAccelSignals() {
+    if (simAccelDevice != null) {
+      BaseStatusSignal.refreshAll(simTiltSignals);
+    } else {
+      BaseStatusSignal.refreshAll(linearAccelSignals);
+    }
+  }
+
+  @Override
+  public void readCachedSimAccel(SimAccelSample out) {
     out.rollDeg = rollSignal.getValueAsDouble();
     out.pitchDeg = pitchSignal.getValueAsDouble();
     out.properAccelXMps2 = simAccelX.get();
@@ -123,8 +148,7 @@ final class PhoenixPigeonIO implements PigeonIO {
   }
 
   @Override
-  public void readLinearAccelSignals(AccelSample out) {
-    BaseStatusSignal.refreshAll(linearAccelSignals);
+  public void readCachedLinearAccelSignals(AccelSample out) {
     out.accelXGs = accelerationXSignal.getValueAsDouble();
     out.accelYGs = accelerationYSignal.getValueAsDouble();
     out.accelZGs = accelerationZSignal.getValueAsDouble();
@@ -187,6 +211,11 @@ final class PhoenixPigeonIO implements PigeonIO {
   @Override
   public BaseStatusSignal[] getOdometrySignals() {
     return odometrySignals;
+  }
+
+  @Override
+  public BaseStatusSignal[] getChassisSignals() {
+    return chassisSignals;
   }
 
   @Override

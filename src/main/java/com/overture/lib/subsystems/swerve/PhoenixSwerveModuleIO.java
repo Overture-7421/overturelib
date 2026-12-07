@@ -10,9 +10,9 @@ import com.ctre.phoenix6.controls.PositionVoltage;
 import com.ctre.phoenix6.controls.VelocityTorqueCurrentFOC;
 import com.ctre.phoenix6.controls.VelocityVoltage;
 import com.ctre.phoenix6.controls.VoltageOut;
-import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
 import com.overture.lib.motorcontrollers.OverTalonFX;
 import com.overture.lib.sensors.OverCANCoder;
+import com.overture.lib.subsystems.swerve.SwerveChassisConfig.ResolvedModuleConfig;
 import edu.wpi.first.units.measure.Angle;
 import edu.wpi.first.units.measure.AngularVelocity;
 import edu.wpi.first.units.measure.Current;
@@ -27,7 +27,6 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   private final OverTalonFX turnMotor;
   private final OverCANCoder canCoder;
 
-  // Batched sensor signals (refreshed once per loop by PhoenixDrivetrainIO).
   private final StatusSignal<Angle> drivePositionSignal;
   private final StatusSignal<AngularVelocity> driveVelocitySignal;
   private final StatusSignal<Voltage> driveVoltageSignal;
@@ -45,37 +44,35 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   private final VoltageOut driveVoltageOut = new VoltageOut(0);
   private final VoltageOut turnVoltageOut = new VoltageOut(0);
 
-  PhoenixSwerveModuleIO(SwerveModuleConfig config) {
-    config.TurnMotorConfig.ClosedLoopGeneral.withContinuousWrap(true);
-    config.TurnMotorConfig.Feedback.withFeedbackRemoteSensorID(config.EncoderConfig.CanCoderId)
-        .withFeedbackSensorSource(FeedbackSensorSourceValue.FusedCANcoder)
-        .withRotorToSensorRatio(config.TurnGearRatio);
-    config.DriveMotorConfig.Feedback.withSensorToMechanismRatio(config.DriveGearRatio);
+  PhoenixSwerveModuleIO(ResolvedModuleConfig config) {
+    this.driveMotor =
+        new OverTalonFX(config.driveMotorConfigInternal(), config.driveMotorId(), config.canBus());
+    this.turnMotor =
+        new OverTalonFX(config.turnMotorConfigInternal(), config.turnMotorId(), config.canBus());
+    this.canCoder = new OverCANCoder(config.encoderConfigInternal(), config.canBus());
 
-    this.driveMotor = new OverTalonFX(config.DriveMotorConfig, config.driveMotorId, config.CanBus);
-    this.turnMotor = new OverTalonFX(config.TurnMotorConfig, config.turnMotorId, config.CanBus);
-    this.canCoder = new OverCANCoder(config.EncoderConfig, config.CanBus);
-
-    turnMotor.setControl(turnVoltage.withPosition(0).withEnableFOC(config.useFOCTurn));
+    turnMotor.setControl(turnVoltage.withPosition(0).withEnableFOC(config.useFOCTurn()));
     driveMotor.setPosition(0);
 
-    drivePositionSignal = driveMotor.getPosition(false);
-    driveVelocitySignal = driveMotor.getVelocity(false);
-    driveVoltageSignal = driveMotor.getMotorVoltage(false);
-    driveFeedForwardSignal = driveMotor.getClosedLoopFeedForward(false);
-    driveStatorCurrentSignal = driveMotor.getTorqueCurrent(false);
-    driveSupplyCurrentSignal = driveMotor.getSupplyCurrent(false);
-    turnAngleSignal = canCoder.getAbsolutePosition(false);
-    turnVelocitySignal = canCoder.getVelocity(false);
+    this.drivePositionSignal = driveMotor.getPosition(false);
+    this.driveVelocitySignal = driveMotor.getVelocity(false);
+    this.driveVoltageSignal = driveMotor.getMotorVoltage(false);
+    this.driveFeedForwardSignal = driveMotor.getClosedLoopFeedForward(false);
+    this.driveStatorCurrentSignal = driveMotor.getTorqueCurrent(false);
+    this.driveSupplyCurrentSignal = driveMotor.getSupplyCurrent(false);
+    this.turnAngleSignal = canCoder.getAbsolutePosition(false);
+    this.turnVelocitySignal = canCoder.getVelocity(false);
 
-    // High-rate odometry and control signals on the signals actually read.
     BaseStatusSignal.setUpdateFrequencyForAll(
         200.0, drivePositionSignal, driveVelocitySignal, turnAngleSignal, turnVelocitySignal);
     BaseStatusSignal.setUpdateFrequencyForAll(
-        100.0, driveStatorCurrentSignal, driveSupplyCurrentSignal, driveVoltageSignal);
-    driveFeedForwardSignal.setUpdateFrequency(50.0);
+        100.0,
+        driveStatorCurrentSignal,
+        driveSupplyCurrentSignal,
+        driveVoltageSignal,
+        driveFeedForwardSignal);
 
-    inputSignals =
+    this.inputSignals =
         new BaseStatusSignal[] {
           drivePositionSignal,
           driveVelocitySignal,
@@ -86,6 +83,8 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
           turnAngleSignal,
           turnVelocitySignal
         };
+
+    BaseStatusSignal.refreshAll(inputSignals);
   }
 
   @Override

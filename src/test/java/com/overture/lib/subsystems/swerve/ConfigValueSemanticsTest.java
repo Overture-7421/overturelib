@@ -55,35 +55,46 @@ class ConfigValueSemanticsTest {
                 new ModuleWiring("Back Right", 6, 5, 10, 0.37))
             .build();
 
-    assertEquals("Front Left", chassis.frontLeft.ModuleName);
-    assertEquals(4, chassis.frontLeft.driveMotorId);
-    assertEquals(3, chassis.frontLeft.turnMotorId);
-    assertEquals(12, chassis.frontLeft.EncoderConfig.CanCoderId);
-    assertEquals(-0.14, chassis.frontLeft.EncoderConfig.Offset, kEpsilon);
+    assertEquals("Front Left", chassis.frontLeft.moduleName());
+    assertEquals(4, chassis.frontLeft.driveMotorId());
+    assertEquals(3, chassis.frontLeft.turnMotorId());
+    assertEquals(12, chassis.frontLeft.encoderConfig().CanCoderId);
+    assertEquals(-0.14, chassis.frontLeft.encoderConfig().Offset, kEpsilon);
     assertEquals(
-        InvertedValue.Clockwise_Positive, chassis.frontLeft.DriveMotorConfig.MotorOutput.Inverted);
+        InvertedValue.Clockwise_Positive,
+        chassis.frontLeft.driveMotorConfig().MotorOutput.Inverted);
     assertEquals(
         InvertedValue.CounterClockwise_Positive,
-        chassis.frontRight.DriveMotorConfig.MotorOutput.Inverted);
-    assertEquals(0.75, chassis.frontLeft.TurnDeadbandDegrees, kEpsilon);
-    assertEquals(DriveControlMode.VELOCITY_TORQUE_CURRENT_FOC, chassis.frontLeft.driveControlMode);
-    assertEquals(Units.inchesToMeters(4.0), chassis.frontLeft.WheelDiameter, kEpsilon);
-    assertEquals(7.03, chassis.frontLeft.DriveGearRatio, kEpsilon);
-    assertEquals(287.0 / 11.0, chassis.frontLeft.TurnGearRatio, kEpsilon);
+        chassis.frontRight.driveMotorConfig().MotorOutput.Inverted);
+    assertEquals(0.75, chassis.frontLeft.turnDeadbandDegrees(), kEpsilon);
     assertEquals(
-        NeutralModeValue.Brake, chassis.frontLeft.DriveMotorConfig.MotorOutput.NeutralMode);
-    assertEquals(NeutralModeValue.Coast, chassis.frontLeft.TurnMotorConfig.MotorOutput.NeutralMode);
-    assertEquals(12.0, chassis.frontLeft.DriveMotorConfig.Voltage.PeakForwardVoltage, kEpsilon);
-    assertEquals(-12.0, chassis.frontLeft.DriveMotorConfig.Voltage.PeakReverseVoltage, kEpsilon);
-    assertTrue(chassis.frontLeft.DriveMotorConfig.Slot0.kV > 0.0);
-    assertTrue(chassis.frontLeft.DriveMotorConfig.Slot1.kP >= 12.0);
-    assertTrue(chassis.frontLeft.useFOCDrive);
-    assertTrue(chassis.frontLeft.useFOCTurn);
+        DriveControlMode.VELOCITY_TORQUE_CURRENT_FOC, chassis.frontLeft.driveControlMode());
+    assertEquals(Units.inchesToMeters(4.0), chassis.frontLeft.wheelDiameterMeters(), kEpsilon);
+    assertEquals(7.03, chassis.frontLeft.driveGearRatio(), kEpsilon);
+    assertEquals(287.0 / 11.0, chassis.frontLeft.turnGearRatio(), kEpsilon);
+    assertEquals(
+        NeutralModeValue.Brake, chassis.frontLeft.driveMotorConfig().MotorOutput.NeutralMode);
+    assertEquals(
+        NeutralModeValue.Coast, chassis.frontLeft.turnMotorConfig().MotorOutput.NeutralMode);
+    assertEquals(12.0, chassis.frontLeft.driveMotorConfig().Voltage.PeakForwardVoltage, kEpsilon);
+    assertEquals(-12.0, chassis.frontLeft.driveMotorConfig().Voltage.PeakReverseVoltage, kEpsilon);
+    assertTrue(chassis.frontLeft.driveMotorConfig().Slot0.kV > 0.0);
+    assertTrue(chassis.frontLeft.driveMotorConfig().Slot1.kP >= 12.0);
+    assertTrue(chassis.frontLeft.useFOCDrive());
+    assertTrue(chassis.frontLeft.useFOCTurn());
 
-    // Resolved corners must not share mutable nested Phoenix config instances.
-    assertNotSame(chassis.frontLeft.DriveMotorConfig, chassis.frontRight.DriveMotorConfig);
-    assertNotSame(chassis.frontLeft.TurnMotorConfig, chassis.frontRight.TurnMotorConfig);
-    assertNotSame(chassis.frontLeft.EncoderConfig, chassis.frontRight.EncoderConfig);
+    // Mutating a returned snapshot must not affect the resolved config.
+    TalonFXConfiguration snapshot = chassis.frontLeft.driveMotorConfig();
+    snapshot.Slot0.kP = 999.0;
+    assertEquals(0.5, chassis.frontLeft.driveMotorConfig().Slot0.kP, kEpsilon);
+
+    assertNotSame(
+        chassis.frontLeft.driveMotorConfigInternal(),
+        chassis.frontRight.driveMotorConfigInternal());
+    assertNotSame(
+        chassis.frontLeft.turnMotorConfigInternal(), chassis.frontRight.turnMotorConfigInternal());
+    assertNotSame(
+        chassis.frontLeft.encoderConfigInternal(), chassis.frontRight.encoderConfigInternal());
   }
 
   @Test
@@ -97,11 +108,6 @@ class ConfigValueSemanticsTest {
     assertThrows(NullPointerException.class, builder::build);
   }
 
-  /**
-   * OverTalonFX and SwerveModuleConfig both snapshot a TalonFXConfiguration with {@code clone()}
-   * rather than copying it field by field. That is only safe while the clone reaches the nested
-   * config objects too.
-   */
   @Test
   void talonFXConfigurationCloneIsDeep() {
     TalonFXConfiguration original = new TalonFXConfiguration();

@@ -70,7 +70,10 @@ class OverPigeonTest {
     }
 
     @Override
-    public void readSimAccel(SimAccelSample out) {
+    public void refreshLinearAccelSignals() {}
+
+    @Override
+    public void readCachedSimAccel(SimAccelSample out) {
       out.properAccelXMps2 = simProperAxMps2;
       out.properAccelYMps2 = simProperAyMps2;
       out.properAccelZMps2 = simProperAzMps2;
@@ -79,7 +82,7 @@ class OverPigeonTest {
     }
 
     @Override
-    public void readLinearAccelSignals(AccelSample out) {
+    public void readCachedLinearAccelSignals(AccelSample out) {
       out.accelXGs = accelXGs;
       out.accelYGs = accelYGs;
       out.accelZGs = accelZGs;
@@ -148,6 +151,11 @@ class OverPigeonTest {
 
     @Override
     public BaseStatusSignal[] getOdometrySignals() {
+      return new BaseStatusSignal[0];
+    }
+
+    @Override
+    public BaseStatusSignal[] getChassisSignals() {
       return new BaseStatusSignal[0];
     }
 

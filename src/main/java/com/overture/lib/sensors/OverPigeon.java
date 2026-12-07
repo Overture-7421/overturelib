@@ -244,9 +244,52 @@ public class OverPigeon {
     return new Translation3d(axMps2 - gx, ayMps2 - gy, azMps2 - gz);
   }
 
-  private Translation3d readLinearAcceleration3d() {
+  /** Returns gravity-compensated, mount-rotated forward (+X) robot linear acceleration (m/s^2). */
+  public double getLinearAccelerationXMetersPerSecondSquared() {
+    io.refreshLinearAccelSignals();
+    return getCachedLinearAcceleration3dMetersPerSecondSquared().getX();
+  }
+
+  /** Returns gravity-compensated, mount-rotated leftward (+Y) robot linear acceleration (m/s^2). */
+  public double getLinearAccelerationYMetersPerSecondSquared() {
+    io.refreshLinearAccelSignals();
+    return getCachedLinearAcceleration3dMetersPerSecondSquared().getY();
+  }
+
+  /**
+   * Refreshes accelerometer/gravity signals in one batch and returns gravity-compensated,
+   * mount-pose-rotated planar linear acceleration in the robot frame, in meters per second squared.
+   */
+  public Translation2d getLinearAccelerationMetersPerSecondSquared() {
+    io.refreshLinearAccelSignals();
+    return getCachedLinearAccelerationMetersPerSecondSquared();
+  }
+
+  /**
+   * Returns planar robot-frame linear acceleration (m/s^2) from the most recently refreshed
+   * signals.
+   */
+  public Translation2d getCachedLinearAccelerationMetersPerSecondSquared() {
+    Translation3d lin = getCachedLinearAcceleration3dMetersPerSecondSquared();
+    return new Translation2d(lin.getX(), lin.getY());
+  }
+
+  /**
+   * Refreshes accelerometer/gravity signals in one batch and returns full 3D gravity-compensated,
+   * mount-pose-rotated linear acceleration in the robot frame, in meters per second squared.
+   */
+  public Translation3d getLinearAcceleration3dMetersPerSecondSquared() {
+    io.refreshLinearAccelSignals();
+    return getCachedLinearAcceleration3dMetersPerSecondSquared();
+  }
+
+  /**
+   * Returns full 3D robot-frame linear acceleration (m/s^2) from the most recently refreshed
+   * signals.
+   */
+  public Translation3d getCachedLinearAcceleration3dMetersPerSecondSquared() {
     if (io.hasSimAccelChannel()) {
-      io.readSimAccel(simAccelSample);
+      io.readCachedSimAccel(simAccelSample);
       double rollRad = Units.degreesToRadians(simAccelSample.rollDeg);
       double pitchRad = Units.degreesToRadians(simAccelSample.pitchDeg);
       return subtractChassisGravity(
@@ -256,7 +299,7 @@ public class OverPigeon {
           rollRad,
           pitchRad);
     }
-    io.readLinearAccelSignals(accelSample);
+    io.readCachedLinearAccelSignals(accelSample);
     double lx = subtractGravityMetersPerSecondSquared(accelSample.accelXGs, accelSample.gravityXGs);
     double ly = subtractGravityMetersPerSecondSquared(accelSample.accelYGs, accelSample.gravityYGs);
     double lz = subtractGravityMetersPerSecondSquared(accelSample.accelZGs, accelSample.gravityZGs);
@@ -264,33 +307,6 @@ public class OverPigeon {
         r00 * lx + r01 * ly + r02 * lz,
         r10 * lx + r11 * ly + r12 * lz,
         r20 * lx + r21 * ly + r22 * lz);
-  }
-
-  /** Returns gravity-compensated, mount-rotated forward (+X) robot linear acceleration (m/s^2). */
-  public double getLinearAccelerationXMetersPerSecondSquared() {
-    return readLinearAcceleration3d().getX();
-  }
-
-  /** Returns gravity-compensated, mount-rotated leftward (+Y) robot linear acceleration (m/s^2). */
-  public double getLinearAccelerationYMetersPerSecondSquared() {
-    return readLinearAcceleration3d().getY();
-  }
-
-  /**
-   * Refreshes accelerometer/gravity signals in one batch and returns gravity-compensated,
-   * mount-pose-rotated planar linear acceleration in the robot frame, in meters per second squared.
-   */
-  public Translation2d getLinearAccelerationMetersPerSecondSquared() {
-    Translation3d lin = readLinearAcceleration3d();
-    return new Translation2d(lin.getX(), lin.getY());
-  }
-
-  /**
-   * Refreshes accelerometer/gravity signals in one batch and returns full 3D gravity-compensated,
-   * mount-pose-rotated linear acceleration in the robot frame, in meters per second squared.
-   */
-  public Translation3d getLinearAcceleration3dMetersPerSecondSquared() {
-    return readLinearAcceleration3d();
   }
 
   /** Refreshes and returns the current yaw angle in degrees. */
@@ -339,6 +355,14 @@ public class OverPigeon {
   /** Returns the 200 Hz yaw and world-Z angular velocity signals for batched refresh. */
   public BaseStatusSignal[] getOdometrySignals() {
     return io.getOdometrySignals();
+  }
+
+  /**
+   * Returns all chassis-relevant signals (yaw, yaw-rate, and linear acceleration / tilt sources)
+   * for a single batched {@link BaseStatusSignal#refreshAll(BaseStatusSignal...)} pass.
+   */
+  public BaseStatusSignal[] getChassisSignals() {
+    return io.getChassisSignals();
   }
 
   /**

@@ -14,6 +14,10 @@ _Avoid_: Main loop, periodic helper, flush pipeline
 An end-of-tick action owned by a subsystem and executed by the **Overture Loop** immediately after commands run, eliminating one-tick command lag.
 _Avoid_: Late callback, deferred update
 
+**Log Sink**:
+The recording seam behind telemetry logging that writes to on-robot signal logs in production and to an in-memory adapter in tests.
+_Avoid_: Telemetry wrapper, logger backend
+
 **Tunables**:
 The single live-tuning registry synchronized by the **Overture Loop** so dashboard edits and Java state stay in step during testing and matches.
 _Avoid_: Tuning helper, dashboard facade, tunable registry wrapper
@@ -21,8 +25,12 @@ _Avoid_: Tuning helper, dashboard facade, tunable registry wrapper
 ### Swerve Drivetrain
 
 **Chassis**:
-The four-module swerve drivetrain subsystem responsible for localization, traction and battery constraints, and command-facing motion intents.
+The four-module swerve drivetrain subsystem responsible for localization, command-facing motion intents, and **Drivetrain I/O** orchestration.
 _Avoid_: Drivetrain service, swerve manager
+
+**Drivetrain Dynamics**:
+The closed-loop vehicle physics module that filters measured acceleration, adapts the **Grip Estimate** and **Battery Budget**, detects collisions and stalls, and resolves traction- and battery-bounded per-module commands.
+_Avoid_: Physics helper, constraint pipeline
 
 **Drivetrain I/O**:
 The hardware seam between the **Chassis** and physical or simulated swerve actuators and inertial sensors.

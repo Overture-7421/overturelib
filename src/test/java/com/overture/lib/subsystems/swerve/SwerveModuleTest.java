@@ -9,8 +9,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.BaseStatusSignal;
+import com.overture.lib.subsystems.swerve.SwerveChassisConfig.ResolvedModuleConfig;
+import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import edu.wpi.first.math.geometry.Rotation2d;
+import edu.wpi.first.math.kinematics.SwerveModulePosition;
 import edu.wpi.first.math.kinematics.SwerveModuleState;
+import edu.wpi.first.math.system.plant.DCMotor;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -58,7 +62,6 @@ class SwerveModuleTest {
     double lastOpenLoopVolts;
     boolean lastDriveFoc;
     boolean lastBrakeOverride;
-    int alertUpdateCalls;
 
     @Override
     public BaseStatusSignal[] getInputSignals() {
@@ -124,20 +127,25 @@ class SwerveModuleTest {
     }
 
     @Override
-    public void updateConnectionAlerts() {
-      alertUpdateCalls++;
-    }
+    public void updateConnectionAlerts() {}
   }
 
-  private static SwerveModuleConfig defaultConfig(DriveControlMode mode, boolean useFocDrive) {
-    SwerveModuleConfig cfg = new SwerveModuleConfig(4, 3);
-    cfg.ModuleName = "Front Left";
-    cfg.WheelDiameter = kWheelDiameterM;
-    cfg.useFOCDrive = useFocDrive;
-    cfg.useFOCTurn = true;
-    cfg.driveControlMode = mode;
-    cfg.TurnDeadbandDegrees = 0.5;
-    return cfg;
+  private static ResolvedModuleConfig resolvedConfig(DriveControlMode mode, boolean useFocDrive) {
+    SwerveChassisConfig chassis =
+        SwerveChassisConfig.builder()
+            .pigeonId(13)
+            .moduleGeometryMeters(0.56, 0.55)
+            .drivetrain(DCMotor.getKrakenX60Foc(1), 7.03, 26.0, kWheelDiameterM)
+            .massKg(65.0)
+            .useFOC(useFocDrive, true)
+            .driveControlMode(mode)
+            .modules(
+                new ModuleWiring("Front Left", 4, 3, 12, 0.0),
+                new ModuleWiring("Front Right", 8, 7, 11, 0.0),
+                new ModuleWiring("Back Left", 2, 1, 9, 0.0),
+                new ModuleWiring("Back Right", 6, 5, 10, 0.0))
+            .build();
+    return chassis.frontLeft;
   }
 
   @Test
@@ -151,53 +159,53 @@ class SwerveModuleTest {
     io.driveSupplyCurrentA = 18.5;
 
     SwerveModule module =
-        new SwerveModule(defaultConfig(DriveControlMode.PREFER_TORQUE_CURRENT_FOC, true), io);
-    module.readInputs();
+        new SwerveModule(resolvedConfig(DriveControlMode.PREFER_TORQUE_CURRENT_FOC, true), io);
 
-    assertEquals(2.5 * kWheelCircumferenceM, module.getPosition().distanceMeters, kEps);
-    assertEquals(90.0, module.getPosition().angle.getDegrees(), kEps);
-    assertEquals(10.0 * kWheelCircumferenceM, module.getState().speedMetersPerSecond, kEps);
-    assertEquals(90.0, module.getState().angle.getDegrees(), kEps);
+    SwerveModulePosition pos = new SwerveModulePosition();
+    SwerveModuleState vel = new SwerveModuleState();
+    module.copyPositionInto(pos);
+    module.copyStateInto(vel);
+
+    assertEquals(2.5 * kWheelCircumferenceM, pos.distanceMeters, kEps);
+    assertEquals(90.0, pos.angle.getDegrees(), kEps);
+    assertEquals(10.0 * kWheelCircumferenceM, vel.speedMetersPerSecond, kEps);
+    assertEquals(90.0, vel.angle.getDegrees(), kEps);
     assertEquals(6.2, module.getVoltageDrive(), kEps);
     assertEquals(42.0, module.getDriveStatorCurrentAmps(), kEps);
     assertEquals(18.5, module.getDriveSupplyCurrentAmps(), kEps);
   }
 
   @Test
-  void setStateAppliesPassiveZeroVoltBrakeAndTurnDeadbandAtStandstill() {
+  void setCommandAppliesPassiveZeroVoltBrakeAndTurnDeadbandAtStandstill() {
     FakeModuleIO io = new FakeModuleIO();
-    io.turnAngleRotations = 0.0;
-    io.driveVelocityRps = 0.0;
-
     SwerveModule module =
-        new SwerveModule(defaultConfig(DriveControlMode.PREFER_TORQUE_CURRENT_FOC, true), io);
-    module.readInputs();
+        new SwerveModule(resolvedConfig(DriveControlMode.PREFER_TORQUE_CURRENT_FOC, true), io);
 
-    module.setState(
-        new SwerveModuleState(0.0, Rotation2d.fromDegrees(0.2)), 0.0, 0.0, 0.5, 0.0, false);
+    module.setCommand(
+        new ModuleCommand(
+            new SwerveModuleState(0.0, Rotation2d.fromDegrees(0.2)), 0.0, 0.0, 0.5, 0.0),
+        false);
 
     assertEquals(TurnMode.ZERO_VOLTS, io.lastTurnMode);
     assertEquals(DriveMode.IDLE_BRAKE, io.lastDriveMode);
   }
 
   @Test
-  void setStateOptimizesReversalNegatesFeedForwardAndAppliesCubicCosineScaling() {
+  void setCommandOptimizesReversalNegatesFeedForwardAndDispatchesTorqueCurrent() {
     FakeModuleIO io = new FakeModuleIO();
-    io.turnAngleRotations = 0.0; // live azimuth = 0 deg
     io.driveVelocityRps = 1.0;
-
     SwerveModule module =
-        new SwerveModule(defaultConfig(DriveControlMode.PREFER_TORQUE_CURRENT_FOC, true), io);
-    module.readInputs();
+        new SwerveModule(resolvedConfig(DriveControlMode.PREFER_TORQUE_CURRENT_FOC, true), io);
 
-    // Target 150 deg: optimized to -30 deg with negated wheel speed and negated feedforward.
-    module.setState(
-        new SwerveModuleState(2.0, Rotation2d.fromDegrees(150.0)), Math.PI, 0.0, 20.0, 0.0, false);
+    module.setCommand(
+        new ModuleCommand(
+            new SwerveModuleState(2.0, Rotation2d.fromDegrees(150.0)), Math.PI, 0.0, 20.0, 0.0),
+        false);
 
     double cos30 = Math.cos(Math.toRadians(30.0));
     double cos3 = cos30 * cos30 * cos30;
 
-    assertTrue(module.isUsingTorqueCurrentControl());
+    assertTrue(module.usesTorqueCurrentControl());
     assertEquals(TurnMode.POSITION, io.lastTurnMode);
     assertEquals(-30.0 / 360.0, io.lastTurnTargetRot, kEps);
     assertEquals(0.5, io.lastTurnVelRps, kEps);
@@ -207,22 +215,18 @@ class SwerveModuleTest {
   }
 
   @Test
-  void velocityVoltageModeScalesAccelerationWhenKaConfiguredAndForwardsBrakeOverride() {
-    SwerveModuleConfig cfg = defaultConfig(DriveControlMode.VELOCITY_VOLTAGE, false);
-    cfg.DriveMotorConfig.Slot0.kA = 0.04;
+  void velocityVoltageModeForwardsFeedforwardAndBrakeOverride() {
     FakeModuleIO io = new FakeModuleIO();
-    io.turnAngleRotations = 0.0;
     io.driveVelocityRps = 2.0;
+    SwerveModule module =
+        new SwerveModule(resolvedConfig(DriveControlMode.VELOCITY_VOLTAGE, false), io);
 
-    SwerveModule module = new SwerveModule(cfg, io);
-    module.readInputs();
+    module.setCommand(
+        new ModuleCommand(new SwerveModuleState(3.0, Rotation2d.kZero), 0.0, 4.0, 0.0, 1.5), true);
 
-    module.setState(new SwerveModuleState(3.0, Rotation2d.kZero), 0.0, 4.0, 0.0, 1.5, true);
-
-    assertFalse(module.isUsingTorqueCurrentControl());
+    assertFalse(module.usesTorqueCurrentControl());
     assertEquals(DriveMode.VELOCITY_VOLTAGE, io.lastDriveMode);
     assertEquals(3.0 / kWheelCircumferenceM, io.lastWheelRps, kEps);
-    assertEquals(4.0 / kWheelCircumferenceM, io.lastWheelAccelRps2, kEps);
     assertEquals(1.5, io.lastFeedForward, kEps);
     assertFalse(io.lastDriveFoc);
     assertTrue(io.lastBrakeOverride);
@@ -232,7 +236,7 @@ class SwerveModuleTest {
   void setVoltageDriveStraightHoldsZeroAzimuthAndAppliesOpenLoopVolts() {
     FakeModuleIO io = new FakeModuleIO();
     SwerveModule module =
-        new SwerveModule(defaultConfig(DriveControlMode.PREFER_TORQUE_CURRENT_FOC, true), io);
+        new SwerveModule(resolvedConfig(DriveControlMode.PREFER_TORQUE_CURRENT_FOC, true), io);
 
     module.setVoltageDriveStraight(4.5);
 

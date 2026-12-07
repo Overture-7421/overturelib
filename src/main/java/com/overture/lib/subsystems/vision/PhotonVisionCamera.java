@@ -23,6 +23,9 @@ import org.photonvision.targeting.PhotonTrackedTarget;
 
 /** PhotonVision adapter for {@link VisionCamera} owning heading history and pose solving. */
 final class PhotonVisionCamera implements VisionCamera {
+  private static final double kTrigSolveYawLatencySeconds = 0.025;
+  private static final Pose3d[] kEmptyPoses3d = new Pose3d[0];
+
   record TargetObservation(int fiducialId, Transform3d bestCameraToTarget, double poseAmbiguity) {}
 
   record SolvedFrame(
@@ -32,7 +35,6 @@ final class PhotonVisionCamera implements VisionCamera {
       boolean isTrigSolve,
       List<TargetObservation> allTargets) {}
 
-  /** Hardware seam for PhotonCamera + PhotonPoseEstimator (implemented by hardware and fakes). */
   interface Source {
     void setRobotToCameraTransform(Transform3d robotToCamera);
 
@@ -43,12 +45,22 @@ final class PhotonVisionCamera implements VisionCamera {
     List<SolvedFrame> pollUnreadFrames(SingleTagStrategy singleTagStrategy);
   }
 
-  private static final double kTrigSolveYawLatencySeconds = 0.025;
-  private static final Pose3d[] kEmptyPoses3d = new Pose3d[0];
-
   private final AprilTagFieldLayout tagLayout;
   private final Source source;
   private final SingleTagStrategy singleTagStrategy;
+
+  static PhotonVisionCamera fromConfig(
+      CameraConfig.Photon cfg,
+      OverVision.Defaults defaults,
+      AprilTagFieldLayout tagLayout,
+      Transform3d initialRobotToCamera,
+      Source source) {
+    SingleTagStrategy strategy =
+        cfg.getSingleTagStrategy() != null
+            ? cfg.getSingleTagStrategy()
+            : defaults.singleTagStrategy;
+    return new PhotonVisionCamera(cfg.getName(), tagLayout, strategy, initialRobotToCamera, source);
+  }
 
   PhotonVisionCamera(
       String cameraName,
@@ -137,7 +149,7 @@ final class PhotonVisionCamera implements VisionCamera {
               yawLag));
     }
 
-    return new PollResult(out, null, clearTargets && out.isEmpty());
+    return new PollResult(out, Optional.empty(), clearTargets && out.isEmpty());
   }
 
   @Override

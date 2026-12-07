@@ -41,11 +41,14 @@ interface PigeonIO {
   /** Returns {@code true} when a simulated companion accelerometer channel is active. */
   boolean hasSimAccelChannel();
 
-  /** Refreshes tilt and populates {@code out} from the companion simulation accelerometer. */
-  void readSimAccel(SimAccelSample out);
+  /** Refreshes the accelerometer or simulation tilt signals from CAN. */
+  void refreshLinearAccelSignals();
 
-  /** Refreshes and populates all six raw accelerometer and gravity signals in one CAN batch. */
-  void readLinearAccelSignals(AccelSample out);
+  /** Populates {@code out} from the cached companion simulation accelerometer and tilt signals. */
+  void readCachedSimAccel(SimAccelSample out);
+
+  /** Populates {@code out} from the cached hardware accelerometer and gravity signals. */
+  void readCachedLinearAccelSignals(AccelSample out);
 
   /** Returns latency-compensated yaw (degrees) from the most recent batched odometry refresh. */
   double getLatencyCompensatedYawDegrees();
@@ -79,6 +82,9 @@ interface PigeonIO {
 
   /** Returns the 200 Hz yaw and world-Z angular velocity signals for batched refresh. */
   BaseStatusSignal[] getOdometrySignals();
+
+  /** Returns all chassis-relevant signals (yaw, yaw-rate, and accel/tilt) for one batched pass. */
+  BaseStatusSignal[] getChassisSignals();
 
   /** Returns the CAN bus this Pigeon lives on. */
   CANBus getCanBus();
