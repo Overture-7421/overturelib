@@ -13,7 +13,7 @@ everything is pinned to one alpha rather than floating:
 | Piece | Version | Where |
 | ----- | ------- | ----- |
 | WPILib | `2027.0.0-alpha-8` | `wpilibVersion` in `build.gradle` |
-| `wpilibYear` | `2027_alpha8` | `OvertureLib.json` |
+| `wpilibYear` | `2027_alpha7` | `OvertureLib.json` (GradleRIO alpha-8 keeps `2027_alpha7` for vendordep compatibility) |
 | CTRE Phoenix 6 | `26.70.0-alpha-2` | `vendordeps/Phoenix6-26.70.0-alpha-2.json` |
 | PhotonLib | `dev-v2027.0.0-alpha-2-88-g14cc2298` | `vendordeps/photonlib.json` |
 | Commands v2 | ships with WPILib | `vendordeps/CommandsV2.json` |
