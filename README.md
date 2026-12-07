@@ -1,7 +1,7 @@
 # OvertureLib
 
 Team 7421's vendor library for FRC, built against **WPILib 2027** (currently
-`2027.0.0-alpha-7`, for Systemcore) on **Java 25**.
+`2027.0.0-alpha-8`, for Systemcore) on **Java 25**.
 
 The library is Java only. The C++ version was removed with the move to WPILib 2027.
 
@@ -12,16 +12,15 @@ everything is pinned to one alpha rather than floating:
 
 | Piece | Version | Where |
 | ----- | ------- | ----- |
-| WPILib | `2027.0.0-alpha-7` | `wpilibVersion` in `build.gradle` |
-| `wpilibYear` | `2027_alpha7` | `OvertureLib.json` |
+| WPILib | `2027.0.0-alpha-8` | `wpilibVersion` in `build.gradle` |
+| `wpilibYear` | `2027_alpha8` | `OvertureLib.json` |
 | CTRE Phoenix 6 | `26.70.0-alpha-2` | `vendordeps/Phoenix6-26.70.0-alpha-2.json` |
 | PhotonLib | `dev-v2027.0.0-alpha-2-88-g14cc2298` | `vendordeps/photonlib.json` |
 | Commands v2 | ships with WPILib | `vendordeps/CommandsV2.json` |
 
-PhotonLib is a development snapshot on purpose. Its only 2027 release,
-`v2027.0.0-alpha-2`, was built for alpha 5 and does not link against alpha 7, and its
-snapshots from `-89` onwards are built for alpha 8, which Phoenix 6 has no release for.
-`-88` is the last snapshot built for alpha 7. Move all five rows together.
+WPILib 2027 alpha-8 remains compatible with the alpha-7 Phoenix 6 and PhotonLib `-88`
+vendordeps ahead of the vendordep-breaking Beta 1 release. Move the rows together when
+Beta 1 lands.
 
 ## Layout
 

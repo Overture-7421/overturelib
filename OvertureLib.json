@@ -2,7 +2,7 @@
     "fileName": "${fileName}",
     "name": "OvertureLib",
     "version": "${version}",
-    "wpilibYear": "2027_alpha7",
+    "wpilibYear": "2027_alpha8",
     "uuid": "f5b78b8e-1696-4920-b6a1-154fa9a48d06",
     "mavenUrls": [
         "https://overture-7421.github.io/overturelib/repo",
