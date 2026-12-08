@@ -57,13 +57,22 @@ public final class SwerveSetpointGenerator {
   private final ChassisProfile profile;
   private final SwerveDriveKinematics kinematics;
 
+  /**
+   * Constructs a physics-constrained setpoint generator for {@code profile} and {@code kinematics}.
+   * Owned internally by {@link DrivetrainDynamics} and usable directly in trajectory or dynamics
+   * simulations.
+   *
+   * @param profile physical drivetrain specification
+   * @param kinematics matching 4-module swerve kinematics
+   */
   public SwerveSetpointGenerator(ChassisProfile profile, SwerveDriveKinematics kinematics) {
     this.profile = profile;
     this.kinematics = kinematics;
   }
 
   /**
-   * Advances the setpoint by {@code dtSeconds} toward {@code desiredSpeeds}.
+   * Advances the setpoint by {@code dtSeconds} toward {@code desiredSpeeds} rotating around the
+   * chassis center. Use this overload when no off-center pivot point is active.
    *
    * @param prev previous feasible setpoint
    * @param desiredSpeeds requested robot-relative velocities
@@ -95,7 +104,9 @@ public final class SwerveSetpointGenerator {
   }
 
   /**
-   * Advances the setpoint by {@code dtSeconds} toward {@code desiredSpeeds}.
+   * Advances the setpoint by {@code dtSeconds} toward {@code desiredSpeeds} while optionally
+   * keeping an off-center {@code centerOfRotation} strictly planted under traction, anti-tip, and
+   * battery limits. Called every tick by {@link DrivetrainDynamics#step}.
    *
    * @param prev previous feasible setpoint
    * @param desiredSpeeds requested robot-relative velocities at chassis center
@@ -105,9 +116,8 @@ public final class SwerveSetpointGenerator {
    * @param supplyCurrentBudgetA maximum allowed total drivetrain supply current (A), or {@link
    *     Double#POSITIVE_INFINITY} for unlimited
    * @param perWheelGripScale optional per-wheel traction trim in {@code (0, 1]} (null = all 1.0)
-   * @param centerOfRotation active robot-frame center of rotation (meters); when non-zero, couples
-   *     linear/angular limiting, caps centrifugal orbit rate, and discretizes around this point so
-   *     the pivot stays strictly planted under speed, traction, and battery limits
+   * @param centerOfRotation active robot-frame center of rotation (meters); pass {@link
+   *     Translation2d#ZERO} for normal driving
    * @return next physically feasible setpoint with exact per-wheel feedforward force and accel
    */
   public SwerveSetpoint generate(

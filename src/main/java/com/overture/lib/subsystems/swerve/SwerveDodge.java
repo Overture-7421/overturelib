@@ -44,6 +44,13 @@ import org.wpilib.tunable.TunableTable;
 public final class SwerveDodge {
   /** Live-tunable parameters for {@link SwerveDodge}. */
   public static final class Config implements ComplexTunable {
+    /**
+     * Constructs a dodge configuration with default arc width, speed fraction, and flick threshold.
+     * Customize fields and pass to {@link SwerveChassisConfig.Builder#dodgeConfig(Config)} or
+     * {@link SwerveChassis#dodge} when changing default dodge feel.
+     */
+    public Config() {}
+
     /** Lateral dodge distance for a light Right-Stick flick just above threshold (meters). */
     public double minDodgeMeters = 0.42;
 
@@ -65,11 +72,23 @@ public final class SwerveDodge {
     /** Standard FRC field width used only as a dead-parallel tie-breaker (meters). */
     public double fieldWidthMeters = 8.07;
 
+    /**
+     * Returns the WPILib Tunables type identifier ({@code "SwerveDodge"}). Called automatically
+     * when {@code SwerveChassis} publishes dodge settings.
+     *
+     * @return tunable type name
+     */
     @Override
     public String getTunableType() {
       return "SwerveDodge";
     }
 
+    /**
+     * Publishes live dodge width, speed, flick threshold, and acceleration budget controls under
+     * {@code table}. Called automatically during chassis startup.
+     *
+     * @param table destination tunable table
+     */
     @Override
     public void publishTunable(TunableTable table) {
       TunableConfig cfg = TunableConfig.of(TunableOption.GET_ON_CHANGE);
@@ -158,12 +177,24 @@ public final class SwerveDodge {
     private double phi = 0.0;
     private double arcElapsedSeconds = 0.0;
 
+    /**
+     * Constructs a standalone dodge state machine. Used internally by {@link #createCommand} and in
+     * unit tests simulating dodge arcs without hardware.
+     *
+     * @param maxModuleSpeedMps chassis maximum linear wheel speed, in m/s
+     * @param config dodge tuning parameters
+     */
     public Engine(double maxModuleSpeedMps, Config config) {
       this.maxModuleSpeedMps = Math.max(0.5, maxModuleSpeedMps);
       this.cfg = Objects.requireNonNull(config, "config");
     }
 
-    /** Arms dodge mode while {@code RB} is held; each Right-Stick flick triggers a dodge arc. */
+    /**
+     * Arms dodge mode while the dodge button is held so each Right-Stick flick launches a dodge
+     * arc. Call when a dodge session begins.
+     *
+     * @param currentHeading current field-relative robot heading
+     */
     public void start(Rotation2d currentHeading) {
       phase = Phase.ARMED;
       flickReleased = false;
@@ -174,18 +205,40 @@ public final class SwerveDodge {
       lastHeading = Objects.requireNonNull(currentHeading, "currentHeading");
     }
 
+    /** Immediately cancels any armed or in-progress dodge arc and returns the engine to idle. */
     public void cancel() {
       phase = Phase.IDLE;
     }
 
+    /**
+     * Returns whether the dodge session has ended and the engine is idle.
+     *
+     * @return {@code true} when idle
+     */
     public boolean isFinished() {
       return phase == Phase.IDLE;
     }
 
+    /**
+     * Returns whether a dodge arc is currently actively driving the chassis.
+     *
+     * @return {@code true} while mid-arc
+     */
     public boolean isActive() {
       return phase == Phase.ARCING;
     }
 
+    /**
+     * Advances the dodge state machine by one control loop, returning overridden robot-relative
+     * speeds during an active arc (or passing through driver translation while armed).
+     *
+     * @param driverDesiredRobot normal driver-requested robot-relative speeds for this loop
+     * @param fieldFlickStick alliance-aware 2D field-oriented right-stick vector in {@code [-1,
+     *     1]^2}
+     * @param state fresh {@link ChassisState} for this loop
+     * @param buttonHeld {@code true} while the dodge hold button remains pressed
+     * @return computed {@link DodgeStep} speeds, rumble level, and status flags
+     */
     public DodgeStep step(
         ChassisVelocities driverDesiredRobot,
         Translation2d fieldFlickStick,
@@ -441,7 +494,9 @@ public final class SwerveDodge {
   }
 
   /**
-   * Builds a 2D field-oriented dodge command (bind with {@code button.onTrue(...)}).
+   * Builds a 2D field-oriented dodge command that stays armed while {@code holdButton} is held
+   * (bind with {@code button.onTrue(...)}). Most robot code should call the shorter {@link
+   * SwerveChassis#dodge} convenience wrappers instead of calling this directly.
    *
    * @param chassis swerve chassis
    * @param holdButton supplier returning true while the dodge button remains held

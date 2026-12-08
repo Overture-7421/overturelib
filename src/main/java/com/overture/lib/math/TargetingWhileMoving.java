@@ -29,19 +29,25 @@ public class TargetingWhileMoving {
   private final double accelCompFactor;
 
   /**
-   * Constructs a TargetingWhileMoving with the default acceleration compensation factor.
+   * Constructs a {@code TargetingWhileMoving} solver with the default acceleration lead factor
+   * ({@code 0.01 s}). Use this in a shooter or turret subsystem to compute virtual targets while
+   * driving.
    *
-   * @param distanceToTravelTime maps distance in meters to projectile travel time in seconds
+   * @param distanceToTravelTime lookup table mapping shot distance in meters to projectile flight
+   *     time in seconds
    */
   public TargetingWhileMoving(InterpolatingTable distanceToTravelTime) {
     this(distanceToTravelTime, 0.01);
   }
 
   /**
-   * Constructs a TargetingWhileMoving.
+   * Constructs a {@code TargetingWhileMoving} solver with a custom acceleration extrapolation
+   * factor. Use this when tuning how strongly chassis acceleration shifts the virtual target during
+   * hard braking or launching.
    *
-   * @param distanceToTravelTime maps distance in meters to projectile travel time in seconds
-   * @param accelCompFactor how far ahead, in seconds, acceleration is extrapolated
+   * @param distanceToTravelTime lookup table mapping shot distance in meters to projectile flight
+   *     time in seconds
+   * @param accelCompFactor how far ahead, in seconds, chassis acceleration is extrapolated
    */
   public TargetingWhileMoving(InterpolatingTable distanceToTravelTime, double accelCompFactor) {
     this.distanceToTravelTime = distanceToTravelTime;
@@ -49,24 +55,25 @@ public class TargetingWhileMoving {
   }
 
   /**
-   * Sets the real (stationary) target location.
+   * Sets the real (stationary) field target location that subsequent {@code getMovingTarget(...)}
+   * calls compensate around. Call this whenever the target changes (for example, on alliance flip
+   * or when switching between scoring and passing targets).
    *
-   * @param targetLocation the field relative target location
+   * @param targetLocation the field-relative target location, in meters
    */
   public void setTargetLocation(Translation2d targetLocation) {
     this.targetLocation = targetLocation;
   }
 
   /**
-   * Returns the virtual target to aim at while moving, measured from the robot center.
-   *
-   * <p>Correct when the shooter sits at the robot's center. For an offset shooter or turret, use
-   * {@link #getMovingTarget(Pose2d, ChassisVelocities, ChassisAccels, Translation2d)}.
+   * Returns the virtual field target to aim at while moving, measured from the robot center. Use
+   * this for center-mounted shooters when aiming while driving; for an off-center shooter or
+   * turret, use {@link #getMovingTarget(Pose2d, ChassisVelocities, ChassisAccels, Translation2d)}.
    *
    * @param robotPose the current robot pose
-   * @param fieldRelativeSpeed the field relative chassis speeds
-   * @param fieldRelativeAccel the field relative chassis accelerations
-   * @return the field relative virtual target location
+   * @param fieldRelativeSpeed the field-relative chassis speeds
+   * @param fieldRelativeAccel the field-relative chassis accelerations
+   * @return the field-relative virtual target location, in meters
    */
   public Translation2d getMovingTarget(
       Pose2d robotPose, ChassisVelocities fieldRelativeSpeed, ChassisAccels fieldRelativeAccel) {
@@ -79,22 +86,17 @@ public class TargetingWhileMoving {
   }
 
   /**
-   * Returns the virtual target to aim at while moving, measured from the shooter.
-   *
-   * <p>Time of flight is looked up from the shooter's position, and the shooter's own velocity is
-   * used: the chassis velocity plus omega x r from the robot spinning. The acceleration term still
-   * uses the chassis acceleration; the shooter's extra centripetal and tangential acceleration is
-   * left out because it is tiny once multiplied by {@code accelCompFactor}.
-   *
-   * <p>Aim from {@link #getShooterLocation} and use the distance from it to the returned point for
-   * the shooter tables, so every part of the shot is measured from the same place.
+   * Returns the virtual field target to aim at while moving, measured from an offset shooter or
+   * turret pivot. Time of flight is measured from {@link #getShooterLocation} and velocity includes
+   * the {@code omega x r} swing from chassis rotation. Use this for turrets or off-center shooters
+   * when shooting on the move.
    *
    * @param robotPose the current robot pose
-   * @param fieldRelativeSpeed the field relative chassis speeds
-   * @param fieldRelativeAccel the field relative chassis accelerations
-   * @param robotToShooter where the shot leaves from (for a turret, its pivot), in the robot frame:
+   * @param fieldRelativeSpeed the field-relative chassis speeds
+   * @param fieldRelativeAccel the field-relative chassis accelerations
+   * @param robotToShooter where the shot leaves from (or the turret pivot), in the robot frame:
    *     meters, +X forward, +Y left
-   * @return the field relative virtual target location
+   * @return the field-relative virtual target location, in meters
    */
   public Translation2d getMovingTarget(
       Pose2d robotPose,
@@ -112,25 +114,27 @@ public class TargetingWhileMoving {
   }
 
   /**
-   * Field position of the shooter.
+   * Returns the shooter's (or turret pivot's) current field position. Use this to compute true
+   * range and bearing from an off-center shooter to the virtual target before looking up flywheel
+   * speed or hood angle.
    *
    * @param robotPose the current robot pose
    * @param robotToShooter shooter offset in the robot frame, meters, +X forward, +Y left
-   * @return the field relative shooter location
+   * @return the field-relative shooter location, in meters
    */
   public static Translation2d getShooterLocation(Pose2d robotPose, Translation2d robotToShooter) {
     return robotPose.getTranslation().plus(robotToShooter.rotateBy(robotPose.getRotation()));
   }
 
   /**
-   * Field relative velocity of the shooter: the chassis velocity plus omega x r, where r is the
-   * shooter offset rotated into the field frame. When the robot only spins, an offset shooter still
-   * moves sideways at omega * |r|.
+   * Returns the field-relative velocity of an off-center shooter ({@code chassisVel + omega x r}).
+   * Use this together with {@link #getTurretAimRate} or {@link #getFieldAimRate} so spinning the
+   * chassis does not introduce aim lag on an off-center turret or shooter.
    *
    * @param robotPose the current robot pose
-   * @param fieldRelativeSpeed the field relative chassis speeds
+   * @param fieldRelativeSpeed the field-relative chassis speeds
    * @param robotToShooter shooter offset in the robot frame, meters, +X forward, +Y left
-   * @return the shooter's field relative velocity; omega is the chassis omega
+   * @return the shooter's field-relative velocity; {@code omega} equals the chassis omega
    */
   public static ChassisVelocities getShooterVelocity(
       Pose2d robotPose, ChassisVelocities fieldRelativeSpeed, Translation2d robotToShooter) {
@@ -141,17 +145,14 @@ public class TargetingWhileMoving {
   }
 
   /**
-   * How fast a turret's robot relative angle must change, in radians per second (CCW positive), to
-   * stay on a fixed field point. Multiply by the turret's velocity gain and use it as a feedforward
-   * so the turret does not lag while driving past the target or while the chassis turns.
+   * Returns how fast a turret's robot-relative angle must change (rad/s, CCW positive) to stay
+   * pointed at {@code aimPoint} while driving and spinning. Feed this into the turret motor's
+   * velocity feedforward so the turret tracks smoothly without lagging behind strafing or rotation.
    *
-   * <p>This is the exact derivative of atan2(aimPoint - shooter) - robot heading. When the robot
-   * only spins it reduces to -omega, which is what a chassis-omega feedforward alone covers.
-   *
-   * @param shooterLocation field relative shooter (turret pivot) location
-   * @param shooterVelocity the shooter's field relative velocity, from {@link #getShooterVelocity}
+   * @param shooterLocation field-relative shooter (turret pivot) location, in meters
+   * @param shooterVelocity the shooter's field-relative velocity, from {@link #getShooterVelocity}
    * @param aimPoint the field point being aimed at, usually the virtual target
-   * @return the rate of the turret's robot relative angle, radians per second
+   * @return the required rate of the turret's robot-relative angle, in radians per second
    */
   public static double getTurretAimRate(
       Translation2d shooterLocation, ChassisVelocities shooterVelocity, Translation2d aimPoint) {
@@ -159,20 +160,32 @@ public class TargetingWhileMoving {
   }
 
   /**
-   * How fast the field angle from the shooter to a fixed point is changing, in radians per second
-   * (CCW positive). This is the heading rate to feed forward when aiming with the chassis instead
-   * of a turret.
+   * Returns how fast the field bearing from {@code shooterLocation} to {@code aimPoint} is changing
+   * (rad/s, CCW positive). Pass this as the velocity feedforward to {@code
+   * SwerveChassis.aimAt(...)} when aiming with the whole chassis while strafing past a target.
    *
-   * @param shooterLocation field relative shooter location
-   * @param shooterVelocity the shooter's field relative velocity, from {@link #getShooterVelocity}
+   * @param shooterLocation field-relative shooter location, in meters
+   * @param shooterVelocity the shooter's field-relative velocity, from {@link #getShooterVelocity}
    * @param aimPoint the field point being aimed at, usually the virtual target
-   * @return the rate of the field angle to the aim point, radians per second
+   * @return the rate of the field bearing to {@code aimPoint}, in radians per second
    */
   public static double getFieldAimRate(
       Translation2d shooterLocation, ChassisVelocities shooterVelocity, Translation2d aimPoint) {
     return getFieldAimRate(shooterLocation, shooterVelocity, aimPoint, 0.0);
   }
 
+  /**
+   * Returns how fast the field bearing from {@code shooterLocation} to {@code aimPoint} is changing
+   * (rad/s, CCW positive), clamping the denominator distance to at least {@code minRangeMeters}.
+   * Use this overload when the robot may drive very close to the aim point so the feedforward rate
+   * does not spike at near-zero range.
+   *
+   * @param shooterLocation field-relative shooter location, in meters
+   * @param shooterVelocity the shooter's field-relative velocity
+   * @param aimPoint the field point being aimed at
+   * @param minRangeMeters minimum effective distance floor in meters to prevent singularity spikes
+   * @return the rate of the field bearing to {@code aimPoint}, in radians per second
+   */
   public static double getFieldAimRate(
       Translation2d shooterLocation,
       ChassisVelocities shooterVelocity,
@@ -188,6 +201,17 @@ public class TargetingWhileMoving {
     return (dy * shooterVelocity.vx - dx * shooterVelocity.vy) / effR2;
   }
 
+  /**
+   * Returns the angular acceleration (rad/s^2, CCW positive) of the field bearing from {@code
+   * shooterLocation} to {@code aimPoint}. Use this as second-order phase-lead feedforward for
+   * high-speed target tracking (for example, inside {@code SwerveChassis.calculateHeadingOmega}).
+   *
+   * @param shooterLocation field-relative shooter location, in meters
+   * @param shooterVelocity the shooter's field-relative velocity
+   * @param fieldRelativeAccel field-relative linear acceleration (nullable to use Coriolis only)
+   * @param aimPoint the field point being aimed at
+   * @return angular acceleration of the bearing to {@code aimPoint}, in rad/s^2
+   */
   public static double getFieldAimAccel(
       Translation2d shooterLocation,
       ChassisVelocities shooterVelocity,
@@ -196,6 +220,19 @@ public class TargetingWhileMoving {
     return getFieldAimAccel(shooterLocation, shooterVelocity, fieldRelativeAccel, aimPoint, 0.0);
   }
 
+  /**
+   * Returns the angular acceleration (rad/s^2, CCW positive) of the field bearing from {@code
+   * shooterLocation} to {@code aimPoint}, clamping the denominator distance to at least {@code
+   * minRangeMeters}. Use this when driving close to the target so second-order aim feedforward
+   * stays well-behaved.
+   *
+   * @param shooterLocation field-relative shooter location, in meters
+   * @param shooterVelocity the shooter's field-relative velocity
+   * @param fieldRelativeAccel field-relative linear acceleration (nullable to use Coriolis only)
+   * @param aimPoint the field point being aimed at
+   * @param minRangeMeters minimum effective distance floor in meters to prevent singularity spikes
+   * @return angular acceleration of the bearing to {@code aimPoint}, in rad/s^2
+   */
   public static double getFieldAimAccel(
       Translation2d shooterLocation,
       ChassisVelocities shooterVelocity,

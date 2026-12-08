@@ -25,6 +25,10 @@ final class SlipAwarePoseEstimatorTunables {
 
   private SlipAwarePoseEstimatorTunables() {}
 
+  /**
+   * Binds all core, advanced, and read-only pose estimator dashboard entries under {@code table}.
+   * Invoked by {@link SlipAwarePoseEstimator#publishTunable(TunableTable)}.
+   */
   static void publish(
       SlipAwarePoseEstimator estimator, SlipAwarePoseEstimator.Config config, TunableTable table) {
     TunableTable adv = table.getTable("Advanced");

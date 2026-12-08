@@ -41,11 +41,18 @@ interface DrivetrainIO {
     double batteryVoltageV = 12.0;
   }
 
+  /**
+   * Refreshes and populates all four module states, IMU readings, and battery voltage into {@code
+   * out}.
+   */
   void readInputs(Inputs out);
 
+  /** Dispatches the four resolved per-module commands to hardware (or X-mode lock when flagged). */
   void setModuleCommands(ModuleCommand[] commands, boolean forceAngleAndBrake);
 
+  /** Locks all four wheels straight forward and applies open-loop {@code volts} for SysId. */
   void setVoltageDriveStraight(double volts);
 
+  /** Updates Driver Station disconnection alerts for the Pigeon 2 and all four swerve modules. */
   void updateConnectionAlerts();
 }

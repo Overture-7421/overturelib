@@ -253,11 +253,16 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
      */
     public double cameraLearnMaxTurnRateRadiansPerSecond = 1.5;
 
-    /** Constructs a configuration with simulation-tuned defaults. */
+    /**
+     * Constructs a configuration with simulation-tuned defaults. Use this when customizing pose
+     * estimator noise, outlier gates, or camera-offset learning before passing it to {@code
+     * SwerveChassisConfig.Builder#estimatorConfig(Config)}.
+     */
     public Config() {}
 
     /**
-     * Copies another configuration by value and clamps fields into valid ranges.
+     * Copies another configuration by value and clamps fields into valid ranges. Used internally to
+     * snapshot settings at construction time.
      *
      * @param other configuration to copy
      */
@@ -455,7 +460,9 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   private final double[] scratchBiasVec = new double[3];
 
   /**
-   * Constructs a {@link SlipAwarePoseEstimator} with default configuration.
+   * Constructs a {@link SlipAwarePoseEstimator} with default configuration. {@code SwerveChassis}
+   * creates this internally; construct directly only if building a standalone localization filter
+   * or unit test.
    *
    * @param kinematics drivetrain kinematics
    * @param gyroAngle current gyro angle
@@ -471,7 +478,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   }
 
   /**
-   * Constructs a {@link SlipAwarePoseEstimator}.
+   * Constructs a {@link SlipAwarePoseEstimator} with explicit tuning parameters. Use this when
+   * testing custom estimator noise or outlier-gating settings outside {@code SwerveChassis}.
    *
    * @param kinematics drivetrain kinematics
    * @param gyroAngle current gyro angle
@@ -584,7 +592,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
 
   /**
    * Updates the estimator using the current WPILib timestamp and wheel/gyro odometry only (no IMU
-   * linear acceleration).
+   * linear acceleration). Use this if no accelerometer is available; encoder-only kinematic slip
+   * detection still runs automatically.
    *
    * @param gyroAngle current gyro heading
    * @param modulePositions current swerve module positions
@@ -597,7 +606,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
 
   /**
    * Updates the estimator using the current WPILib timestamp, wheel/gyro odometry, and robot-frame
-   * linear acceleration from the IMU.
+   * linear acceleration from the IMU. Use this in live loops when gravity-compensated IMU
+   * acceleration is available so wheel slip and impacts inflate wheel uncertainty automatically.
    *
    * @param gyroAngle current gyro heading
    * @param modulePositions current swerve module positions
@@ -621,7 +631,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   }
 
   /**
-   * Updates the estimator at an explicit timestamp without IMU linear acceleration.
+   * Updates the estimator at an explicit timestamp without IMU linear acceleration. Use this in
+   * deterministic unit tests, log replays, or high-rate odometry threads with custom timestamps.
    *
    * @param currentTimeSeconds current timestamp, in seconds
    * @param gyroAngle current gyro heading
@@ -635,7 +646,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
 
   /**
    * Updates the estimator at an explicit timestamp with wheel/gyro odometry and robot-frame linear
-   * acceleration from the IMU.
+   * acceleration from the IMU. Called each tick by {@code SwerveChassis}; also useful for offline
+   * replay tests with simulated timestamps.
    *
    * @param currentTimeSeconds current timestamp, in seconds
    * @param gyroAngle current gyro heading
@@ -848,7 +860,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
 
   /**
    * Fuses a latency-compensated AprilTag vision measurement into the estimator, replaying all newer
-   * odometry steps and vision measurements when the frame arrives out of order.
+   * odometry steps and vision measurements when the frame arrives out of order. Called
+   * automatically by {@code OverVision} through {@code SwerveChassis.addVisionMeasurement}.
    *
    * @param measurement the vision measurement to fuse
    * @return {@code true} if the measurement passed gating and was fused; {@code false} if dropped
@@ -1148,7 +1161,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
 
   /**
    * Resets the robot's position, gyro baseline, module baseline, and history buffer while keeping
-   * learned camera mounting offsets intact.
+   * learned camera mounting offsets intact. Use this at the start of autonomous or when placing the
+   * robot at a known field pose.
    *
    * @param gyroAngle current gyro angle
    * @param modulePositions current swerve module positions
@@ -1164,7 +1178,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
 
   /**
    * Resets the robot's pose and history buffer while keeping the existing gyro and module baselines
-   * and learned camera offsets.
+   * and learned camera offsets. Use this when updating the estimated pose without re-reading raw
+   * wheel encoders.
    *
    * @param pose known robot pose on the field
    */
@@ -1209,9 +1224,11 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   }
 
   /**
-   * Resets only the robot's translation, keeping its current heading.
+   * Resets only the robot's field X/Y translation while keeping its current heading. Use this when
+   * touching a known field wall or scoring structure whose position is known but heading should
+   * stay untouched.
    *
-   * @param translation known field translation
+   * @param translation known field translation, in meters
    */
   public void resetTranslation(Translation2d translation) {
     Objects.requireNonNull(translation, "translation");
@@ -1232,7 +1249,9 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   }
 
   /**
-   * Resets only the robot's rotation, keeping its current translation and translation covariance.
+   * Resets only the robot's heading while keeping its current translation and translation
+   * covariance. Use this when re-zeroing driver-oriented heading or applying a vision yaw watchdog
+   * correction.
    *
    * @param rotation known field heading
    */
@@ -1250,7 +1269,11 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     consecutiveGateRejects = 0;
   }
 
-  /** Zeros all learned per-camera mounting offsets and restores their initial prior covariance. */
+  /**
+   * Zeros all learned per-camera mounting offsets and restores their initial prior covariance. Call
+   * this (or toggle {@code CameraOffsets/Reset} on the dashboard) after physically remounting or
+   * adjusting a camera bracket.
+   */
   public void resetLearnedCameraOffsets() {
     for (CameraBiasSlot slot : cameraBiasSlots) {
       slot.reset(
@@ -1259,7 +1282,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   }
 
   /**
-   * Returns the latest estimated field pose.
+   * Returns the latest fused field pose estimate. Use this whenever robot code needs where the
+   * robot currently is on the field.
    *
    * @return estimated robot pose
    */
@@ -1269,7 +1293,9 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
 
   /**
    * Samples the pose history at a past timestamp, interpolating linearly in SE(2) between
-   * neighboring snapshots and clamping to the retained buffer bounds.
+   * neighboring snapshots and clamping to the retained buffer bounds. Use this to align delayed
+   * sensor readings (such as game-piece vision or Limelight MegaTag1 yaw checks) with where the
+   * robot was at capture time.
    *
    * @param timestampSeconds timestamp to sample at, in seconds
    * @return interpolated pose, or {@link Optional#empty()} if no odometry updates are buffered
@@ -1313,7 +1339,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   }
 
   /**
-   * Returns a defensive snapshot of the current estimator configuration.
+   * Returns a defensive snapshot of the current estimator configuration (including any live
+   * dashboard tunable edits). Use this for diagnostics or tests inspecting active filter settings.
    *
    * @return copy of the active configuration
    */
@@ -1323,9 +1350,10 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
 
   /**
    * Returns the learned mounting offset for {@code cameraId}, or {@link CameraOffset#ZERO} if that
-   * camera has not yet been allocated.
+   * camera has not yet been allocated. Use this in telemetry or pit checks to see if a camera's
+   * measured CAD transform is systematically off by a few centimeters or degrees.
    *
-   * @param cameraId camera index
+   * @param cameraId camera index assigned in {@code OverVision}
    * @return learned camera offset in robot coordinates
    */
   public CameraOffset getLearnedCameraOffset(int cameraId) {
@@ -1337,8 +1365,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   }
 
   /**
-   * Returns the filtered IMU-minus-wheel acceleration residual magnitude, in meters per second
-   * squared.
+   * Returns the filtered IMU-minus-wheel acceleration residual magnitude in {@code m/s^2}. Use this
+   * in telemetry or tuning to verify slip detection sensitivity on a given carpet.
    *
    * @return slip residual magnitude, in {@code m/s^2}
    */
@@ -1347,7 +1375,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   }
 
   /**
-   * Returns whether the slip reaction was active on the latest odometry step.
+   * Returns whether the slip reaction was active on the latest odometry step. Use this for
+   * diagnostics or driver telemetry to see when wheelspin or collisions are inflating uncertainty.
    *
    * @return {@code true} while wheel uncertainty is being inflated for slip or impact
    */
@@ -1356,7 +1385,9 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   }
 
   /**
-   * Returns the combined 1-sigma X/Y position uncertainty {@code sqrt(P_xx + P_yy)}, in meters.
+   * Returns the combined 1-sigma X/Y position uncertainty {@code sqrt(P_xx + P_yy)}, in meters. Use
+   * this if a precision auto-align or long-range shot wants to verify pose confidence before
+   * firing.
    *
    * @return 1-sigma planar position uncertainty, in meters
    */
@@ -1365,7 +1396,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   }
 
   /**
-   * Returns the 1-sigma heading uncertainty {@code sqrt(P_thetatheta)}, in radians.
+   * Returns the 1-sigma heading uncertainty {@code sqrt(P_thetatheta)}, in radians. Use this in
+   * diagnostics or readiness checks to inspect heading confidence.
    *
    * @return 1-sigma heading uncertainty, in radians
    */
@@ -1374,7 +1406,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   }
 
   /**
-   * Returns the total number of vision frames fused since startup.
+   * Returns the total number of vision frames fused since startup. Use this in match telemetry or
+   * bench checks to confirm cameras are actively feeding pose updates.
    *
    * @return accepted vision frame count
    */
@@ -1383,7 +1416,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   }
 
   /**
-   * Returns the total number of vision frames rejected or dropped since startup.
+   * Returns the total number of vision frames rejected or dropped since startup. Use this in
+   * telemetry to spot overly aggressive gating or misconfigured camera transforms.
    *
    * @return rejected vision frame count
    */
@@ -1393,11 +1427,24 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
 
   /* ------------------------------------- ComplexTunable ------------------------------------- */
 
+  /**
+   * Returns the WPILib Tunables type identifier for this estimator ({@code
+   * "SlipAwarePoseEstimator"}). Called automatically by {@code Tunables.publish(...)}.
+   *
+   * @return tunable type name
+   */
   @Override
   public String getTunableType() {
     return "SlipAwarePoseEstimator";
   }
 
+  /**
+   * Publishes core tuning knobs, advanced filter settings, and read-only diagnostic state under
+   * {@code table}. Called automatically when {@code SwerveChassis} publishes this estimator to the
+   * dashboard.
+   *
+   * @param table destination tunable table
+   */
   @Override
   public void publishTunable(TunableTable table) {
     SlipAwarePoseEstimatorTunables.publish(this, config, table);

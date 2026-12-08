@@ -143,6 +143,10 @@ final class LimelightVisionCamera implements VisionCamera {
     this.source.setImuAssistAlpha(imuAssistAlpha);
   }
 
+  /**
+   * Converts a WPILib 3D robot-to-camera transform into Limelight's 6-element robot-space pose
+   * array {@code [forward, right, up, rollDeg, pitchDeg, yawDeg]}.
+   */
   static double[] toLimelightRobotSpacePose(Transform3d robotToCamera) {
     return new double[] {
       robotToCamera.getX(),

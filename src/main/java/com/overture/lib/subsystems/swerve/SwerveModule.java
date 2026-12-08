@@ -58,6 +58,10 @@ final class SwerveModule {
     readInputs();
   }
 
+  /**
+   * Optimizes azimuth angle, applies cubic cosine velocity scaling, detects idle turn deadband and
+   * standstill 0 V drive brake, and scales feedforward signs when azimuth flips by 180 degrees.
+   */
   static ConditionedCommand conditionCommand(
       ModuleCommand command,
       SwerveModuleVelocity measuredState,

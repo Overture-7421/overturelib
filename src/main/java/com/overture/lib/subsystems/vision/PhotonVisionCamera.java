@@ -49,6 +49,10 @@ final class PhotonVisionCamera implements VisionCamera {
   private final Source source;
   private final SingleTagStrategy singleTagStrategy;
 
+  /**
+   * Builds a {@link PhotonVisionCamera} from typed config and shared defaults, substituting a fake
+   * {@link Source} in unit tests when non-null.
+   */
   static PhotonVisionCamera fromConfig(
       CameraConfig.Photon cfg,
       OverVision.Defaults defaults,

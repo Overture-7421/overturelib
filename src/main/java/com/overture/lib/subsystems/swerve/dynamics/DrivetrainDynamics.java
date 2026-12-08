@@ -62,7 +62,16 @@ public final class DrivetrainDynamics {
   private static final double kMinSupplyBudgetScale = 0.15;
   private static final double kMaxFeedforwardVolts = 4.0;
 
-  /** Ready-to-send closed-loop command for a single swerve module. */
+  /**
+   * Ready-to-send closed-loop command for a single swerve module.
+   *
+   * @param targetState desired wheel linear velocity and azimuth angle
+   * @param azimuthVelocityRadPerSec analytical steer angular velocity feedforward, in rad/s
+   * @param wheelAccelMps2 commanded longitudinal wheel acceleration feedforward, in m/s^2
+   * @param feedforwardStatorAmps traction- and budget-clamped stator current feedforward for
+   *     TorqueCurrentFOC, in amps
+   * @param feedforwardVolts resistive voltage feedforward for VelocityVoltage fallback, in volts
+   */
   public record ModuleCommand(
       SwerveModuleVelocity targetState,
       double azimuthVelocityRadPerSec,
@@ -70,7 +79,18 @@ public final class DrivetrainDynamics {
       double feedforwardStatorAmps,
       double feedforwardVolts) {}
 
-  /** Output of one {@link #step} call: feasible chassis speeds, module commands, and state. */
+  /**
+   * Output of one {@link #step} call containing feasible chassis speeds, resolved per-module
+   * commands, and live estimator telemetry.
+   *
+   * @param setpointSpeeds traction- and battery-feasible robot-relative chassis velocities
+   * @param moduleCommands 4-element array of per-module commands (FL, FR, BL, BR)
+   * @param estimatedMu active carpet friction coefficient {@code mu}
+   * @param estimatedBatteryResistanceOhm estimated battery internal resistance in ohms
+   * @param currentBudgetA active total drivetrain supply-current budget in amps
+   * @param colliding {@code true} if the collision detector hold window is currently active
+   * @param estimatedSupplyCurrentA predicted drivetrain supply current draw for this step, in amps
+   */
   public record StepResult(
       ChassisVelocities setpointSpeeds,
       ModuleCommand[] moduleCommands,
@@ -95,6 +115,21 @@ public final class DrivetrainDynamics {
   private double filteredAccelY = 0.0;
   private double stallDurationSeconds = 0.0;
 
+  /**
+   * Constructs a {@code DrivetrainDynamics} pipeline. Created internally by {@code SwerveChassis};
+   * construct directly when testing vehicle physics, stall protection, or setpoint anti-windup in
+   * isolation.
+   *
+   * @param profile physical drivetrain specification
+   * @param kinematics matching 4-module swerve kinematics
+   * @param batteryVoltageFloorV minimum target battery voltage under load, in volts
+   * @param minBudgetA minimum drivetrain supply-current budget, in amps
+   * @param maxBudgetA maximum drivetrain supply-current budget, in amps
+   * @param brakeDragKSAmps drive Slot 1 static current cancelled during active braking, in amps
+   * @param brakeDragKVAmpsPerWheelRps drive Slot 1 viscous current cancelled during braking, in
+   *     A/rps
+   * @param initialModuleAngles initial measured angles of the four swerve modules
+   */
   public DrivetrainDynamics(
       ChassisProfile profile,
       SwerveDriveKinematics kinematics,
@@ -116,6 +151,23 @@ public final class DrivetrainDynamics {
             Objects.requireNonNull(initialModuleAngles, "initialModuleAngles"), profile.massKg());
   }
 
+  /**
+   * Feeds fresh per-loop sensor measurements into the collision detector, acceleration filter,
+   * online carpet grip estimator, and battery budgeter. Call once per loop before {@link #step}
+   * (handled automatically by {@code SwerveChassis.periodic()}).
+   *
+   * @param measuredStates measured module velocities (FL, FR, BL, BR)
+   * @param measuredSpeeds measured robot-relative chassis velocities
+   * @param measuredAccels differentiated robot-relative chassis accelerations
+   * @param driveStatorCurrentsA measured drive stator currents in amps (length 4)
+   * @param driveSupplyCurrentsA measured drive supply currents in amps (length 4)
+   * @param batteryVoltageV live battery voltage in volts
+   * @param gyroOmegaRadPerSec measured yaw angular velocity in rad/s
+   * @param imuLinearAccelRobot gravity-compensated robot-frame IMU acceleration in m/s^2 (nullable
+   *     or NaN when unavailable)
+   * @param dtSeconds measured elapsed period in seconds
+   * @param timestampSeconds current monotonic timestamp in seconds
+   */
   public void observeSensors(
       SwerveModuleVelocity[] measuredStates,
       ChassisVelocities measuredSpeeds,
@@ -173,6 +225,20 @@ public final class DrivetrainDynamics {
     batteryBudget.update(batteryVoltageV, totalDriveSupplyA);
   }
 
+  /**
+   * Advances the physics pipeline by one control loop, applying stall protection, setpoint
+   * anti-windup, traction/COM/battery-constrained setpoint generation, and per-wheel feedforward
+   * clamping. Called automatically by {@code SwerveChassis.flushOutputs()}.
+   *
+   * @param desiredSpeeds requested robot-relative chassis velocities
+   * @param measuredSpeeds current measured robot-relative chassis velocities
+   * @param centerOfRotation active robot-frame pivot point in meters (nullable for robot center)
+   * @param xMode {@code true} to lock wheels into a 45-degree defensive X pattern
+   * @param batteryVoltageV live battery voltage in volts
+   * @param dtSeconds elapsed period in seconds
+   * @param timestampSeconds current monotonic timestamp in seconds
+   * @return feasible setpoint speeds, resolved per-module commands, and live estimator telemetry
+   */
   public StepResult step(
       ChassisVelocities desiredSpeeds,
       ChassisVelocities measuredSpeeds,
@@ -463,46 +529,106 @@ public final class DrivetrainDynamics {
         centerSpeeds.omega);
   }
 
+  /**
+   * Returns whether a recent impact is still being held by the collision detector at {@code
+   * timestampSeconds}.
+   *
+   * @param timestampSeconds current monotonic timestamp in seconds
+   * @return {@code true} while the collision hold flag is raised
+   */
   public boolean isColliding(double timestampSeconds) {
     return collisionDetector.isColliding(timestampSeconds);
   }
 
+  /**
+   * Returns the current online-estimated tire-carpet friction coefficient ({@code mu}).
+   *
+   * @return estimated friction coefficient {@code mu}
+   */
   public double getEstimatedMu() {
     return gripEstimator.getEstimatedMu();
   }
 
+  /**
+   * Seeds the carpet friction estimate (for example, restoring a persisted value from {@code
+   * Preferences} on robot boot).
+   *
+   * @param mu starting coefficient of friction to seed
+   */
   public void setEstimatedMu(double mu) {
     gripEstimator.setEstimatedMu(mu);
   }
 
+  /**
+   * Resets the grip estimate and per-wheel traction trims back to the profile default. Call when
+   * resetting learned carpet grip after wheel changes.
+   */
   public void resetEstimatedMu() {
     gripEstimator.resetEstimatedMu();
   }
 
+  /**
+   * Finishes the current enabled driving session and returns the blended {@code mu} to persist
+   * across matches, or {@link Double#NaN} if the robot drove too short a distance to update.
+   *
+   * @param previousSavedMu previously persisted {@code mu}, or {@link Double#NaN} if none
+   * @return updated {@code mu} to persist, or {@link Double#NaN}
+   */
   public double finishSessionAndComputePersistedMu(double previousSavedMu) {
     return gripEstimator.finishSessionAndComputePersistedMu(previousSavedMu);
   }
 
+  /**
+   * Returns the live estimated battery internal resistance in ohms.
+   *
+   * @return estimated internal resistance in ohms
+   */
   public double getEstimatedBatteryResistanceOhm() {
     return batteryBudget.getEstimatedResistanceOhm();
   }
 
+  /**
+   * Returns the live total drivetrain supply-current budget in amps.
+   *
+   * @return allowed drivetrain supply current in amps
+   */
   public double getCurrentBudgetA() {
     return batteryBudget.getCurrentBudgetA();
   }
 
+  /**
+   * Returns the latest traction- and battery-feasible robot-relative chassis velocities.
+   *
+   * @return latest feasible chassis velocities
+   */
   public ChassisVelocities getCurrentSetpointSpeeds() {
     return currentSetpoint.chassisSpeeds;
   }
 
+  /**
+   * Returns the full latest {@link SwerveSetpoint} (chassis speeds, module targets, wheel forces,
+   * and normal loads).
+   *
+   * @return latest swerve setpoint
+   */
   public SwerveSetpoint getCurrentSetpoint() {
     return currentSetpoint;
   }
 
+  /**
+   * Returns the static braking-drag current cancellation {@code kS} in amps.
+   *
+   * @return braking drag {@code kS} in amps
+   */
   public double getBrakeDragKSAmps() {
     return brakeDragKSAmps;
   }
 
+  /**
+   * Returns the viscous braking-drag current cancellation {@code kV} in amps per wheel rps.
+   *
+   * @return braking drag {@code kV} in A / (wheel rps)
+   */
   public double getBrakeDragKVAmpsPerWheelRps() {
     return brakeDragKVAmpsPerWheelRps;
   }

@@ -46,7 +46,11 @@ public record VisionMeasurement(
     double yawLatencySeconds,
     double trustScale) {
 
-  /** Validates non-null required geometry fields and normalizes numeric bounds. */
+  /**
+   * Validates non-null required geometry fields and clamps numeric bounds to safe values. Built
+   * automatically by {@link com.overture.lib.subsystems.vision.OverVision}; construct directly only
+   * when feeding a custom vision source into {@code SwerveChassis.addVisionMeasurement}.
+   */
   public VisionMeasurement {
     Objects.requireNonNull(pose, "pose");
     Objects.requireNonNull(robotToCamera, "robotToCamera");

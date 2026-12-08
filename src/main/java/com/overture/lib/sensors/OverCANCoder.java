@@ -16,9 +16,11 @@ public class OverCANCoder extends CANcoder {
   private final Alert isConnectedAlert;
 
   /**
-   * Constructs an OverCANCoder and applies the given configuration.
+   * Constructs an {@code OverCANCoder}, applies the magnet sensor settings from {@code config}, and
+   * registers a disconnection alert under {@code "Devices"}. Use this in a subsystem that tracks an
+   * absolute mechanism angle (such as a turret, arm, or wrist).
    *
-   * @param config the configuration of the CANcoder
+   * @param config the CANcoder ID, offset, direction, and discontinuity configuration
    * @param bus the CAN bus the CANcoder lives on
    */
   public OverCANCoder(CanCoderConfig config, CANBus bus) {
@@ -41,15 +43,20 @@ public class OverCANCoder extends CANcoder {
   }
 
   /**
-   * Returns the applied CANcoder configuration.
+   * Returns the Phoenix 6 {@link CANcoderConfiguration} that was applied to this device. Use this
+   * if you need to inspect or tweak the applied magnet sensor settings at runtime.
    *
-   * @return the CANcoder configuration
+   * @return the applied CANcoder configuration
    */
   public CANcoderConfiguration getConfiguration() {
     return canCoderConfiguration;
   }
 
-  /** Raises the disconnection alert when the device stops responding. */
+  /**
+   * Checks whether this CANcoder is responding on CAN and updates its Driver Station disconnection
+   * alert. Call this in the owning subsystem's {@code periodic()} method to catch disconnected
+   * absolute encoders early.
+   */
   public void updateConnectionAlert() {
     isConnectedAlert.set(!isConnected());
   }

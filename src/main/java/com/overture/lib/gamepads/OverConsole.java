@@ -21,9 +21,11 @@ public class OverConsole {
   private final Alert isConnectedAlert;
 
   /**
-   * Constructs an OverConsole.
+   * Constructs an {@code OverConsole} on the given Driver Station USB port and creates a
+   * disconnection alert under the {@code "Controllers"} group. Use this in {@code RobotContainer}
+   * when setting up an operator button board.
    *
-   * @param port the driver station port the console is plugged into
+   * @param port the Driver Station port index the button box is plugged into (0-5)
    */
   public OverConsole(int port) {
     hid = new CommandGenericHID(port);
@@ -36,25 +38,32 @@ public class OverConsole {
   }
 
   /**
-   * Returns a trigger for a button.
+   * Returns a command-based {@link Trigger} bound to a 1-based raw button number on the console.
+   * Use this in {@code RobotContainer} to bind console buttons to subsystem commands such as
+   * intake, scoring, or preset positions.
    *
-   * @param button the raw button number
-   * @return the trigger
+   * @param button the 1-based raw button number shown in the Driver Station USB tab
+   * @return a {@link Trigger} that is active while that button is pressed
    */
   public Trigger button(int button) {
     return hid.button(button);
   }
 
   /**
-   * Returns whether the console is plugged in.
+   * Returns whether the button console is currently plugged in and detected by the Driver Station.
+   * Use this if robot code needs to guard or fall back when the operator console is unplugged.
    *
-   * @return true if the console is connected
+   * @return {@code true} if the console is connected to the Driver Station
    */
   public boolean isConnected() {
     return hid.isConnected();
   }
 
-  /** Publishes the connection state of the console. Call this once per robot period. */
+  /**
+   * Updates the Driver Station disconnection alert and logs the connection state to {@code
+   * /Controllers/ConsolePad-<port>/IsConnected}. Call this once per robot period in {@code
+   * Robot.robotPeriodic()} so missing controllers show up before a match.
+   */
   public void updateTelemetry() {
     isConnectedAlert.set(!isConnected());
 

@@ -51,7 +51,9 @@ public final class HeadingController {
   private final double toleranceRadians;
 
   /**
-   * Builds a zero-tuning physics-derived PTOS heading controller from {@code profile}.
+   * Builds a zero-tuning physics-derived PTOS heading controller from {@code profile}. Called
+   * automatically by {@link SwerveChassisConfig}; use directly if building a custom heading lock
+   * command outside {@link SwerveChassis}.
    *
    * @param profile physical drivetrain specification
    * @return physics-derived heading controller
@@ -96,14 +98,23 @@ public final class HeadingController {
         kDefaultStictionRad);
   }
 
-  /** Creates a physics-derived controller using default swerve CAD parameters. */
+  /**
+   * Creates a physics-derived controller using default swerve CAD parameters. Useful for quick
+   * prototyping or standalone tests when a full {@link ChassisProfile} is not constructed.
+   */
   public HeadingController() {
     this(fromProfile(ChassisProfile.builder().build()));
   }
 
   /**
-   * Explicit constructor retained for custom overrides and unit tests; uses the same {@code C^1}
-   * PTOS law with bounded discrete lead so velocity feedback cannot chatter.
+   * Constructs a PTOS heading controller with explicit hand-tuned small-angle gains and angular
+   * speed cap. Use this only if you need to override the automatic CAD-derived response via {@link
+   * SwerveChassisConfig.Builder#headingController(HeadingController)} or in unit tests.
+   *
+   * @param kP small-angle proportional gain in {@code (rad/s) / rad}
+   * @param kD discrete velocity lead gain (clamped to {@code [0.0, 0.35]})
+   * @param maxOmegaRadPerSec maximum commanded angular velocity magnitude, in rad/s
+   * @param toleranceRadians deadband below which rest output drops to zero, in radians
    */
   public HeadingController(
       double kP, double kD, double maxOmegaRadPerSec, double toleranceRadians) {
@@ -167,8 +178,18 @@ public final class HeadingController {
 
   /**
    * Computes the physics-derived PTOS angular velocity command (rad/s) given live {@link
-   * ChassisState}, 200 Hz gyro angular velocity, target heading, 1st/2nd-order target derivatives,
-   * and live carpet friction estimate.
+   * ChassisState}, 200 Hz gyro angular velocity, target heading, first/second-order target
+   * derivatives, and live carpet friction estimate. Called by {@link
+   * SwerveChassis#calculateHeadingOmega} for grip-aware and translation-aware aiming.
+   *
+   * @param state fresh chassis state for the current loop
+   * @param measuredOmegaRadPerSec measured chassis yaw rate (rad/s)
+   * @param targetHeading desired field-relative heading
+   * @param targetOmegaFeedforwardRadPerSec first-order target angular-rate feedforward (rad/s)
+   * @param targetAlphaFeedforwardRadPerSec2 second-order target angular-acceleration feedforward
+   *     (rad/s^2)
+   * @param currentGripMu live carpet coefficient of friction {@code mu}
+   * @return commanded chassis angular velocity, in rad/s
    */
   public double calculate(
       ChassisState state,
@@ -207,7 +228,14 @@ public final class HeadingController {
 
   /**
    * Computes the commanded chassis angular velocity (rad/s) to track {@code targetHeading} with an
-   * optional moving-target angular-rate feedforward.
+   * optional moving-target angular-rate feedforward, assuming default carpet grip. Use this when
+   * invoking {@code HeadingController} outside a full {@link ChassisState} loop.
+   *
+   * @param currentHeading current robot field heading
+   * @param measuredOmegaRadPerSec measured chassis yaw rate (rad/s)
+   * @param targetHeading desired field-relative heading
+   * @param targetOmegaFeedforwardRadPerSec target angular-rate feedforward (rad/s)
+   * @return commanded chassis angular velocity, in rad/s
    */
   public double calculate(
       Rotation2d currentHeading,
@@ -225,6 +253,16 @@ public final class HeadingController {
         maxOmegaRadPerSec);
   }
 
+  /**
+   * Computes the commanded chassis angular velocity (rad/s) to snap to a stationary {@code
+   * targetHeading} with zero feedforward. Use this for simple fixed-angle snap logic when a full
+   * {@link ChassisState} is not needed.
+   *
+   * @param currentHeading current robot field heading
+   * @param measuredOmegaRadPerSec measured chassis yaw rate (rad/s)
+   * @param targetHeading desired field-relative heading
+   * @return commanded chassis angular velocity, in rad/s
+   */
   public double calculate(
       Rotation2d currentHeading, double measuredOmegaRadPerSec, Rotation2d targetHeading) {
     return calculate(currentHeading, measuredOmegaRadPerSec, targetHeading, 0.0);

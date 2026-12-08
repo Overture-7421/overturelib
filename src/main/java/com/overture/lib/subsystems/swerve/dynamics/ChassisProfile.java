@@ -75,14 +75,30 @@ public final class ChassisProfile {
     return (1.0 / 12.0) * massKg * (length * length + width * width);
   }
 
+  /**
+   * Returns total robot mass including battery and bumpers, in kilograms.
+   *
+   * @return robot mass in kg
+   */
   public double massKg() {
     return massKg;
   }
 
+  /**
+   * Returns the robot's rotational moment of inertia about the vertical Z axis, in {@code kg*m^2}.
+   *
+   * @return moment of inertia in {@code kg*m^2}
+   */
   public double moiKgM2() {
     return moiKgM2;
   }
 
+  /**
+   * Returns a defensive copy of the four module locations in the robot frame (FL, FR, BL, BR). Use
+   * this when constructing kinematics or inspecting module footprint geometry.
+   *
+   * @return 4-element array of module positions in meters
+   */
   public Translation2d[] moduleLocations() {
     return moduleLocations.clone();
   }
@@ -91,93 +107,200 @@ public final class ChassisProfile {
     return moduleLocations[index];
   }
 
+  /**
+   * Returns the number of swerve modules (always 4 for standard swerve).
+   *
+   * @return module count
+   */
   public int moduleCount() {
     return moduleLocations.length;
   }
 
+  /**
+   * Returns the wheel radius in meters.
+   *
+   * @return wheel radius in meters
+   */
   public double wheelRadiusMeters() {
     return wheelRadiusMeters;
   }
 
+  /**
+   * Returns the wheel circumference ({@code 2 * pi * r}) in meters. Use this to convert between
+   * wheel rotations/rps and linear distance/velocity.
+   *
+   * @return wheel circumference in meters
+   */
   public double wheelCircumferenceMeters() {
     return 2.0 * Math.PI * wheelRadiusMeters;
   }
 
+  /**
+   * Returns the drive motor-to-wheel gear reduction ratio.
+   *
+   * @return drive gear ratio
+   */
   public double driveGearRatio() {
     return driveGearRatio;
   }
 
+  /**
+   * Returns the steer motor-to-azimuth gear reduction ratio.
+   *
+   * @return turn gear ratio
+   */
   public double turnGearRatio() {
     return turnGearRatio;
   }
 
+  /**
+   * Returns the assumed mechanical efficiency of the drive gearbox and bearings in {@code [0.5,
+   * 1.0]}.
+   *
+   * @return drivetrain mechanical efficiency
+   */
   public double driveEfficiency() {
     return driveEfficiency;
   }
 
+  /**
+   * Returns the WPILib {@link DCMotor} model for one drive motor.
+   *
+   * @return drive motor model
+   */
   public DCMotor driveMotor() {
     return driveMotor;
   }
 
+  /**
+   * Returns the WPILib {@link DCMotor} model for one azimuth (steer) motor.
+   *
+   * @return turn motor model
+   */
   public DCMotor turnMotor() {
     return turnMotor;
   }
 
+  /**
+   * Returns the per-motor drive stator current limit in amps.
+   *
+   * @return drive stator current limit in amps
+   */
   public double statorCurrentLimitAmps() {
     return statorCurrentLimitAmps;
   }
 
+  /**
+   * Returns the per-motor drive supply current limit in amps.
+   *
+   * @return drive supply current limit in amps
+   */
   public double supplyCurrentLimitAmps() {
     return supplyCurrentLimitAmps;
   }
 
+  /**
+   * Returns the starting carpet coefficient of friction ({@code mu}) used before online grip
+   * adaptation converges.
+   *
+   * @return default friction coefficient {@code mu}
+   */
   public double defaultCoF() {
     return defaultCoF;
   }
 
+  /**
+   * Returns the maximum azimuth slew rate in radians per second, derived from the turn motor and
+   * gear ratio unless explicitly overridden.
+   *
+   * @return maximum steer rate in rad/s
+   */
   public double maxAzimuthRadPerSec() {
     return maxAzimuthRadPerSec;
   }
 
-  /** Current 3D center of mass in the robot frame (+X forward, +Y left, +Z up from floor). */
+  /**
+   * Queries the current 3D center of mass in the robot frame (+X forward, +Y left, +Z up from
+   * floor). Evaluates the configured COM supplier so tall elevators/arms update anti-tip margins
+   * live.
+   *
+   * @return current 3D center of mass in meters
+   */
   public Translation3d currentCenterOfMass() {
     Translation3d com = centerOfMassSupplier.get();
     return com != null ? com : new Translation3d(0.0, 0.0, 0.25);
   }
 
-  /** Theoretical free wheel speed at nominal motor voltage, in m/s. */
+  /**
+   * Returns the theoretical free linear wheel speed at nominal motor voltage, in meters per second.
+   * Use this to scale joystick inputs or check achievable top speed for a candidate gear ratio.
+   *
+   * @return maximum theoretical module speed in m/s
+   */
   public double maxModuleSpeedMetersPerSec() {
     return (driveMotor.freeSpeed / driveGearRatio) * wheelRadiusMeters;
   }
 
-  /** Derived nominal voltage feedforward kV in volts per wheel rotation per second. */
+  /**
+   * Returns the derived nominal drive voltage feedforward {@code kV} in volts per wheel rotation
+   * per second. Used automatically by {@code SwerveChassisConfig} to seed TalonFX {@code Slot0.kV}.
+   *
+   * @return nominal drive {@code kV} in V / (wheel rps)
+   */
   public double derivedKVVoltsPerWheelRps() {
     double freeWheelRps = (driveMotor.freeSpeed / driveGearRatio) / (2.0 * Math.PI);
     return driveMotor.nominalVoltage / freeWheelRps;
   }
 
-  /** Derived nominal voltage feedforward kV in volts per module azimuth rotation per second. */
+  /**
+   * Returns the derived nominal azimuth voltage feedforward {@code kV} in volts per azimuth
+   * rotation per second. Used automatically by {@code SwerveChassisConfig} to seed steer {@code
+   * Slot0.kV}.
+   *
+   * @return nominal turn {@code kV} in V / (azimuth rps)
+   */
   public double derivedTurnKVVoltsPerAzimuthRps() {
     double freeAzimuthRps = (turnMotor.freeSpeed / turnGearRatio) / (2.0 * Math.PI);
     return turnMotor.nominalVoltage / Math.max(1e-3, freeAzimuthRps);
   }
 
-  /** Motor stator current (A) needed to produce 1 Newton of longitudinal tire force. */
+  /**
+   * Returns the drive motor stator current (A) required to produce 1 Newton of longitudinal tire
+   * force. Used when converting traction-limited wheel forces into {@code VelocityTorqueCurrentFOC}
+   * feedforward amps.
+   *
+   * @return stator amps per Newton
+   */
   public double statorAmpsPerNewton() {
     return wheelRadiusMeters / (driveMotor.Kt * driveGearRatio * driveEfficiency);
   }
 
-  /** Longitudinal tire force (N) produced per amp of motor stator current. */
+  /**
+   * Returns the longitudinal tire force (N) produced per amp of drive motor stator current. Used by
+   * {@link GripEstimator} and {@link SwerveSetpointGenerator} to map measured current to force.
+   *
+   * @return Newtons per stator amp
+   */
   public double newtonsPerStatorAmp() {
     return (driveMotor.Kt * driveGearRatio * driveEfficiency) / wheelRadiusMeters;
   }
 
-  /** Effective drive motor winding resistance (ohms), floored for numerical safety. */
+  /**
+   * Returns the effective drive motor winding resistance in ohms (floored at {@code 0.01 ohm} for
+   * numerical safety).
+   *
+   * @return drive motor resistance in ohms
+   */
   public double driveMotorResistanceOhms() {
     return Math.max(0.01, driveMotor.R);
   }
 
-  /** Average Euclidean distance from chassis center to the four swerve modules, in meters. */
+  /**
+   * Returns the average Euclidean distance from the chassis center to the four swerve modules, in
+   * meters. Used to convert linear force capacity into rotational torque authority.
+   *
+   * @return mean module radius in meters
+   */
   public double averageWheelRadiusMeters() {
     double sum = 0.0;
     for (int i = 0; i < 4; i++) {
@@ -188,8 +311,12 @@ public final class ChassisProfile {
   }
 
   /**
-   * Minimum horizontal support-polygon margin from {@code com} to the module bounding box, in
-   * meters, used for anti-tip acceleration limits.
+   * Returns the smallest horizontal distance from {@code com} to the edges of the 4-module support
+   * rectangle, in meters. Used by anti-tip limits to cap acceleration when the center of mass is
+   * raised or offset toward one side.
+   *
+   * @param com current 3D center of mass in the robot frame, in meters
+   * @return minimum support-polygon margin in meters (floored at {@code 0.05 m})
    */
   public double minSupportMarginMeters(Translation3d com) {
     double minX = Double.POSITIVE_INFINITY;
@@ -209,11 +336,16 @@ public final class ChassisProfile {
   }
 
   /**
-   * Maximum longitudinal force (N) one drive wheel can produce at its current linear speed and live
-   * battery voltage, respecting both the stator current limit and back-EMF headroom.
+   * Returns the maximum longitudinal force (N) one drive wheel can produce at its current linear
+   * speed and live battery voltage, respecting both the stator current limit and back-EMF headroom.
+   * When braking ({@code accelerating == false}), back-EMF assists braking current so the full
+   * stator limit is available.
    *
-   * <p>When braking (opposing current motion), back-EMF assists braking current, so only the stator
-   * current limit bounds the force.
+   * @param wheelSpeedMps current linear wheel speed in m/s
+   * @param batteryVoltageV live battery voltage in volts
+   * @param accelerating {@code true} if pushing in the direction of travel, {@code false} if
+   *     braking
+   * @return maximum achievable longitudinal wheel force in Newtons
    */
   public double maxMotorForceNewtons(
       double wheelSpeedMps, double batteryVoltageV, boolean accelerating) {
@@ -230,8 +362,14 @@ public final class ChassisProfile {
   }
 
   /**
-   * Estimates the nonnegative battery supply current (A) drawn by one drive motor producing force
-   * {@code forceNewtons} at linear wheel speed {@code wheelSpeedMps}.
+   * Estimates the nonnegative battery supply current (A) drawn by one drive motor producing {@code
+   * forceNewtons} at linear wheel speed {@code wheelSpeedMps}. Returns {@code 0} while braking or
+   * regenerating.
+   *
+   * @param forceNewtons longitudinal wheel force in Newtons
+   * @param wheelSpeedMps linear wheel speed in m/s
+   * @param batteryVoltageV live battery voltage in volts
+   * @return estimated supply current draw in amps
    */
   public double estimateSupplyCurrentAmps(
       double forceNewtons, double wheelSpeedMps, double batteryVoltageV) {
@@ -245,11 +383,22 @@ public final class ChassisProfile {
     return electricalPowerW / batteryVoltageV;
   }
 
+  /**
+   * Starts a fluent builder for a {@link ChassisProfile}. Most robot code configures this through
+   * {@code SwerveChassisConfig.builder()}; use directly when running standalone physics models or
+   * tests.
+   *
+   * @return new profile builder
+   */
   public static Builder builder() {
     return new Builder();
   }
 
+  /** Fluent builder for {@link ChassisProfile}. */
   public static final class Builder {
+    /** Creates a new builder initialized with generic 4-module FRC swerve defaults. */
+    public Builder() {}
+
     private double massKg = 55.0;
     private double moiKgM2 = 0.0;
     private Translation2d[] moduleLocations =
@@ -271,16 +420,36 @@ public final class ChassisProfile {
     private double maxAzimuthRadPerSec = 0.0;
     private Supplier<Translation3d> centerOfMassSupplier = () -> new Translation3d(0.0, 0.0, 0.25);
 
+    /**
+     * Sets total robot mass in kilograms (floored at {@code 5.0 kg}).
+     *
+     * @param massKg total mass including battery and bumpers, in kg
+     * @return this builder for chaining
+     */
     public Builder massKg(double massKg) {
       this.massKg = Math.max(5.0, massKg);
       return this;
     }
 
+    /**
+     * Sets rotational moment of inertia about Z in {@code kg*m^2} ({@code 0} auto-estimates from
+     * mass and module span).
+     *
+     * @param moiKgM2 moment of inertia in {@code kg*m^2}
+     * @return this builder for chaining
+     */
     public Builder moiKgM2(double moiKgM2) {
       this.moiKgM2 = Math.max(0.0, moiKgM2);
       return this;
     }
 
+    /**
+     * Sets the four swerve module locations in the robot frame (FL, FR, BL, BR).
+     *
+     * @param locations four module positions in meters
+     * @return this builder for chaining
+     * @throws IllegalArgumentException if {@code locations.length != 4}
+     */
     public Builder moduleLocations(Translation2d... locations) {
       Objects.requireNonNull(locations, "locations");
       if (locations.length != 4) {
@@ -290,67 +459,146 @@ public final class ChassisProfile {
       return this;
     }
 
+    /**
+     * Sets wheel outer diameter in meters.
+     *
+     * @param diameterMeters wheel diameter in meters
+     * @return this builder for chaining
+     */
     public Builder wheelDiameterMeters(double diameterMeters) {
       this.wheelRadiusMeters = Math.max(0.01, diameterMeters * 0.5);
       return this;
     }
 
+    /**
+     * Sets drive motor-to-wheel gear reduction ratio.
+     *
+     * @param ratio drive gear ratio
+     * @return this builder for chaining
+     */
     public Builder driveGearRatio(double ratio) {
       this.driveGearRatio = Math.max(0.5, ratio);
       return this;
     }
 
+    /**
+     * Sets steer motor-to-azimuth gear reduction ratio.
+     *
+     * @param ratio turn gear ratio
+     * @return this builder for chaining
+     */
     public Builder turnGearRatio(double ratio) {
       this.turnGearRatio = Math.max(0.5, ratio);
       return this;
     }
 
+    /**
+     * Sets assumed drive mechanical efficiency in {@code [0.5, 1.0]} (default {@code 0.90}).
+     *
+     * @param efficiency mechanical efficiency fraction
+     * @return this builder for chaining
+     */
     public Builder driveEfficiency(double efficiency) {
       this.driveEfficiency = Math.clamp(efficiency, 0.5, 1.0);
       return this;
     }
 
+    /**
+     * Sets the WPILib {@link DCMotor} model for one drive motor.
+     *
+     * @param motor drive motor model
+     * @return this builder for chaining
+     */
     public Builder driveMotor(DCMotor motor) {
       this.driveMotor = Objects.requireNonNull(motor, "motor");
       return this;
     }
 
+    /**
+     * Sets the WPILib {@link DCMotor} model for one azimuth motor.
+     *
+     * @param motor turn motor model
+     * @return this builder for chaining
+     */
     public Builder turnMotor(DCMotor motor) {
       this.turnMotor = Objects.requireNonNull(motor, "motor");
       return this;
     }
 
+    /**
+     * Sets per-motor drive stator current limit in amps.
+     *
+     * @param amps stator current limit in amps
+     * @return this builder for chaining
+     */
     public Builder statorCurrentLimitAmps(double amps) {
       this.statorCurrentLimitAmps = Math.max(10.0, amps);
       return this;
     }
 
+    /**
+     * Sets per-motor drive supply current limit in amps.
+     *
+     * @param amps supply current limit in amps
+     * @return this builder for chaining
+     */
     public Builder supplyCurrentLimitAmps(double amps) {
       this.supplyCurrentLimitAmps = Math.max(10.0, amps);
       return this;
     }
 
+    /**
+     * Sets starting tire-carpet coefficient of friction ({@code mu}) before online adaptation.
+     *
+     * @param mu starting coefficient of friction in {@code [0.3, 2.0]}
+     * @return this builder for chaining
+     */
     public Builder defaultCoF(double mu) {
       this.defaultCoF = Math.clamp(mu, 0.3, 2.0);
       return this;
     }
 
+    /**
+     * Overrides the maximum azimuth slew rate in rad/s (if unset, derived from turn motor and gear
+     * ratio).
+     *
+     * @param radPerSec maximum steer rate in rad/s
+     * @return this builder for chaining
+     */
     public Builder maxAzimuthRadPerSec(double radPerSec) {
       this.maxAzimuthRadPerSec = Math.max(2.0, radPerSec);
       return this;
     }
 
+    /**
+     * Sets a fixed 3D center of mass in robot coordinates (+X forward, +Y left, +Z up).
+     *
+     * @param fixedCom fixed center of mass in meters
+     * @return this builder for chaining
+     */
     public Builder centerOfMass(Translation3d fixedCom) {
       Objects.requireNonNull(fixedCom, "fixedCom");
       this.centerOfMassSupplier = () -> fixedCom;
       return this;
     }
 
+    /**
+     * Sets a dynamic 3D center of mass supplier queried every loop (for elevating or articulating
+     * superstructures).
+     *
+     * @param comSupplier supplier returning live center of mass in meters
+     * @return this builder for chaining
+     */
     public Builder centerOfMass(Supplier<Translation3d> comSupplier) {
       this.centerOfMassSupplier = Objects.requireNonNull(comSupplier, "comSupplier");
       return this;
     }
 
+    /**
+     * Builds the immutable {@link ChassisProfile}.
+     *
+     * @return finalized chassis profile
+     */
     public ChassisProfile build() {
       return new ChassisProfile(this);
     }

@@ -63,6 +63,12 @@ public final class GripEstimator {
   private double sessionDrivenMeters = 0.0;
   private double sessionMuWeightedSum = 0.0;
 
+  /**
+   * Constructs an online grip estimator initialized to {@code profile.defaultCoF()}. Owned
+   * internally by {@link DrivetrainDynamics} and usable directly in physics tests.
+   *
+   * @param profile physical drivetrain specification
+   */
   public GripEstimator(ChassisProfile profile) {
     this.profile = profile;
     this.estimatedMu = Math.clamp(profile.defaultCoF(), kMinMu, kMaxMu);
@@ -269,8 +275,10 @@ public final class GripEstimator {
   }
 
   /**
-   * Seeds the current grip estimate (e.g. from persisted {@code Preferences} at boot), clamped to
-   * the safe persisted range {@code [0.65, 1.30]}.
+   * Seeds the current grip estimate (for example, from persisted {@code Preferences} at boot),
+   * clamped to the safe persisted range {@code [0.65, 1.30]}.
+   *
+   * @param mu starting coefficient of friction to seed
    */
   public void setEstimatedMu(double mu) {
     if (Double.isFinite(mu)) {
@@ -280,7 +288,7 @@ public final class GripEstimator {
 
   /**
    * Resets {@code estimatedMu} to the profile default, clears per-wheel TCS trims, and discards
-   * current-session persistence samples.
+   * current-session persistence samples. Call after changing tires or moving to a different floor.
    */
   public void resetEstimatedMu() {
     estimatedMu = Math.clamp(profile.defaultCoF(), kMinMu, kMaxMu);
@@ -296,7 +304,11 @@ public final class GripEstimator {
   /**
    * Completes the current driving session and returns the smoothed {@code mu} to persist across
    * matches ({@code 0.5 * previousSavedMu + 0.5 * sessionMeanMu}, clamped to {@code [0.65, 1.30]}),
-   * or {@link Double#NaN} if the robot drove less than {@code 20 m} during the session.
+   * or {@link Double#NaN} if the robot drove less than {@code 20 m} during the session. Called
+   * automatically when the robot transitions from enabled to disabled.
+   *
+   * @param previousSavedMu previously persisted {@code mu}, or {@link Double#NaN} if none
+   * @return updated {@code mu} to save, or {@link Double#NaN} if session distance was too short
    */
   public double finishSessionAndComputePersistedMu(double previousSavedMu) {
     double driven = sessionDrivenMeters;
@@ -315,14 +327,31 @@ public final class GripEstimator {
     return Math.clamp(blended, kMinPersistedMu, kMaxPersistedMu);
   }
 
+  /**
+   * Returns the current estimated tire-carpet coefficient of friction ({@code mu}).
+   *
+   * @return estimated friction coefficient {@code mu}
+   */
   public double getEstimatedMu() {
     return estimatedMu;
   }
 
+  /**
+   * Returns the 4-element per-wheel traction-control trim factors in {@code [0.75, 1.0]} used to
+   * temporarily scale down force on an individually slipping wheel.
+   *
+   * @return 4-element array of per-wheel grip multipliers (FL, FR, BL, BR)
+   */
   public double[] getWheelGripScale() {
     return wheelGripScale;
   }
 
+  /**
+   * Returns whether any single wheel was flagged as slipping relative to the median wheel speed on
+   * the latest update.
+   *
+   * @return {@code true} if at least one wheel is currently slipping
+   */
   public boolean isAnyWheelSlipping() {
     return wheelSlipping[0] || wheelSlipping[1] || wheelSlipping[2] || wheelSlipping[3];
   }

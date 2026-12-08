@@ -38,54 +38,120 @@ interface PigeonIO {
     double pitchDeg;
   }
 
-  /** Returns {@code true} when a simulated companion accelerometer channel is active. */
+  /**
+   * Returns {@code true} when a simulated companion accelerometer channel is active.
+   *
+   * @return {@code true} if reading from the simulation accelerometer channel
+   */
   boolean hasSimAccelChannel();
 
   /** Refreshes the accelerometer or simulation tilt signals from CAN. */
   void refreshLinearAccelSignals();
 
-  /** Populates {@code out} from the cached companion simulation accelerometer and tilt signals. */
+  /**
+   * Populates {@code out} from the cached companion simulation accelerometer and tilt signals.
+   *
+   * @param out reusable destination sample
+   */
   void readCachedSimAccel(SimAccelSample out);
 
-  /** Populates {@code out} from the cached hardware accelerometer and gravity signals. */
+  /**
+   * Populates {@code out} from the cached hardware accelerometer and gravity signals.
+   *
+   * @param out reusable destination sample
+   */
   void readCachedLinearAccelSignals(AccelSample out);
 
-  /** Returns latency-compensated yaw (degrees) from the most recent batched odometry refresh. */
+  /**
+   * Returns latency-compensated yaw (degrees) from the most recent batched odometry refresh.
+   *
+   * @return latency-compensated yaw in degrees
+   */
   double getLatencyCompensatedYawDegrees();
 
-  /** Returns cached world-Z angular velocity (deg/s) from the most recent batched refresh. */
+  /**
+   * Returns cached world-Z angular velocity (deg/s) from the most recent batched refresh.
+   *
+   * @return cached yaw rate in degrees per second
+   */
   double getCachedAngularVelocityZDegreesPerSecond();
 
-  /** Refreshes and returns world-Z angular velocity in degrees per second. */
+  /**
+   * Refreshes and returns world-Z angular velocity in degrees per second.
+   *
+   * @return refreshed yaw rate in degrees per second
+   */
   double refreshAngularVelocityZDegreesPerSecond();
 
-  /** Refreshes and returns current yaw angle in degrees. */
+  /**
+   * Refreshes and returns current yaw angle in degrees.
+   *
+   * @return refreshed yaw angle in degrees
+   */
   double getYawDegrees();
 
-  /** Refreshes and returns current pitch angle in degrees. */
+  /**
+   * Refreshes and returns current pitch angle in degrees.
+   *
+   * @return refreshed pitch angle in degrees
+   */
   double getPitchDegrees();
 
-  /** Refreshes and returns current roll angle in degrees. */
+  /**
+   * Refreshes and returns current roll angle in degrees.
+   *
+   * @return refreshed roll angle in degrees
+   */
   double getRollDegrees();
 
-  /** Sets the Pigeon's current yaw angle in degrees. */
+  /**
+   * Sets the Pigeon's current yaw angle in degrees.
+   *
+   * @param yawDegrees new yaw angle in degrees
+   */
   void setYawDegrees(double yawDegrees);
 
-  /** Returns {@code true} when the Pigeon is currently responding on CAN. */
+  /**
+   * Returns {@code true} when the Pigeon is currently responding on CAN.
+   *
+   * @return connection flag
+   */
   boolean isConnected();
 
-  /** Applies a full {@link Pigeon2Configuration} to hardware and returns {@code true} on OK. */
+  /**
+   * Applies a full {@link Pigeon2Configuration} to hardware.
+   *
+   * @param config Phoenix 6 configuration to apply
+   * @return {@code true} if the device returned status OK
+   */
   boolean applyConfig(Pigeon2Configuration config);
 
-  /** Reads stored {@link MountPoseConfigs} from the device into {@code out}; returns OK flag. */
+  /**
+   * Reads stored {@link MountPoseConfigs} from the device into {@code out}.
+   *
+   * @param out destination mount pose config populated on success
+   * @return {@code true} if the read succeeded
+   */
   boolean readMountPose(MountPoseConfigs out);
 
-  /** Returns the 200 Hz yaw and world-Z angular velocity signals for batched refresh. */
+  /**
+   * Returns the 200 Hz yaw and world-Z angular velocity signals for batched refresh.
+   *
+   * @return odometry status signals
+   */
   BaseStatusSignal[] getOdometrySignals();
 
-  /** Returns all chassis-relevant signals (yaw, yaw-rate, and accel/tilt) for one batched pass. */
+  /**
+   * Returns all chassis-relevant signals (yaw, yaw-rate, and accel/tilt) for one batched pass.
+   *
+   * @return chassis status signals
+   */
   BaseStatusSignal[] getChassisSignals();
 
-  /** Returns the CAN bus this Pigeon lives on. */
+  /**
+   * Returns the CAN bus this Pigeon lives on.
+   *
+   * @return CAN bus handle
+   */
   CANBus getCanBus();
 }

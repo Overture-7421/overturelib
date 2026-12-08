@@ -17,7 +17,13 @@ import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 import org.wpilib.units.measure.LinearAcceleration;
 
-/** Production Phoenix 6 adapter for {@link PigeonIO}, wrapping a CTRE {@link Pigeon2}. */
+/**
+ * Production Phoenix 6 adapter for {@link PigeonIO}, wrapping a CTRE {@link Pigeon2} and
+ * subscribing its odometry (200 Hz) and motion (100 Hz) status signals.
+ *
+ * <p>Instantiated automatically by {@link OverPigeon#OverPigeon(int, CANBus)}; robot code should
+ * interact with {@link OverPigeon} rather than this class directly.
+ */
 final class PhoenixPigeonIO implements PigeonIO {
   private static final double kDefaultMotionSignalHz = 100.0;
   private static final double kDefaultOdometrySignalHz = 200.0;

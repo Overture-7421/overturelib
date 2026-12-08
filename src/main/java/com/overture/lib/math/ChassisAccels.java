@@ -25,13 +25,17 @@ public class ChassisAccels {
   /** Angular accelerations are clamped to this magnitude to reject differentiation spikes. */
   private static final double kMaxAngularAccel = 60.0;
 
-  /** Constructs a ChassisAccels with zero acceleration. */
+  /**
+   * Constructs a {@code ChassisAccels} with zero linear and angular acceleration. Use this as a
+   * safe default or placeholder when acceleration compensation is not available yet.
+   */
   public ChassisAccels() {
     this(0.0, 0.0, 0.0);
   }
 
   /**
-   * Constructs a ChassisAccels from its components.
+   * Constructs a {@code ChassisAccels} from explicit linear and angular acceleration components.
+   * Use this when building an acceleration sample from an IMU reading or unit test fixture.
    *
    * @param ax acceleration along the x axis, in meters per second squared
    * @param ay acceleration along the y axis, in meters per second squared
@@ -44,21 +48,25 @@ public class ChassisAccels {
   }
 
   /**
-   * Constructs a ChassisAccels by differentiating two speed samples over the default 20 ms period.
+   * Constructs a {@code ChassisAccels} by differentiating two consecutive speed samples over the
+   * default 20 ms period, clamping spikes to reject differentiation noise. Use this in standard 50
+   * Hz robot loops when you want chassis acceleration from velocity readings.
    *
    * @param currentSpeed the current chassis speeds
-   * @param lastSpeed the chassis speeds from the previous sample
+   * @param lastSpeed the chassis speeds from the previous loop
    */
   public ChassisAccels(ChassisVelocities currentSpeed, ChassisVelocities lastSpeed) {
     this(currentSpeed, lastSpeed, 0.02);
   }
 
   /**
-   * Constructs a ChassisAccels by differentiating two speed samples.
+   * Constructs a {@code ChassisAccels} by differentiating two speed samples over a measured period,
+   * clamping spikes to reject differentiation noise. Use this when the actual loop period {@code
+   * periodSeconds} is measured rather than fixed at 20 ms.
    *
    * @param currentSpeed the current chassis speeds
    * @param lastSpeed the chassis speeds from the previous sample
-   * @param periodSeconds the time between the two samples, in seconds
+   * @param periodSeconds the time elapsed between the two samples, in seconds
    */
   public ChassisAccels(
       ChassisVelocities currentSpeed, ChassisVelocities lastSpeed, double periodSeconds) {
@@ -78,13 +86,15 @@ public class ChassisAccels {
   }
 
   /**
-   * Converts robot relative accelerations into field relative accelerations.
+   * Converts robot-relative accelerations into field-relative accelerations using {@code
+   * robotAngle}. Use this when feeding robot-frame accelerations into field-frame calculations such
+   * as {@link TargetingWhileMoving}.
    *
    * @param ax acceleration along the robot's x axis, in meters per second squared
    * @param ay acceleration along the robot's y axis, in meters per second squared
    * @param omega angular acceleration, in radians per second squared
-   * @param robotAngle the robot's field relative angle
-   * @return the field relative accelerations
+   * @param robotAngle the robot's field-relative heading
+   * @return the field-relative accelerations
    */
   public static ChassisAccels fromRobotRelativeAccels(
       double ax, double ay, double omega, Rotation2d robotAngle) {
@@ -94,11 +104,13 @@ public class ChassisAccels {
   }
 
   /**
-   * Converts robot relative accelerations into field relative accelerations.
+   * Converts a robot-relative {@code ChassisAccels} into field-relative accelerations using {@code
+   * robotAngle}. Use this right after {@code chassis.getCurrentAccels()} before calling {@link
+   * TargetingWhileMoving#getMovingTarget}.
    *
-   * @param robotRelativeAccels the robot relative accelerations
-   * @param robotAngle the robot's field relative angle
-   * @return the field relative accelerations
+   * @param robotRelativeAccels the robot-relative accelerations
+   * @param robotAngle the robot's field-relative heading
+   * @return the field-relative accelerations
    */
   public static ChassisAccels fromRobotRelativeAccels(
       ChassisAccels robotRelativeAccels, Rotation2d robotAngle) {

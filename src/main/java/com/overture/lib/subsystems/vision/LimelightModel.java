@@ -31,7 +31,9 @@ public enum LimelightModel {
   }
 
   /**
-   * Returns the nominal MegaTag2 yaw latency for this Limelight model, in seconds.
+   * Returns the nominal MegaTag2 yaw latency for this Limelight model, in seconds. Used by {@link
+   * OverVision} to scale cross-range noise while spinning so stale gyro headings do not pull the
+   * pose estimate sideways.
    *
    * @return yaw latency, in seconds
    */
