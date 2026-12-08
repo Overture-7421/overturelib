@@ -29,10 +29,38 @@ public final class DrivetrainDynamics {
     Rotation2d.fromDegrees(45)
   };
 
+  // Stall protection: cap supply current if commanding fast travel while pinned against a wall.
   private static final double kStallCommandSpeedThresholdMps = 1.0;
   private static final double kStallMeasuredSpeedThresholdMps = 0.25;
   private static final double kStallDurationTriggerSeconds = 0.25;
   private static final double kStallSupplyBudgetCapAmps = 55.0;
+
+  // Sensor filtering & grip update gating.
+  private static final double kCollisionThresholdGs = 1.5;
+  private static final double kCollisionHoldSeconds = 0.25;
+  private static final double kAccelFilterTimeConstantSeconds = 0.02;
+  private static final double kMinGripUpdateBatteryVolts = 8.0;
+
+  // Setpoint anti-windup (re-anchoring): caps how far the internal setpoint can outrun measured
+  // wheel velocity so braking and reversals stay immediate without fighting accumulated error.
+  private static final double kCollisionReanchorBlend = 0.65;
+  private static final double kPivotDriftTriggerMps = 1.2;
+  private static final double kPivotDriftBlendGain = 0.35;
+  private static final double kPivotDriftMaxBlend = 0.40;
+  private static final double kStopGoalThresholdMps = 0.06;
+  private static final double kStopLeadCapMps = 0.14;
+  private static final double kForwardLeadCapMps = 0.55;
+  private static final double kCrossTrackDecay = 0.55;
+  private static final double kCrossTrackCapMps = 0.25;
+  private static final double kStopOmegaThresholdRadPerSec = 0.08;
+  private static final double kStopOmegaLeadCapRadPerSec = 0.22;
+  private static final double kOmegaLeadCapRadPerSec = 0.90;
+
+  // Per-wheel feedforward clamping.
+  private static final double kBrakingDragCancelMinPowerW = 5.0;
+  private static final double kMinWheelGripLimitAmps = 12.0;
+  private static final double kMinSupplyBudgetScale = 0.15;
+  private static final double kMaxFeedforwardVolts = 4.0;
 
   /** Ready-to-send closed-loop command for a single swerve module. */
   public record ModuleCommand(
@@ -57,7 +85,8 @@ public final class DrivetrainDynamics {
   private final SwerveSetpointGenerator setpointGenerator;
   private final GripEstimator gripEstimator;
   private final BatteryBudget batteryBudget;
-  private final CollisionDetector collisionDetector = new CollisionDetector(1.5, 0.25);
+  private final CollisionDetector collisionDetector =
+      new CollisionDetector(kCollisionThresholdGs, kCollisionHoldSeconds);
   private final double brakeDragKSAmps;
   private final double brakeDragKVAmpsPerWheelRps;
 
@@ -115,7 +144,8 @@ public final class DrivetrainDynamics {
         Double.isFinite(ay)
             ? ay
             : measuredAccels.ayMetersPerSecondSquared + measuredSpeeds.omega * measuredSpeeds.vx;
-    double accelAlpha = Math.clamp(dtSeconds / (0.02 + dtSeconds), 0.25, 0.75);
+    double accelAlpha =
+        Math.clamp(dtSeconds / (kAccelFilterTimeConstantSeconds + dtSeconds), 0.25, 0.75);
     filteredAccelX += accelAlpha * (rawAx - filteredAccelX);
     filteredAccelY += accelAlpha * (rawAy - filteredAccelY);
     double effectiveAccelMag =
@@ -125,7 +155,8 @@ public final class DrivetrainDynamics {
       collisionDetector.update(effectiveAccelMag / ChassisProfile.kGravityMps2, timestampSeconds);
     }
 
-    if (!collisionDetector.isColliding(timestampSeconds) && batteryVoltageV >= 8.0) {
+    if (!collisionDetector.isColliding(timestampSeconds)
+        && batteryVoltageV >= kMinGripUpdateBatteryVolts) {
       gripEstimator.update(
           measuredStates,
           driveStatorCurrentsA,
@@ -235,12 +266,16 @@ public final class DrivetrainDynamics {
 
     if (lockPivot) {
       double vErr = Math.hypot(sp.vx - measuredSpeeds.vx, sp.vy - measuredSpeeds.vy);
-      if (!colliding && vErr <= 1.2) {
+      if (!colliding && vErr <= kPivotDriftTriggerMps) {
         return currentSetpoint;
       }
       ChassisVelocities spPivot = toPointSpeeds(sp, centerOfRotation);
       ChassisVelocities measPivot = toPointSpeeds(measuredSpeeds, centerOfRotation);
-      double blend = colliding ? 0.65 : Math.min(0.4, (vErr - 1.2) * 0.35);
+      double blend =
+          colliding
+              ? kCollisionReanchorBlend
+              : Math.min(
+                  kPivotDriftMaxBlend, (vErr - kPivotDriftTriggerMps) * kPivotDriftBlendGain);
       ChassisVelocities anchoredPivot =
           new ChassisVelocities(
               spPivot.vx + blend * (measPivot.vx - spPivot.vx),
@@ -252,9 +287,9 @@ public final class DrivetrainDynamics {
     if (colliding) {
       return rebuildAnchoredSetpoint(
           new ChassisVelocities(
-              sp.vx + 0.65 * (measuredSpeeds.vx - sp.vx),
-              sp.vy + 0.65 * (measuredSpeeds.vy - sp.vy),
-              sp.omega + 0.65 * (measuredSpeeds.omega - sp.omega)));
+              sp.vx + kCollisionReanchorBlend * (measuredSpeeds.vx - sp.vx),
+              sp.vy + kCollisionReanchorBlend * (measuredSpeeds.vy - sp.vy),
+              sp.omega + kCollisionReanchorBlend * (measuredSpeeds.omega - sp.omega)));
     }
 
     double errX = sp.vx - measuredSpeeds.vx;
@@ -265,10 +300,9 @@ public final class DrivetrainDynamics {
 
     double newErrX;
     double newErrY;
-    if (goalMag < 0.06) {
+    if (goalMag < kStopGoalThresholdMps) {
       double errMag = Math.hypot(errX, errY);
-      double cap = 0.14;
-      double s = errMag > cap ? cap / errMag : 1.0;
+      double s = errMag > kStopLeadCapMps ? kStopLeadCapMps / errMag : 1.0;
       newErrX = errX * s;
       newErrY = errY * s;
     } else {
@@ -278,8 +312,9 @@ public final class DrivetrainDynamics {
       double py = gx;
       double along = errX * gx + errY * gy;
       double perp = errX * px + errY * py;
-      double clampedAlong = Math.clamp(along, 0.0, Math.min(goalMag, 0.55));
-      double clampedPerp = Math.clamp(perp * 0.55, -0.25, 0.25);
+      double clampedAlong = Math.clamp(along, 0.0, Math.min(goalMag, kForwardLeadCapMps));
+      double clampedPerp =
+          Math.clamp(perp * kCrossTrackDecay, -kCrossTrackCapMps, kCrossTrackCapMps);
       newErrX = clampedAlong * gx + clampedPerp * px;
       newErrY = clampedAlong * gy + clampedPerp * py;
     }
@@ -287,12 +322,12 @@ public final class DrivetrainDynamics {
     double errOm = sp.omega - measuredSpeeds.omega;
     double goalOm = desired.omega - measuredSpeeds.omega;
     double newErrOm;
-    if (Math.abs(goalOm) < 0.08) {
-      newErrOm = Math.clamp(errOm, -0.22, 0.22);
+    if (Math.abs(goalOm) < kStopOmegaThresholdRadPerSec) {
+      newErrOm = Math.clamp(errOm, -kStopOmegaLeadCapRadPerSec, kStopOmegaLeadCapRadPerSec);
     } else if (errOm * goalOm < 0.0) {
       newErrOm = 0.0;
     } else {
-      double maxOmLead = Math.min(Math.abs(goalOm), 0.90);
+      double maxOmLead = Math.min(Math.abs(goalOm), kOmegaLeadCapRadPerSec);
       newErrOm = Math.clamp(errOm, -maxOmLead, maxOmLead);
     }
 
@@ -347,14 +382,15 @@ public final class DrivetrainDynamics {
     for (int i = 0; i < 4; i++) {
       double rawAmps = setpoint.wheelFeedforwardNewtons[i] * ampsPerNewton;
       double wheelVel = setpoint.moduleStates[i].velocity;
-      if (rawAmps * wheelVel < -5.0) {
+      if (rawAmps * wheelVel < -kBrakingDragCancelMinPowerW) {
         double wheelRpsAbs = Math.abs(wheelVel) / wheelCirc;
         rawAmps -=
             Math.copySign(brakeDragKSAmps + brakeDragKVAmpsPerWheelRps * wheelRpsAbs, wheelVel);
       }
       double trim = gripTrim != null ? gripTrim[i] : 1.0;
       double gripLimitN = SwerveSetpointGenerator.kTractionMargin * mu * liveLoadsN[i] * trim;
-      double gripLimitA = Math.clamp(gripLimitN * ampsPerNewton, 12.0, statorCeilingA);
+      double gripLimitA =
+          Math.clamp(gripLimitN * ampsPerNewton, kMinWheelGripLimitAmps, statorCeilingA);
       ffAmps[i] = Math.clamp(rawAmps, -gripLimitA, gripLimitA);
 
       if (ffAmps[i] * wheelVel > 0.0) {
@@ -365,7 +401,7 @@ public final class DrivetrainDynamics {
 
     double supplyScale =
         (Double.isFinite(effectiveBudgetA) && totalPosSupplyA > effectiveBudgetA + 1e-3)
-            ? Math.clamp(effectiveBudgetA / totalPosSupplyA, 0.15, 1.0)
+            ? Math.clamp(effectiveBudgetA / totalPosSupplyA, kMinSupplyBudgetScale, 1.0)
             : 1.0;
 
     ModuleCommand[] commands = new ModuleCommand[4];
@@ -375,7 +411,7 @@ public final class DrivetrainDynamics {
       if (supplyScale < 1.0 && amps * wheelVel > 0.0) {
         amps *= supplyScale;
       }
-      double volts = Math.clamp(amps * motorROhms, -4.0, 4.0);
+      double volts = Math.clamp(amps * motorROhms, -kMaxFeedforwardVolts, kMaxFeedforwardVolts);
       commands[i] =
           new ModuleCommand(
               setpoint.moduleStates[i],

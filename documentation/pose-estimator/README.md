@@ -1,7 +1,7 @@
 # `SlipAwarePoseEstimator`
 
 `SlipAwarePoseEstimator` is OvertureLib's field-position tracker for swerve drivetrains. It
-replaces WPILib's default `SwerveDrivePoseEstimator` inside `SwerveBase` and works hand in
+replaces WPILib's default `SwerveDrivePoseEstimator` inside `SwerveChassis` and works hand in
 hand with [`OverVision`](../vision/README.md).
 
 This guide explains what the estimator does in plain English — no matrix algebra needed —
@@ -82,7 +82,7 @@ along with how to read its logs and tune it on a real robot.
 
 ## Live `/Tunables` reference
 
-`SwerveBase.configureSwerveBase()` publishes the estimator at
+`SwerveChassis` publishes the estimator at
 `/Tunables/Swerve/Chassis/PoseEstimator/`, and `OverVision` publishes per-camera controls at
 `/Tunables/Vision/<cameraName>/`.
 

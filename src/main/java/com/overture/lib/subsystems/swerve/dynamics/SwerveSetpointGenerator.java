@@ -30,8 +30,24 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * driver inputs and path followers pass through the exact same loop.
  */
 public final class SwerveSetpointGenerator {
+  // Physical safety margins (change with care: tightening reduces tip/slip headroom).
   private static final double kMinTipLoadFraction = 0.12;
   static final double kTractionMargin = 0.96;
+  private static final double kPivotCentripetalReserveFraction = 0.84;
+
+  // Iterative solver & wheel velocity direction thresholds.
+  private static final double kWheelDirectionMinSpeedMps = 0.10;
+  private static final int kSolverMaxPasses = 3;
+  private static final double kSolverConvergenceEps = 0.01;
+
+  // Pareto friction-circle split between translation and yaw (higher yaw bias = snappier turning
+  // under simultaneous full-throttle strafing).
+  private static final double kMinLinearDemandRatio = 0.025;
+  private static final double kSpinBrakingProductThreshold = -0.5;
+  private static final double kYawBrakeBias = 1.35;
+  private static final double kYawAccelBias = 0.80;
+  private static final double kYawReserveMinFraction = 0.35;
+  private static final double kYawReserveMaxFraction = 0.98;
   private static final double kEps = 1e-6;
 
   private final ChassisProfile profile;
@@ -124,7 +140,8 @@ public final class SwerveSetpointGenerator {
       if (rCom > 1e-3) {
         // Reserve ~16% of friction capacity beyond steady centripetal load so the driver retains
         // crisp tangential braking and spin-reversal authority at peak orbit speed.
-        double maxPivotOmega = Math.sqrt((0.84 * maxPhysicalLinearAccel) / rCom);
+        double maxPivotOmega =
+            Math.sqrt((kPivotCentripetalReserveFraction * maxPhysicalLinearAccel) / rCom);
         if (Math.abs(desiredSpeeds.omega) > maxPivotOmega) {
           double vxAtPivot = desiredSpeeds.vx - desiredSpeeds.omega * py;
           double vyAtPivot = desiredSpeeds.vy + desiredSpeeds.omega * px;
@@ -168,7 +185,7 @@ public final class SwerveSetpointGenerator {
       double viy = prevVy + prevOmega * loc.getX();
       double spd = Math.hypot(vix, viy);
       wheelSpeed[i] = spd;
-      if (spd > 0.10) {
+      if (spd > kWheelDirectionMinSpeedMps) {
         velDirX[i] = vix / spd;
         velDirY[i] = viy / spd;
         wheelVoltForceCap[i] = profile.maxMotorForceNewtons(spd, battV, true);
@@ -221,7 +238,7 @@ public final class SwerveSetpointGenerator {
       double[] deltaFy = new double[4];
       double pivotScale = trialScale;
 
-      for (int pass = 0; pass < 3; pass++) {
+      for (int pass = 0; pass < kSolverMaxPasses; pass++) {
         double ax = baseAx + pivotScale * deltaAx;
         double ay = baseAy + pivotScale * deltaAy;
         loads = WeightTransferModel.computeNormalLoads(profile, com, ax, ay);
@@ -251,7 +268,7 @@ public final class SwerveSetpointGenerator {
               Math.min(
                   nextScale,
                   maxCircleScale(baseFx[i], baseFy[i], deltaFx[i], deltaFy[i], wheelCap[i]));
-          if (wheelSpeed[i] > 0.10) {
+          if (wheelSpeed[i] > kWheelDirectionMinSpeedMps) {
             double bPar = baseFx[i] * velDirX[i] + baseFy[i] * velDirY[i];
             double dPar = deltaFx[i] * velDirX[i] + deltaFy[i] * velDirY[i];
             nextScale = Math.min(nextScale, maxHalfPlaneScale(bPar, dPar, wheelVoltForceCap[i]));
@@ -272,7 +289,7 @@ public final class SwerveSetpointGenerator {
           }
         }
 
-        boolean converged = Math.abs(nextScale - pivotScale) < 0.01;
+        boolean converged = Math.abs(nextScale - pivotScale) < kSolverConvergenceEps;
         pivotScale = nextScale;
         if (converged) {
           break;
@@ -321,16 +338,20 @@ public final class SwerveSetpointGenerator {
       double uLin =
           Math.clamp(Math.hypot(reqAx, reqAy) / Math.max(kEps, maxPhysicalLinearAccel), 0.0, 1.0);
       double uYaw = Math.clamp(Math.abs(reqAlpha) / Math.max(kEps, maxPhysicalAlpha), 0.0, 1.0);
-      boolean hasLinearReq = uLin > 0.025;
-      boolean brakingSpin = (prevOmega * reqAlpha) < -0.5;
+      boolean hasLinearReq = uLin > kMinLinearDemandRatio;
+      boolean brakingSpin = (prevOmega * reqAlpha) < kSpinBrakingProductThreshold;
       double yawReserveFrac;
       if (!hasLinearReq) {
         yawReserveFrac = 1.0;
       } else if (uYaw <= 1e-4) {
         yawReserveFrac = 0.0;
       } else {
-        double yawBias = (brakingSpin ? 1.35 : 0.80) * uYaw;
-        yawReserveFrac = Math.clamp(yawBias / Math.hypot(uLin, yawBias), 0.35, 0.98);
+        double yawBias = (brakingSpin ? kYawBrakeBias : kYawAccelBias) * uYaw;
+        yawReserveFrac =
+            Math.clamp(
+                yawBias / Math.hypot(uLin, yawBias),
+                kYawReserveMinFraction,
+                kYawReserveMaxFraction);
       }
 
       double[] tauFx = new double[4];
