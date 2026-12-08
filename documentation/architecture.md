@@ -59,7 +59,7 @@ Robot Code (Chassis, Vision, Robot)
 | Change Matador Cut dodge feel or trigger | `SwerveDodge` + `SwerveDodgeTest` |
 | Add/tune an AprilTag camera or change MegaTag1/2 settings | Robot's `Vision.java` using `CameraConfig.limelight(...)` / `CameraConfig.photon(...)` |
 | Change camera pose conversion, throttling, or yaw watchdog | `LimelightVisionCamera` / `PhotonVisionCamera` + `OverVisionTest` |
-| Change vision outlier gating or slip pose fusion | `SlipAwarePoseEstimator` (tunable bindings live in `SlipAwarePoseEstimatorTunables`) |
+| Change vision outlier gating or slip pose fusion | `SlipAwarePoseEstimator` (matrix math in `PoseFilterMath`, dashboard bindings in `SlipAwarePoseEstimatorTunables`) |
 | Change Pigeon 2 mount-pose rotation or gravity subtraction | `OverPigeon` + `OverPigeonTest` |
 | Bump WPILib / Phoenix 6 / PhotonLib versions | `build.gradle`, `vendordeps/*.json`, and `OvertureLib.json` |
 

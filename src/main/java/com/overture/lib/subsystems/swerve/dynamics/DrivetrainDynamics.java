@@ -266,61 +266,90 @@ public final class DrivetrainDynamics {
       Translation2d centerOfRotation,
       boolean colliding) {
     ChassisSpeeds sp = currentSetpoint.chassisSpeeds;
-    boolean lockPivot = centerOfRotation.getNorm() > 1e-4;
-
-    if (lockPivot) {
-      double vErr =
-          Math.hypot(
-              sp.vxMetersPerSecond - measuredSpeeds.vxMetersPerSecond,
-              sp.vyMetersPerSecond - measuredSpeeds.vyMetersPerSecond);
-      if (!colliding && vErr <= kPivotDriftTriggerMps) {
-        return currentSetpoint;
-      }
-      ChassisSpeeds spPivot = toPointSpeeds(sp, centerOfRotation);
-      ChassisSpeeds measPivot = toPointSpeeds(measuredSpeeds, centerOfRotation);
-      double blend =
-          colliding
-              ? kCollisionReanchorBlend
-              : Math.min(
-                  kPivotDriftMaxBlend, (vErr - kPivotDriftTriggerMps) * kPivotDriftBlendGain);
-      ChassisSpeeds anchoredPivot =
-          new ChassisSpeeds(
-              spPivot.vxMetersPerSecond
-                  + blend * (measPivot.vxMetersPerSecond - spPivot.vxMetersPerSecond),
-              spPivot.vyMetersPerSecond
-                  + blend * (measPivot.vyMetersPerSecond - spPivot.vyMetersPerSecond),
-              spPivot.omegaRadiansPerSecond
-                  + blend * (measPivot.omegaRadiansPerSecond - spPivot.omegaRadiansPerSecond));
-      return rebuildAnchoredSetpoint(toChassisCenterSpeeds(anchoredPivot, centerOfRotation));
+    if (centerOfRotation.getNorm() > 1e-4) {
+      return reanchorLockedPivot(sp, measuredSpeeds, centerOfRotation, colliding);
     }
-
     if (colliding) {
-      return rebuildAnchoredSetpoint(
-          new ChassisSpeeds(
-              sp.vxMetersPerSecond
-                  + kCollisionReanchorBlend
-                      * (measuredSpeeds.vxMetersPerSecond - sp.vxMetersPerSecond),
-              sp.vyMetersPerSecond
-                  + kCollisionReanchorBlend
-                      * (measuredSpeeds.vyMetersPerSecond - sp.vyMetersPerSecond),
-              sp.omegaRadiansPerSecond
-                  + kCollisionReanchorBlend
-                      * (measuredSpeeds.omegaRadiansPerSecond - sp.omegaRadiansPerSecond)));
+      return reanchorOnCollision(sp, measuredSpeeds);
     }
 
-    double errX = sp.vxMetersPerSecond - measuredSpeeds.vxMetersPerSecond;
-    double errY = sp.vyMetersPerSecond - measuredSpeeds.vyMetersPerSecond;
-    double goalX = desired.vxMetersPerSecond - measuredSpeeds.vxMetersPerSecond;
-    double goalY = desired.vyMetersPerSecond - measuredSpeeds.vyMetersPerSecond;
+    Translation2d clampedLinear = clampLinearVelocityLead(sp, desired, measuredSpeeds);
+    double anchoredOm =
+        clampAngularVelocityLead(
+            sp.omegaRadiansPerSecond,
+            desired.omegaRadiansPerSecond,
+            measuredSpeeds.omegaRadiansPerSecond);
+    if (Math.hypot(
+                clampedLinear.getX() - sp.vxMetersPerSecond,
+                clampedLinear.getY() - sp.vyMetersPerSecond)
+            < 1e-3
+        && Math.abs(anchoredOm - sp.omegaRadiansPerSecond) < 1e-3) {
+      return currentSetpoint;
+    }
+    return rebuildAnchoredSetpoint(
+        new ChassisSpeeds(clampedLinear.getX(), clampedLinear.getY(), anchoredOm));
+  }
+
+  private SwerveSetpoint reanchorLockedPivot(
+      ChassisSpeeds sp,
+      ChassisSpeeds measuredSpeeds,
+      Translation2d centerOfRotation,
+      boolean colliding) {
+    double vErr =
+        Math.hypot(
+            sp.vxMetersPerSecond - measuredSpeeds.vxMetersPerSecond,
+            sp.vyMetersPerSecond - measuredSpeeds.vyMetersPerSecond);
+    if (!colliding && vErr <= kPivotDriftTriggerMps) {
+      return currentSetpoint;
+    }
+    ChassisSpeeds spPivot = toPointSpeeds(sp, centerOfRotation);
+    ChassisSpeeds measPivot = toPointSpeeds(measuredSpeeds, centerOfRotation);
+    double blend =
+        colliding
+            ? kCollisionReanchorBlend
+            : Math.min(kPivotDriftMaxBlend, (vErr - kPivotDriftTriggerMps) * kPivotDriftBlendGain);
+    ChassisSpeeds anchoredPivot =
+        new ChassisSpeeds(
+            spPivot.vxMetersPerSecond
+                + blend * (measPivot.vxMetersPerSecond - spPivot.vxMetersPerSecond),
+            spPivot.vyMetersPerSecond
+                + blend * (measPivot.vyMetersPerSecond - spPivot.vyMetersPerSecond),
+            spPivot.omegaRadiansPerSecond
+                + blend * (measPivot.omegaRadiansPerSecond - spPivot.omegaRadiansPerSecond));
+    return rebuildAnchoredSetpoint(toChassisCenterSpeeds(anchoredPivot, centerOfRotation));
+  }
+
+  private SwerveSetpoint reanchorOnCollision(ChassisSpeeds sp, ChassisSpeeds measured) {
+    return rebuildAnchoredSetpoint(
+        new ChassisSpeeds(
+            sp.vxMetersPerSecond
+                + kCollisionReanchorBlend * (measured.vxMetersPerSecond - sp.vxMetersPerSecond),
+            sp.vyMetersPerSecond
+                + kCollisionReanchorBlend * (measured.vyMetersPerSecond - sp.vyMetersPerSecond),
+            sp.omegaRadiansPerSecond
+                + kCollisionReanchorBlend
+                    * (measured.omegaRadiansPerSecond - sp.omegaRadiansPerSecond)));
+  }
+
+  /**
+   * Projects setpoint-minus-measured velocity onto the goal direction and perpendicular cross-track
+   * axis so forward lead stays bounded while reversals and braking drop immediately.
+   */
+  private static Translation2d clampLinearVelocityLead(
+      ChassisSpeeds sp, ChassisSpeeds desired, ChassisSpeeds measured) {
+    double errX = sp.vxMetersPerSecond - measured.vxMetersPerSecond;
+    double errY = sp.vyMetersPerSecond - measured.vyMetersPerSecond;
+    double goalX = desired.vxMetersPerSecond - measured.vxMetersPerSecond;
+    double goalY = desired.vyMetersPerSecond - measured.vyMetersPerSecond;
     double goalMag = Math.hypot(goalX, goalY);
 
     double newErrX;
     double newErrY;
     if (goalMag < kStopGoalThresholdMps) {
       double errMag = Math.hypot(errX, errY);
-      double s = errMag > kStopLeadCapMps ? kStopLeadCapMps / errMag : 1.0;
-      newErrX = errX * s;
-      newErrY = errY * s;
+      double scale = errMag > kStopLeadCapMps ? kStopLeadCapMps / errMag : 1.0;
+      newErrX = errX * scale;
+      newErrY = errY * scale;
     } else {
       double gx = goalX / goalMag;
       double gy = goalY / goalMag;
@@ -334,9 +363,14 @@ public final class DrivetrainDynamics {
       newErrX = clampedAlong * gx + clampedPerp * px;
       newErrY = clampedAlong * gy + clampedPerp * py;
     }
+    return new Translation2d(
+        measured.vxMetersPerSecond + newErrX, measured.vyMetersPerSecond + newErrY);
+  }
 
-    double errOm = sp.omegaRadiansPerSecond - measuredSpeeds.omegaRadiansPerSecond;
-    double goalOm = desired.omegaRadiansPerSecond - measuredSpeeds.omegaRadiansPerSecond;
+  private static double clampAngularVelocityLead(
+      double spOmega, double desiredOmega, double measuredOmega) {
+    double errOm = spOmega - measuredOmega;
+    double goalOm = desiredOmega - measuredOmega;
     double newErrOm;
     if (Math.abs(goalOm) < kStopOmegaThresholdRadPerSec) {
       newErrOm = MathUtil.clamp(errOm, -kStopOmegaLeadCapRadPerSec, kStopOmegaLeadCapRadPerSec);
@@ -346,15 +380,7 @@ public final class DrivetrainDynamics {
       double maxOmLead = Math.min(Math.abs(goalOm), kOmegaLeadCapRadPerSec);
       newErrOm = MathUtil.clamp(errOm, -maxOmLead, maxOmLead);
     }
-
-    double anchoredVx = measuredSpeeds.vxMetersPerSecond + newErrX;
-    double anchoredVy = measuredSpeeds.vyMetersPerSecond + newErrY;
-    double anchoredOm = measuredSpeeds.omegaRadiansPerSecond + newErrOm;
-    if (Math.hypot(anchoredVx - sp.vxMetersPerSecond, anchoredVy - sp.vyMetersPerSecond) < 1e-3
-        && Math.abs(anchoredOm - sp.omegaRadiansPerSecond) < 1e-3) {
-      return currentSetpoint;
-    }
-    return rebuildAnchoredSetpoint(new ChassisSpeeds(anchoredVx, anchoredVy, anchoredOm));
+    return measuredOmega + newErrOm;
   }
 
   private SwerveSetpoint rebuildAnchoredSetpoint(ChassisSpeeds anchored) {
