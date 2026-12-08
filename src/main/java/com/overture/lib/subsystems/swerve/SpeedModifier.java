@@ -16,10 +16,13 @@ import edu.wpi.first.math.kinematics.ChassisSpeeds;
 @FunctionalInterface
 public interface SpeedModifier {
   /**
-   * Modifies {@code desired} in place for the current loop.
+   * Modifies {@code desired} in place for the current loop using fresh {@code state}. Pass a lambda
+   * to {@link SwerveChassis#addSpeedModifier(SpeedModifier)} when building custom drive assists
+   * (such as slow mode, heading lock, or wall-alignment nudges) that layer on top of normal driver
+   * input without taking exclusive ownership of the chassis.
    *
-   * @param desired robot-relative speeds requested for this loop
-   * @param state fresh chassis state for this loop
+   * @param desired robot-relative speeds requested for this loop (mutate in place)
+   * @param state fresh chassis pose, measured speeds, accelerations, and timing for this loop
    */
   void apply(ChassisSpeeds desired, ChassisState state);
 }

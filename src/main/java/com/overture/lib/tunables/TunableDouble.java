@@ -15,7 +15,9 @@ public final class TunableDouble implements AutoCloseable {
   }
 
   /**
-   * Returns the current value.
+   * Returns the current live-tuned double value. Call inside subsystem loops or commands (for
+   * example, shooter RPM multipliers or PID setpoints) so dashboard edits take effect immediately
+   * without redeploying code.
    *
    * @return current double value
    */
@@ -24,9 +26,11 @@ public final class TunableDouble implements AutoCloseable {
   }
 
   /**
-   * Updates the current value from code and schedules a backend push.
+   * Updates the current value from robot code and schedules a push to the dashboard on the next
+   * {@link Tunables#update()}. Use when a button or calibration routine resets a tunable value in
+   * code.
    *
-   * @param newValue new double value
+   * @param newValue new finite double value
    */
   public void set(double newValue) {
     if (Double.isFinite(newValue) && Double.compare(this.value, newValue) != 0) {
@@ -41,6 +45,7 @@ public final class TunableDouble implements AutoCloseable {
     }
   }
 
+  /** Unregisters this tunable entry from {@link Tunables}. Use during test cleanup or disposal. */
   @Override
   public void close() {
     Tunables.remove(path);

@@ -38,8 +38,9 @@ public final class Tunables {
   private Tunables() {}
 
   /**
-   * Publishes a {@link ComplexTunable} object at {@code path}, replacing any prior entries under
-   * that root path.
+   * Publishes a {@link ComplexTunable} object at {@code path} under {@code /Tunables}, replacing
+   * any prior entries under that root path. Call once during subsystem construction to expose
+   * structured tuning knobs to the dashboard.
    *
    * @param path root path (e.g. {@code "/Swerve/Chassis/PoseEstimator"})
    * @param tunable object to publish
@@ -56,7 +57,9 @@ public final class Tunables {
   }
 
   /**
-   * Creates and registers a standalone live-tunable double at {@code path}.
+   * Creates and registers a standalone live-tunable double at {@code path} under {@code /Tunables}.
+   * Use this in subsystems or commands for quick single-number tuning knobs (such as shooter speed
+   * offsets, hood trims, or delay timings) during practice.
    *
    * @param path tunable path (e.g. {@code "/LaunchCommand/HubShooterMulti"})
    * @param defaultValue initial value
@@ -74,7 +77,11 @@ public final class Tunables {
     return handle;
   }
 
-  /** Polls all registered tunable entries and synchronizes Java state with the active backend. */
+  /**
+   * Polls all registered tunable entries and synchronizes Java state with the active backend.
+   * Called automatically at the start of every tick by {@link
+   * com.overture.lib.robots.OvertureLoop#run()}.
+   */
   public static synchronized void update() {
     List<BoundEntry> snapshot = new ArrayList<>(entriesByPath.values());
     for (int i = 0; i < snapshot.size(); i++) {
@@ -83,7 +90,8 @@ public final class Tunables {
   }
 
   /**
-   * Removes all entries registered at or beneath {@code pathPrefix}.
+   * Removes all entries registered at or beneath {@code pathPrefix}. Use during cleanup or when
+   * replacing a group of tunables under a path.
    *
    * @param pathPrefix root path to remove
    */
@@ -102,7 +110,8 @@ public final class Tunables {
   }
 
   /**
-   * Removes all entries registered by {@code owner}.
+   * Removes all entries registered by {@code owner}. Call from a {@link ComplexTunable}'s {@code
+   * close()} method during teardown.
    *
    * @param owner published {@link ComplexTunable} or {@link TunableDouble} instance
    */
@@ -122,7 +131,8 @@ public final class Tunables {
   }
 
   /**
-   * Registers a custom backend (used by tests to run without NetworkTables).
+   * Registers a custom backend (for example, an in-memory map in JUnit tests so tests run without
+   * NetworkTables). Pair with {@link #reset()} in test teardown.
    *
    * @param prefix ignored root prefix (kept for WPILib 2027 parity)
    * @param backend backend implementation
@@ -131,7 +141,10 @@ public final class Tunables {
     activeBackend = Objects.requireNonNull(backend, "backend");
   }
 
-  /** Clears all registered tunables and restores the default NetworkTables backend. */
+  /**
+   * Clears all registered tunables and restores the default NetworkTables backend. Call in unit
+   * test teardown to keep tests isolated.
+   */
   public static synchronized void reset() {
     for (BoundEntry entry : entriesByPath.values()) {
       entry.close();

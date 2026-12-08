@@ -22,12 +22,16 @@ public class OverTalonFX extends TalonFX {
   private final Alert isConnectedAlert;
 
   /**
-   * Constructs an OverTalonFX and applies the given configuration.
+   * Constructs an {@code OverTalonFX}, immediately applies {@code config} to the motor controller,
+   * and registers an error-level disconnection alert under {@code "Devices"}. Use this in mechanism
+   * subsystems (shooter, elevator, intake, arm) instead of raw {@link TalonFX} so every motor is
+   * configured up front and monitored for disconnects.
    *
-   * <p>The configuration is only read, so one configuration may be reused across several motors.
+   * <p>The configuration object is only read, so one {@link TalonFXConfiguration} may be reused
+   * across several identical motors.
    *
-   * @param config the configuration to apply
-   * @param id the CAN id of the TalonFX
+   * @param config the full Phoenix 6 configuration to apply at startup
+   * @param id the CAN device ID of the TalonFX
    * @param bus the CAN bus the TalonFX lives on
    */
   public OverTalonFX(TalonFXConfiguration config, int id, CANBus bus) {
@@ -42,10 +46,13 @@ public class OverTalonFX extends TalonFX {
   }
 
   /**
-   * Sets this TalonFX to follow another TalonFX.
+   * Commands this TalonFX to follow another TalonFX on the same CAN bus. Call this once during
+   * subsystem construction for mechanically linked dual-motor mechanisms such as an elevator,
+   * climber, or dual-motor flywheel.
    *
-   * @param masterID the device id of the TalonFX to follow
-   * @param inverted whether this motor opposes the direction of the leader
+   * @param masterID the CAN device ID of the leader TalonFX to follow
+   * @param inverted {@code true} if this motor must spin opposite to the leader, {@code false} to
+   *     spin in the same direction
    */
   public void setFollow(int masterID, boolean inverted) {
     setControl(
@@ -54,24 +61,32 @@ public class OverTalonFX extends TalonFX {
   }
 
   /**
-   * Sets the update frequency of the position signal.
+   * Sets the CAN publish frequency of this motor's position status signal. Use this during
+   * subsystem setup to speed up position updates on fast closed-loop mechanisms (for example,
+   * 100-200 Hz on an arm or turret) or slow them down on open-loop rollers to save CAN bandwidth.
    *
-   * @param frequencyHz the frequency, in hertz
+   * @param frequencyHz desired update rate in hertz
    */
   public void setPositionUpdateFrequency(double frequencyHz) {
     getPosition().setUpdateFrequency(frequencyHz);
   }
 
   /**
-   * Sets the update frequency of the velocity signal.
+   * Sets the CAN publish frequency of this motor's velocity status signal. Use this during
+   * subsystem setup when a flywheel, indexer, or shooter needs faster velocity feedback (or lower
+   * traffic on slow mechanisms).
    *
-   * @param frequencyHz the frequency, in hertz
+   * @param frequencyHz desired update rate in hertz
    */
   public void setVelocityUpdateFrequency(double frequencyHz) {
     getVelocity().setUpdateFrequency(frequencyHz);
   }
 
-  /** Raises the disconnection alert when the device stops responding. */
+  /**
+   * Checks whether this TalonFX is responding on CAN and updates its Driver Station disconnection
+   * alert. Call this in your subsystem's {@code periodic()} method so a loose CAN wire is flagged
+   * before a match.
+   */
   public void updateConnectionAlert() {
     isConnectedAlert.set(!isConnected());
   }

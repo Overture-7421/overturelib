@@ -31,13 +31,25 @@ public final class BatteryBudget {
   private double prevDriveCurrentA = Double.NaN;
 
   /**
-   * Builds a battery budgeter with FRC-safe defaults (8.8 V sag floor -- 2.0 V above brownout --
-   * and 70-160 A drivetrain supply current envelope).
+   * Builds a battery budgeter with FRC-safe defaults ({@code 8.8 V} sag floor and {@code 70-160 A}
+   * drivetrain supply current envelope). Used by standalone simulations or tests when custom floor
+   * and current bounds are not required.
    */
   public BatteryBudget() {
     this(8.8, 70.0, 160.0);
   }
 
+  /**
+   * Builds a battery budgeter with custom sag-floor and total drivetrain supply-current bounds.
+   * Created internally by {@link DrivetrainDynamics} from {@code
+   * SwerveChassisConfig.Builder#batteryBudget(double, double, double)}.
+   *
+   * @param voltageFloorV minimum desired battery voltage under load (clamped to {@code [7.5, 11.5]}
+   *     V)
+   * @param minBudgetA minimum total drivetrain supply-current allowance in amps (at least {@code 15
+   *     A})
+   * @param maxBudgetA maximum total drivetrain supply-current allowance in amps
+   */
   public BatteryBudget(double voltageFloorV, double minBudgetA, double maxBudgetA) {
     this.voltageFloorV = MathUtil.clamp(voltageFloorV, 7.5, 11.5);
     this.minBudgetA = Math.max(15.0, minBudgetA);
@@ -46,8 +58,9 @@ public final class BatteryBudget {
   }
 
   /**
-   * Updates the battery resistance/open-circuit-voltage estimate and returns the current safe total
-   * drivetrain supply-current budget (amps).
+   * Updates the online battery resistance and open-circuit voltage estimates and returns the safe
+   * total drivetrain supply-current budget for the next loop. Called once per control loop by
+   * {@link DrivetrainDynamics#observeSensors}.
    *
    * @param batteryVoltageV live measured battery voltage in volts
    * @param drivetrainSupplyCurrentA current total drivetrain supply current in amps
@@ -84,14 +97,32 @@ public final class BatteryBudget {
     return filteredBudgetA;
   }
 
+  /**
+   * Returns the live estimated battery internal resistance in ohms. Use this in telemetry to spot
+   * aging or high-resistance batteries before matches.
+   *
+   * @return estimated internal resistance in ohms
+   */
   public double getEstimatedResistanceOhm() {
     return estimatedResistanceOhm;
   }
 
+  /**
+   * Returns the live estimated unloaded (open-circuit) battery voltage in volts. Useful for
+   * diagnostics alongside live loaded voltage.
+   *
+   * @return estimated open-circuit battery voltage in volts
+   */
   public double getEstimatedVocV() {
     return estimatedVocV;
   }
 
+  /**
+   * Returns the latest filtered total drivetrain supply-current budget in amps. Fed into {@link
+   * SwerveSetpointGenerator} and exposed on {@code SwerveChassis} telemetry.
+   *
+   * @return current allowed total drivetrain supply current in amps
+   */
   public double getCurrentBudgetA() {
     return filteredBudgetA;
   }

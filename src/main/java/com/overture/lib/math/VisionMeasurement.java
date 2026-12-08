@@ -46,7 +46,23 @@ public record VisionMeasurement(
     double yawLatencySeconds,
     double trustScale) {
 
-  /** Validates non-null required geometry fields and normalizes numeric bounds. */
+  /**
+   * Validates non-null required geometry fields and clamps numeric bounds to safe values. Built
+   * automatically by {@link com.overture.lib.subsystems.vision.OverVision}; construct directly only
+   * when feeding a custom vision source into {@code SwerveChassis.addVisionMeasurement}.
+   *
+   * @param pose estimated field-to-robot pose
+   * @param timestampSeconds capture timestamp in the FPGA timebase, in seconds
+   * @param cameraId non-negative index identifying which camera produced this observation
+   * @param robotToCamera planar transform from the robot center to the camera mount
+   * @param tagCount number of AprilTags used to compute {@code pose}
+   * @param avgTagDistanceMeters mean distance from the camera/robot to the observed tags, in meters
+   * @param ambiguity pose ambiguity reported by PnP in {@code [0, 1]}
+   * @param tagCentroidField average field translation of observed tags, or {@code null}
+   * @param headingTrusted whether {@code pose.getRotation()} was solved independently of the gyro
+   * @param yawLatencySeconds staleness of robot yaw in a gyro-constrained solve, in seconds
+   * @param trustScale per-camera trust multiplier ({@code 1.0} = nominal)
+   */
   public VisionMeasurement {
     Objects.requireNonNull(pose, "pose");
     Objects.requireNonNull(robotToCamera, "robotToCamera");

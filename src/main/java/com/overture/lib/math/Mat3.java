@@ -19,10 +19,12 @@ final class Mat3 {
 
   private Mat3() {}
 
+  /** Fills all 9 entries of {@code m} with {@code 0.0}. */
   static void setZero(double[] m) {
     Arrays.fill(m, 0.0);
   }
 
+  /** Sets {@code m} to the 3x3 identity matrix. */
   static void setIdentity(double[] m) {
     setZero(m);
     m[0] = 1.0;
@@ -30,16 +32,19 @@ final class Mat3 {
     m[8] = 1.0;
   }
 
+  /** Copies all 9 entries of {@code src} into {@code dst}. */
   static void copy(double[] src, double[] dst) {
     System.arraycopy(src, 0, dst, 0, 9);
   }
 
+  /** Computes {@code out = a + b} element-wise. */
   static void add(double[] a, double[] b, double[] out) {
     for (int i = 0; i < 9; i++) {
       out[i] = a[i] + b[i];
     }
   }
 
+  /** Computes {@code out = s * a} element-wise. */
   static void scale(double[] a, double s, double[] out) {
     for (int i = 0; i < 9; i++) {
       out[i] = a[i] * s;

@@ -85,62 +85,142 @@ public final class SwerveChassisConfig {
       this.encoderConfig = encoderConfig;
     }
 
+    /**
+     * Returns this corner's human-readable name (e.g. {@code "Front Left"}).
+     *
+     * @return module display name
+     */
     public String moduleName() {
       return moduleName;
     }
 
+    /**
+     * Returns the CAN bus handle shared by this module's motors and CANcoder.
+     *
+     * @return CAN bus handle
+     */
     public CANBus canBus() {
       return canBus;
     }
 
+    /**
+     * Returns the CAN ID of this corner's drive TalonFX.
+     *
+     * @return drive motor CAN ID
+     */
     public int driveMotorId() {
       return driveMotorId;
     }
 
+    /**
+     * Returns the CAN ID of this corner's azimuth (steer) TalonFX.
+     *
+     * @return turn motor CAN ID
+     */
     public int turnMotorId() {
       return turnMotorId;
     }
 
+    /**
+     * Returns the resolved wheel diameter in meters.
+     *
+     * @return wheel diameter, in meters
+     */
     public double wheelDiameterMeters() {
       return wheelDiameterMeters;
     }
 
+    /**
+     * Returns the drive motor-to-wheel gear reduction ratio.
+     *
+     * @return drive gear ratio
+     */
     public double driveGearRatio() {
       return driveGearRatio;
     }
 
+    /**
+     * Returns the turn motor-to-azimuth gear reduction ratio.
+     *
+     * @return turn gear ratio
+     */
     public double turnGearRatio() {
       return turnGearRatio;
     }
 
+    /**
+     * Returns whether Phoenix Pro FOC is enabled for the drive motor.
+     *
+     * @return {@code true} if FOC is enabled for drive
+     */
     public boolean useFOCDrive() {
       return useFOCDrive;
     }
 
+    /**
+     * Returns whether Phoenix Pro FOC is enabled for the turn motor.
+     *
+     * @return {@code true} if FOC is enabled for steering
+     */
     public boolean useFOCTurn() {
       return useFOCTurn;
     }
 
+    /**
+     * Returns the configured drive closed-loop control strategy.
+     *
+     * @return drive control mode
+     */
     public DriveControlMode driveControlMode() {
       return driveControlMode;
     }
 
+    /**
+     * Returns whether this module runs {@code VelocityTorqueCurrentFOC} rather than {@code
+     * VelocityVoltage} on the drive motor.
+     *
+     * @return {@code true} when torque-current velocity control is active
+     */
     public boolean useTorqueCurrentControl() {
       return useTorqueCurrentControl;
     }
 
+    /**
+     * Returns the steering deadband in degrees below which idle wheels drop to 0 V to prevent
+     * chatter.
+     *
+     * @return turn deadband, in degrees
+     */
     public double turnDeadbandDegrees() {
       return turnDeadbandDegrees;
     }
 
+    /**
+     * Returns a defensive clone of the resolved drive {@link TalonFXConfiguration}. Use this in
+     * tests or diagnostics to verify derived gains and current limits without mutating the config.
+     *
+     * @return cloned drive motor configuration
+     */
     public TalonFXConfiguration driveMotorConfig() {
       return driveMotorConfig.clone();
     }
 
+    /**
+     * Returns a defensive clone of the resolved turn {@link TalonFXConfiguration}. Use this in
+     * tests or diagnostics to inspect azimuth PID gains and fused CANcoder wiring.
+     *
+     * @return cloned turn motor configuration
+     */
     public TalonFXConfiguration turnMotorConfig() {
       return turnMotorConfig.clone();
     }
 
+    /**
+     * Returns a defensive copy of this corner's {@link CanCoderConfig}. Use this in tests or
+     * diagnostics to verify CANcoder ID and zero offset.
+     *
+     * @return copied CANcoder configuration
+     */
     public CanCoderConfig encoderConfig() {
       return new CanCoderConfig(encoderConfig);
     }
@@ -158,22 +238,60 @@ public final class SwerveChassisConfig {
     }
   }
 
+  /** Resolved configuration for the front-left swerve module. */
   public final ResolvedModuleConfig frontLeft;
+
+  /** Resolved configuration for the front-right swerve module. */
   public final ResolvedModuleConfig frontRight;
+
+  /** Resolved configuration for the back-left swerve module. */
   public final ResolvedModuleConfig backLeft;
+
+  /** Resolved configuration for the back-right swerve module. */
   public final ResolvedModuleConfig backRight;
+
+  /** CAN bus handle shared by the drivetrain modules and Pigeon 2. */
   public final CANBus canBus;
+
+  /** Name of the drivetrain CAN bus (empty string for default RIO bus). */
   public final String canBusName;
+
+  /**
+   * Pre-built {@link OverPigeon} instance if supplied directly, or {@code null} to construct from
+   * {@link #pigeonId}.
+   */
   public final OverPigeon pigeon;
+
+  /** CAN ID of the Pigeon 2 when {@link #pigeon} is not supplied directly. */
   public final int pigeonId;
+
+  /** Immutable CAD-derived physical drivetrain specification. */
   public final ChassisProfile profile;
+
+  /** Snapshot of the {@link SlipAwarePoseEstimator} configuration. */
   public final SlipAwarePoseEstimator.Config estimatorConfig;
+
+  /**
+   * Heading controller used by {@link SwerveChassis#aimAt} and {@link SwerveChassis#aimAtPoint}.
+   */
   public final HeadingController headingController;
+
+  /** Tuning parameters used by {@link SwerveChassis#dodge}. */
   public final SwerveDodge.Config dodgeConfig;
+
+  /** Minimum battery voltage target (V) used by the brownout-prevention current budgeter. */
   public final double batteryVoltageFloorV;
+
+  /** Minimum total drivetrain supply-current allowance (A) under heavy voltage sag. */
   public final double minDrivetrainBudgetAmps;
+
+  /** Maximum total drivetrain supply-current allowance (A) on a fresh battery. */
   public final double maxDrivetrainBudgetAmps;
+
+  /** Drive Slot 1 static current (A) cancelled during active braking so wheels stop crisply. */
   public final double brakeDragKSAmps;
+
+  /** Drive Slot 1 viscous current (A per wheel rps) cancelled during active braking. */
   public final double brakeDragKVAmpsPerWheelRps;
 
   private SwerveChassisConfig(Builder b) {
@@ -209,6 +327,12 @@ public final class SwerveChassisConfig {
     this.maxDrivetrainBudgetAmps = b.maxDrivetrainBudgetAmps;
   }
 
+  /**
+   * Returns all four resolved module configurations in standard order (FL, FR, BL, BR). Use this
+   * when iterating over module configs in diagnostics or tests.
+   *
+   * @return 4-element array of resolved module configs
+   */
   public ResolvedModuleConfig[] modules() {
     return new ResolvedModuleConfig[] {frontLeft, frontRight, backLeft, backRight};
   }
@@ -319,11 +443,26 @@ public final class SwerveChassisConfig {
         encoderCfg);
   }
 
+  /**
+   * Starts a fluent builder for {@link SwerveChassisConfig}. Call this inside your robot's {@code
+   * Chassis} constructor to describe your drivetrain from CAD facts and per-corner {@link
+   * ModuleWiring}.
+   *
+   * @return new config builder
+   */
   public static Builder builder() {
     return new Builder();
   }
 
+  /**
+   * Fluent builder for {@link SwerveChassisConfig}. Set CAN bus, Pigeon, geometry, drivetrain
+   * ratios, mass/COM, current limits, and the four {@link ModuleWiring} entries, then call {@link
+   * #build()}.
+   */
   public static final class Builder {
+    /** Creates a new builder initialized with sensible swerve defaults. */
+    public Builder() {}
+
     private CANBus canBus;
     private String canBusName;
     private OverPigeon pigeon;
@@ -352,28 +491,66 @@ public final class SwerveChassisConfig {
     private double minDrivetrainBudgetAmps = 55.0;
     private double maxDrivetrainBudgetAmps = 115.0;
 
+    /**
+     * Sets the drivetrain CAN bus by name (e.g. {@code "OverCANivore"} or {@code "rio"}). Use this
+     * in {@code Chassis} setup when all swerve devices and the Pigeon 2 live on one CAN bus.
+     *
+     * @param name CAN bus name configured in Phoenix Tuner X
+     * @return this builder for chaining
+     */
     public Builder canBus(String name) {
       this.canBusName = Objects.requireNonNull(name, "name");
       this.canBus = null;
       return this;
     }
 
+    /**
+     * Sets the drivetrain CAN bus using an existing {@link CANBus} instance. Use this when sharing
+     * a pre-constructed {@code CANBus} object across subsystems.
+     *
+     * @param bus CAN bus instance
+     * @return this builder for chaining
+     */
     public Builder canBus(CANBus bus) {
       this.canBus = Objects.requireNonNull(bus, "bus");
       this.canBusName = bus.getName();
       return this;
     }
 
+    /**
+     * Supplies a pre-constructed {@link OverPigeon} instead of letting the chassis create one from
+     * {@link #pigeonId(int)}. Use this when you need custom {@code Pigeon2Configuration} applied in
+     * code or need to share the {@code OverPigeon} reference with another subsystem.
+     *
+     * @param pigeon existing Pigeon 2 wrapper
+     * @return this builder for chaining
+     */
     public Builder pigeon(OverPigeon pigeon) {
       this.pigeon = Objects.requireNonNull(pigeon, "pigeon");
       return this;
     }
 
+    /**
+     * Sets the CAN ID of the Pigeon 2 so {@link SwerveChassis} constructs it automatically on the
+     * configured CAN bus. Use this for the standard setup where mount pose is stored on the Pigeon.
+     *
+     * @param id Pigeon 2 CAN device ID
+     * @return this builder for chaining
+     */
     public Builder pigeonId(int id) {
       this.pigeonId = id;
       return this;
     }
 
+    /**
+     * Sets symmetric rectangular module placement from wheelbase (front-to-back axle distance) and
+     * trackwidth (left-to-right wheel distance). Use this for standard rectangular swerve frames;
+     * for asymmetric frames, use {@link #moduleLocations(Translation2d...)}.
+     *
+     * @param wheelbaseMeters front-to-back distance between module centers, in meters
+     * @param trackwidthMeters left-to-right distance between module centers, in meters
+     * @return this builder for chaining
+     */
     public Builder moduleGeometryMeters(double wheelbaseMeters, double trackwidthMeters) {
       double hx = wheelbaseMeters * 0.5;
       double hy = trackwidthMeters * 0.5;
@@ -385,11 +562,29 @@ public final class SwerveChassisConfig {
       return this;
     }
 
+    /**
+     * Sets explicit robot-frame coordinates for all four swerve modules (FL, FR, BL, BR). Use this
+     * when the drivetrain has an asymmetric module layout or non-centered origin.
+     *
+     * @param locations four module positions in robot coordinates (+X forward, +Y left), in meters
+     * @return this builder for chaining
+     */
     public Builder moduleLocations(Translation2d... locations) {
       profileBuilder.moduleLocations(locations);
       return this;
     }
 
+    /**
+     * Sets the drive motor model, gear ratios, and wheel diameter (keeping the default turn motor).
+     * Use this when configuring drivetrain CAD specs if your steer motor is the default Kraken X44.
+     *
+     * @param driveMotor WPILib {@link DCMotor} model for one drive motor (e.g. {@code
+     *     DCMotor.getKrakenX60Foc(1)})
+     * @param driveGearRatio drive motor-to-wheel reduction (rotations per wheel rotation)
+     * @param turnGearRatio steer motor-to-azimuth reduction (rotations per module rotation)
+     * @param wheelDiameterMeters measured tire outer diameter, in meters
+     * @return this builder for chaining
+     */
     public Builder drivetrain(
         DCMotor driveMotor,
         double driveGearRatio,
@@ -403,6 +598,18 @@ public final class SwerveChassisConfig {
       return this;
     }
 
+    /**
+     * Sets both drive and turn motor models, gear ratios, and wheel diameter from CAD specs. Use
+     * this as the standard way to declare your swerve module hardware so free speed, feedforward
+     * {@code kV}, and steer dynamics are derived automatically.
+     *
+     * @param driveMotor WPILib {@link DCMotor} model for one drive motor
+     * @param turnMotor WPILib {@link DCMotor} model for one steer motor
+     * @param driveGearRatio drive motor-to-wheel reduction
+     * @param turnGearRatio steer motor-to-azimuth reduction
+     * @param wheelDiameterMeters measured tire outer diameter, in meters
+     * @return this builder for chaining
+     */
     public Builder drivetrain(
         DCMotor driveMotor,
         DCMotor turnMotor,
@@ -413,11 +620,29 @@ public final class SwerveChassisConfig {
       return drivetrain(driveMotor, driveGearRatio, turnGearRatio, wheelDiameterMeters);
     }
 
+    /**
+     * Overrides the steer motor {@link DCMotor} model independently. Use this if you called the
+     * 4-argument {@link #drivetrain(DCMotor, double, double, double)} overload and need a different
+     * azimuth motor model.
+     *
+     * @param turnMotor WPILib {@link DCMotor} model for one steer motor
+     * @return this builder for chaining
+     */
     public Builder turnMotor(DCMotor turnMotor) {
       profileBuilder.turnMotor(turnMotor);
       return this;
     }
 
+    /**
+     * Registers the per-corner physical wiring (names, CAN IDs, CANcoder zero offsets, and
+     * inversions) for all four swerve modules. Required before calling {@link #build()}.
+     *
+     * @param frontLeft front-left module wiring
+     * @param frontRight front-right module wiring
+     * @param backLeft back-left module wiring
+     * @param backRight back-right module wiring
+     * @return this builder for chaining
+     */
     public Builder modules(
         ModuleWiring frontLeft,
         ModuleWiring frontRight,
@@ -430,12 +655,30 @@ public final class SwerveChassisConfig {
       return this;
     }
 
+    /**
+     * Enables or disables Phoenix Pro Field-Oriented Control (FOC) on drive and steer motors (both
+     * default to {@code true}). Disable on unlicensed TalonFX devices that do not have Phoenix Pro.
+     *
+     * @param drive {@code true} to enable FOC on drive motors
+     * @param turn {@code true} to enable FOC on steer motors
+     * @return this builder for chaining
+     */
     public Builder useFOC(boolean drive, boolean turn) {
       this.useFOCDrive = drive;
       this.useFOCTurn = turn;
       return this;
     }
 
+    /**
+     * Overrides the azimuth (steer) motor closed-loop {@code Slot0} PID and static friction gains.
+     * Use this if your steer modules oscillate or feel sluggish with the defaults ({@code kP = 75,
+     * kD = 0.40, kS = 0.15}).
+     *
+     * @param kP proportional gain (volts per rotation error)
+     * @param kD derivative gain (volts per rps error)
+     * @param kS static friction feedforward (volts)
+     * @return this builder for chaining
+     */
     public Builder turnPid(double kP, double kD, double kS) {
       this.turnKP = kP;
       this.turnKD = kD;
@@ -443,56 +686,142 @@ public final class SwerveChassisConfig {
       return this;
     }
 
+    /**
+     * Sets the azimuth angle deadband (default {@code 0.5 deg}) below which idle wheels drop to 0
+     * V. Raise slightly if stationary modules hum or buzz on carpet; lower if tighter resting
+     * alignment is needed.
+     *
+     * @param deadbandDegrees angle tolerance in degrees
+     * @return this builder for chaining
+     */
     public Builder turnDeadbandDegrees(double deadbandDegrees) {
       this.turnDeadbandDegrees = Math.max(0.0, deadbandDegrees);
       return this;
     }
 
+    /**
+     * Sets the sustained lower supply-current limit (default {@code 40 A} after {@code 0.5 s}) for
+     * each drive motor. Use this to tune breaker protection during long pushing matches.
+     *
+     * @param lowerLimitAmps sustained supply current limit per drive motor, in amps
+     * @return this builder for chaining
+     */
     public Builder supplyCurrentLowerLimitAmps(double lowerLimitAmps) {
       this.supplyCurrentLowerLimitAmps = lowerLimitAmps;
       return this;
     }
 
+    /**
+     * Sets the peak supply-current limit (default {@code 40 A}) for each steer motor. Lower this if
+     * steer motors are on smaller PDH breakers.
+     *
+     * @param limitAmps supply current limit per steer motor, in amps
+     * @return this builder for chaining
+     */
     public Builder turnSupplyCurrentLimitAmps(double limitAmps) {
       this.turnSupplyCurrentLimitAmps = limitAmps;
       return this;
     }
 
+    /**
+     * Registers a hook to customize every drive motor's {@link TalonFXConfiguration} after default
+     * gains and limits are populated. Use this for robot-specific tweaks such as SysId-measured
+     * {@code Slot0}/{@code Slot1} gains or custom ramp rates.
+     *
+     * @param customizer callback mutating each corner's drive config before applying
+     * @return this builder for chaining
+     */
     public Builder configureDriveMotor(Consumer<TalonFXConfiguration> customizer) {
       this.driveMotorCustomizer = Objects.requireNonNull(customizer, "customizer");
       return this;
     }
 
+    /**
+     * Registers a hook to customize every turn motor's {@link TalonFXConfiguration} after defaults
+     * are populated. Use this if you need custom azimuth limits, closed-loop ramps, or feedback
+     * settings.
+     *
+     * @param customizer callback mutating each corner's turn config before applying
+     * @return this builder for chaining
+     */
     public Builder configureTurnMotor(Consumer<TalonFXConfiguration> customizer) {
       this.turnMotorCustomizer = Objects.requireNonNull(customizer, "customizer");
       return this;
     }
 
+    /**
+     * Registers a hook to customize every corner's {@link CanCoderConfig} after ID and offset are
+     * populated. Use this if your module hardware requires inverted CANcoder direction or a custom
+     * discontinuity point.
+     *
+     * @param customizer callback mutating each corner's CANcoder config before applying
+     * @return this builder for chaining
+     */
     public Builder configureCanCoder(Consumer<CanCoderConfig> customizer) {
       this.canCoderCustomizer = Objects.requireNonNull(customizer, "customizer");
       return this;
     }
 
+    /**
+     * Sets total robot mass including battery and bumpers, in kilograms. Set this accurately from
+     * scale or CAD so weight-transfer, anti-tip, and force feedforward calculations match the real
+     * robot.
+     *
+     * @param massKg total robot mass in kilograms
+     * @return this builder for chaining
+     */
     public Builder massKg(double massKg) {
       profileBuilder.massKg(massKg);
       return this;
     }
 
+    /**
+     * Sets the robot's rotational moment of inertia about the vertical Z axis, in {@code kg*m^2}.
+     * Optional: if omitted, {@link ChassisProfile} estimates it automatically from mass and module
+     * footprint; set explicitly when CAD MOI is known for sharper rotational feedforward.
+     *
+     * @param moiKgM2 moment of inertia about Z, in {@code kg*m^2}
+     * @return this builder for chaining
+     */
     public Builder moiKgM2(double moiKgM2) {
       profileBuilder.moiKgM2(moiKgM2);
       return this;
     }
 
+    /**
+     * Sets a fixed 3D center of mass in robot coordinates (+X forward, +Y left, +Z up from floor).
+     * Set this from CAD so anti-tip protection and corner weight transfer account for heavy or tall
+     * superstructures.
+     *
+     * @param fixedCom center of mass in meters
+     * @return this builder for chaining
+     */
     public Builder centerOfMass(Translation3d fixedCom) {
       profileBuilder.centerOfMass(fixedCom);
       return this;
     }
 
+    /**
+     * Sets a dynamic 3D center of mass supplier queried every loop. Use this on robots with tall
+     * elevators or heavy arms so anti-tip limits automatically tighten when the elevator is raised
+     * and relax when stowed.
+     *
+     * @param comSupplier supplier returning live center of mass in robot meters
+     * @return this builder for chaining
+     */
     public Builder centerOfMass(Supplier<Translation3d> comSupplier) {
       profileBuilder.centerOfMass(comSupplier);
       return this;
     }
 
+    /**
+     * Sets drive motor stator (torque/slip) and supply (battery/breaker) current limits in amps.
+     * Set these to match your robot's breaker sizing and desired punchiness.
+     *
+     * @param statorLimitAmps per-motor drive stator current limit, in amps
+     * @param supplyLimitAmps per-motor drive supply current limit, in amps
+     * @return this builder for chaining
+     */
     public Builder currentLimitsAmps(double statorLimitAmps, double supplyLimitAmps) {
       profileBuilder
           .statorCurrentLimitAmps(statorLimitAmps)
@@ -500,11 +829,29 @@ public final class SwerveChassisConfig {
       return this;
     }
 
+    /**
+     * Overrides the drive motor closed-loop strategy (defaults to {@link
+     * DriveControlMode#PREFER_TORQUE_CURRENT_FOC}). Use this if you want to force {@link
+     * DriveControlMode#VELOCITY_VOLTAGE} for comparison or testing.
+     *
+     * @param mode drive closed-loop control strategy
+     * @return this builder for chaining
+     */
     public Builder driveControlMode(DriveControlMode mode) {
       this.driveControlMode = Objects.requireNonNull(mode, "mode");
       return this;
     }
 
+    /**
+     * Tunes the brownout-prevention battery voltage floor and total drivetrain supply-current
+     * envelope (defaults: {@code 9.4 V}, {@code 55 A} min, {@code 115 A} max). Raise the floor or
+     * lower the max budget on robots with power-hungry shooters or climbers to prevent brownouts.
+     *
+     * @param voltageFloorV target minimum battery voltage in volts
+     * @param minBudgetA minimum total drivetrain supply-current allowance in amps
+     * @param maxBudgetA maximum total drivetrain supply-current allowance in amps
+     * @return this builder for chaining
+     */
     public Builder batteryBudget(double voltageFloorV, double minBudgetA, double maxBudgetA) {
       this.batteryVoltageFloorV = voltageFloorV;
       this.minDrivetrainBudgetAmps = minBudgetA;
@@ -512,21 +859,51 @@ public final class SwerveChassisConfig {
       return this;
     }
 
+    /**
+     * Supplies custom {@link SlipAwarePoseEstimator.Config} settings (copied by value). Use this
+     * when tuning vision noise, outlier gates, or slip thresholds away from the defaults.
+     *
+     * @param config pose estimator configuration
+     * @return this builder for chaining
+     */
     public Builder estimatorConfig(SlipAwarePoseEstimator.Config config) {
       this.estimatorConfig = Objects.requireNonNull(config, "config");
       return this;
     }
 
+    /**
+     * Overrides the default physics-derived {@link HeadingController}. Rarely needed; use only if
+     * you want custom heading controller gains instead of the automatic CAD-derived controller.
+     *
+     * @param controller custom heading controller
+     * @return this builder for chaining
+     */
     public Builder headingController(HeadingController controller) {
       this.headingController = Objects.requireNonNull(controller, "controller");
       return this;
     }
 
+    /**
+     * Supplies custom {@link SwerveDodge.Config} defaults used by {@code chassis.dodge(...)}. Use
+     * this if you want different default dodge width, flick sensitivity, or forward speed fraction
+     * before dashboard tuning.
+     *
+     * @param config dodge configuration
+     * @return this builder for chaining
+     */
     public Builder dodgeConfig(SwerveDodge.Config config) {
       this.dodgeConfig = Objects.requireNonNull(config, "config");
       return this;
     }
 
+    /**
+     * Validates all required fields and constructs the immutable {@link SwerveChassisConfig}. Call
+     * at the end of the builder chain inside your {@code Chassis} constructor.
+     *
+     * @return finalized chassis configuration
+     * @throws IllegalStateException if neither {@link #pigeon} nor {@link #pigeonId} was set
+     * @throws NullPointerException if {@link #modules} was not called
+     */
     public SwerveChassisConfig build() {
       return new SwerveChassisConfig(this);
     }

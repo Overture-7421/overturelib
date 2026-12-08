@@ -8,7 +8,8 @@ package com.overture.lib.tunables;
 @FunctionalInterface
 public interface BooleanConsumer {
   /**
-   * Accepts a boolean value.
+   * Accepts an updated boolean value from the dashboard or tunable backend. Passed to {@link
+   * TunableTable#publishBoolean} when publishing live boolean settings or action buttons.
    *
    * @param value updated boolean value
    */

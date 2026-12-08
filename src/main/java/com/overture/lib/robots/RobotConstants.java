@@ -9,11 +9,9 @@ public final class RobotConstants {
   private RobotConstants() {}
 
   /**
-   * Default control loop period, in seconds ({@code 20 ms}, matching {@link
-   * edu.wpi.first.wpilibj.TimedRobot}).
-   *
-   * <p>Anywhere the real period matters the library measures elapsed loop time directly and uses
-   * this constant only as the fallback when dt is out of bounds.
+   * Default control loop period, in seconds ({@code 0.02 s} = 50 Hz, matching {@link
+   * edu.wpi.first.wpilibj.TimedRobot}). Use this as a fallback timestep when initializing filters,
+   * rate limiters, or discrete-time controllers before a measured {@code dt} is available.
    */
   public static final double kLoopTime = 0.02;
 }

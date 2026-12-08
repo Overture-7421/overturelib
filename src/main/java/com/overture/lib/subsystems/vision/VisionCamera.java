@@ -19,6 +19,7 @@ import java.util.function.DoubleFunction;
  * ({@link LimelightVisionCamera}, {@link PhotonVisionCamera}, and test fakes).
  */
 interface VisionCamera {
+  /** Per-loop chassis and robot state supplied to {@link #poll(Context)}. */
   record Context(
       double nowSeconds,
       boolean robotEnabled,
@@ -28,6 +29,7 @@ interface VisionCamera {
       DoubleFunction<Optional<Pose2d>> historicalPoseLookup,
       Transform3d robotToCamera) {}
 
+  /** Single normalized AprilTag pose observation emitted by a camera adapter. */
   record Observation(
       Pose2d pose,
       double timestampSeconds,
@@ -39,6 +41,7 @@ interface VisionCamera {
       boolean headingTrusted,
       double yawLatencySeconds) {}
 
+  /** Result of one {@link #poll(Context)} pass: new observations and optional heading snap. */
   record PollResult(
       List<Observation> observations,
       Optional<Rotation2d> headingCorrection,
@@ -47,7 +50,9 @@ interface VisionCamera {
     static final PollResult NO_TAGS = new PollResult(List.of(), Optional.empty(), true);
   }
 
+  /** Polls this camera for unread pose observations or a heading watchdog correction. */
   PollResult poll(Context ctx);
 
+  /** Resets any internal gyro heading history buffer after a chassis heading snap. */
   default void resetHeadingData(double nowSeconds, Rotation2d heading) {}
 }

@@ -14,22 +14,26 @@ public final class WaitForButton {
   private WaitForButton() {}
 
   /**
-   * Returns a command that waits until a button on an Xbox controller is pressed.
+   * Returns a command that waits until the given raw button on an {@link OverXboxController} is
+   * pressed. Use this inside a sequential command (such as a semi-auto scoring routine or pit test
+   * checklist) when you want to pause until the driver confirms the next step.
    *
    * @param gamepad the controller to watch
-   * @param buttonNumber the raw button number
-   * @return the command
+   * @param buttonNumber the 1-based raw button number
+   * @return a command that finishes once that button reads pressed
    */
   public static Command waitForButton(OverXboxController gamepad, int buttonNumber) {
     return Commands.waitUntil(() -> gamepad.getHID().getRawButton(buttonNumber));
   }
 
   /**
-   * Returns a command that waits until a button on a generic HID is pressed.
+   * Returns a command that waits until the given raw button on any {@link CommandGenericHID} (such
+   * as an {@link com.overture.lib.gamepads.OverConsole}) is pressed. Use this when pausing a
+   * multi-step sequence for operator confirmation on a button board or custom HID device.
    *
    * @param gamepad the HID to watch
-   * @param buttonNumber the raw button number
-   * @return the command
+   * @param buttonNumber the 1-based raw button number
+   * @return a command that finishes once that button reads pressed
    */
   public static Command waitForButton(CommandGenericHID gamepad, int buttonNumber) {
     return Commands.waitUntil(() -> gamepad.getHID().getRawButton(buttonNumber));

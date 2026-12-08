@@ -46,19 +46,55 @@ import java.util.function.Supplier;
 public class OverVision extends SubsystemBase implements ComplexTunable, AutoCloseable {
   private static final Pose3d[] kEmptyPoses3d = new Pose3d[0];
 
+  /**
+   * Shared fallback settings inherited by every camera in {@link OverVision} that does not override
+   * that setting on its own {@link CameraConfig}. Construct and customize this when multiple
+   * cameras share the same Limelight model, yaw watchdog settings, or single-tag strategy.
+   */
   public static class Defaults {
+    /** Default Limelight pipeline mode while enabled ({@link LimelightMode#MEGA_TAG_2}). */
     public LimelightMode limelightMode = LimelightMode.MEGA_TAG_2;
+
+    /**
+     * Default Limelight hardware model used for MegaTag2 yaw-latency noise shaping ({@code null}
+     * uses {@link LimelightModel#kDefaultYawLatencySeconds}).
+     */
     public LimelightModel limelightModel = null;
+
+    /** Default Limelight Mode 4 IMU-assist complementary filter alpha. */
     public double imuAssistAlpha = 0.005;
+
+    /** Default MegaTag1 yaw watchdog disagreement threshold, in degrees. */
     public double yawCorrectionThresholdDegrees = 5.0;
+
+    /** Default minimum visible AprilTags required for the MegaTag1 yaw watchdog. */
     public int yawCorrectionMinTags = 2;
+
+    /** Default consecutive disagreeing frames required before the yaw watchdog snaps heading. */
     public int yawCorrectionMinStreak = 5;
+
+    /** Default maximum chassis translation speed under which the yaw watchdog may act, in m/s. */
     public double yawCorrectionMaxSpeedMetersPerSecond = 0.5;
+
+    /** Default PhotonVision single-tag fallback strategy. */
     public SingleTagStrategy singleTagStrategy = SingleTagStrategy.LOWEST_AMBIGUITY;
+
+    /** Default per-camera vision trust multiplier ({@code 1.0} = nominal). */
     public double trustScale = 1.0;
 
+    /**
+     * Constructs shared vision defaults with standard values. Customize fields and pass to {@link
+     * OverVision#OverVision(AprilTagFieldLayout, SwerveChassis, Defaults, List)} when changing
+     * shared defaults across all cameras.
+     */
     public Defaults() {}
 
+    /**
+     * Constructs a sanitized copy of another {@code Defaults} instance. Used internally by {@link
+     * OverVision} to snapshot settings at construction time.
+     *
+     * @param other defaults to copy
+     */
     public Defaults(Defaults other) {
       Objects.requireNonNull(other, "other");
       this.limelightMode =
@@ -161,11 +197,32 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
 
   private boolean systemEnabled = true;
 
+  /**
+   * Constructs an {@code OverVision} subsystem with default camera settings and registers it with
+   * the WPILib command scheduler. Build one instance in {@code RobotContainer} (or a thin {@code
+   * Vision} wrapper) to manage all AprilTag cameras on the robot.
+   *
+   * @param tagLayout official WPILib {@link AprilTagFieldLayout} for the season
+   * @param chassis drivetrain receiving fused pose measurements and supplying heading/velocity
+   * @param cameras list of {@link CameraConfig} entries (Limelight and/or PhotonVision)
+   * @throws IllegalArgumentException if two cameras share the same name
+   */
   public OverVision(
       AprilTagFieldLayout tagLayout, SwerveChassis chassis, List<CameraConfig> cameras) {
     this(tagLayout, chassis, new Defaults(), cameras);
   }
 
+  /**
+   * Constructs an {@code OverVision} subsystem with custom shared {@link Defaults} and registers it
+   * with the WPILib command scheduler. Use this overload when overriding shared defaults such as
+   * the MegaTag1 yaw watchdog threshold or default PhotonVision single-tag strategy.
+   *
+   * @param tagLayout official WPILib {@link AprilTagFieldLayout} for the season
+   * @param chassis drivetrain receiving fused pose measurements and supplying heading/velocity
+   * @param defaults shared fallback settings for cameras that leave optional fields unset
+   * @param cameras list of {@link CameraConfig} entries (Limelight and/or PhotonVision)
+   * @throws IllegalArgumentException if two cameras share the same name
+   */
   public OverVision(
       AprilTagFieldLayout tagLayout,
       SwerveChassis chassis,
@@ -268,14 +325,36 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
         transform3d.getX(), transform3d.getY(), transform3d.getRotation().toRotation2d());
   }
 
+  /**
+   * Enables or disables all vision processing across every camera. Use this for a driver kill
+   * switch or pit test when you want to run purely on wheel odometry without vision corrections.
+   *
+   * @param enabled {@code true} to poll cameras and feed measurements, {@code false} to pause all
+   *     cameras
+   */
   public void setEnabled(boolean enabled) {
     this.systemEnabled = enabled;
   }
 
+  /**
+   * Returns whether the overall vision subsystem is currently enabled. Use this for dashboard
+   * indicators or conditional behavior when vision has been toggled off.
+   *
+   * @return {@code true} if vision polling is active
+   */
   public boolean isEnabled() {
     return systemEnabled;
   }
 
+  /**
+   * Enables or disables a single camera by name at runtime and syncs its dashboard tunable. Use
+   * this if a specific camera is obstructed by a mechanism (for example, while holding a large game
+   * piece) or damaged mid-match.
+   *
+   * @param cameraName name given to the camera's {@link CameraConfig}
+   * @param enabled {@code true} to poll this camera, {@code false} to skip it
+   * @throws IllegalArgumentException if {@code cameraName} does not match any configured camera
+   */
   public void setCameraEnabled(String cameraName, boolean enabled) {
     CameraSlot slot = requireCamera(cameraName);
     if (slot.enabled != enabled) {
@@ -284,10 +363,27 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     }
   }
 
+  /**
+   * Returns whether the named camera is currently enabled. Use this in diagnostics or mechanism
+   * guards that inspect individual camera state.
+   *
+   * @param cameraName name given to the camera's {@link CameraConfig}
+   * @return {@code true} if the camera is enabled
+   * @throws IllegalArgumentException if {@code cameraName} does not match any configured camera
+   */
   public boolean isCameraEnabled(String cameraName) {
     return requireCamera(cameraName).enabled;
   }
 
+  /**
+   * Adjusts a single camera's vision trust multiplier (clamped to {@code [0.1, 10.0]}) at runtime
+   * and syncs its dashboard tunable. Use this to temporarily down-weight a camera during vibrating
+   * mechanisms or tune relative camera confidence on the fly.
+   *
+   * @param cameraName name given to the camera's {@link CameraConfig}
+   * @param trustScale positive trust multiplier ({@code 1.0} = nominal, higher trusts more)
+   * @throws IllegalArgumentException if {@code cameraName} does not match any configured camera
+   */
   public void setCameraTrustScale(String cameraName, double trustScale) {
     CameraSlot slot = requireCamera(cameraName);
     if (!Double.isFinite(trustScale)) {
@@ -300,10 +396,24 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     }
   }
 
+  /**
+   * Returns the current trust multiplier for the named camera. Use this to inspect live or
+   * dashboard-adjusted camera weighting.
+   *
+   * @param cameraName name given to the camera's {@link CameraConfig}
+   * @return trust multiplier in {@code [0.1, 10.0]}
+   * @throws IllegalArgumentException if {@code cameraName} does not match any configured camera
+   */
   public double getCameraTrustScale(String cameraName) {
     return requireCamera(cameraName).trustScale;
   }
 
+  /**
+   * Returns the total number of cameras managed by this {@code OverVision} instance. Use this in
+   * diagnostics or startup checks.
+   *
+   * @return configured camera count
+   */
   public int getCameraCount() {
     return cameraSlots.size();
   }
@@ -317,6 +427,11 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     return slot;
   }
 
+  /**
+   * Polls every enabled camera, sorts all new observations chronologically, feeds them into {@link
+   * SwerveChassis#addVisionMeasurement}, and logs camera poses and visible tag poses. Called
+   * automatically each tick by the WPILib command scheduler.
+   */
   @Override
   public void periodic() {
     if (!systemEnabled) {
@@ -406,11 +521,23 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     }
   }
 
+  /**
+   * Returns the tunables type identifier ({@code "OverVision"}). Called automatically by {@code
+   * Tunables.publish(...)}.
+   *
+   * @return tunable type name
+   */
   @Override
   public String getTunableType() {
     return "OverVision";
   }
 
+  /**
+   * Publishes per-camera {@code TrustScale}, {@code Enabled}, and read-only {@code LearnedOffset}
+   * dashboard entries under {@code /Vision}. Called automatically during construction.
+   *
+   * @param table destination tunable table
+   */
   @Override
   public void publishTunable(TunableTable table) {
     TunableConfig settingCfg = TunableConfig.of(TunableOption.GET_ON_CHANGE);
@@ -448,6 +575,10 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     }
   }
 
+  /**
+   * Removes this subsystem's tunable entries from {@link Tunables}. Use in JUnit tests or cleanup
+   * when disposing of an {@code OverVision} instance.
+   */
   @Override
   public void close() {
     Tunables.remove(this);

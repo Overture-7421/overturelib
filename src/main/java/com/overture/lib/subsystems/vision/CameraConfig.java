@@ -45,44 +45,52 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
   }
 
   /**
-   * Creates a Limelight camera configuration with a fixed robot-to-camera transform.
+   * Creates a Limelight camera configuration with a fixed robot-to-camera transform. Use this for
+   * chassis-mounted Limelight cameras whose position relative to the robot center does not move.
    *
-   * @param name coprocessor camera name
-   * @param robotToCamera transform from robot center to camera mount
-   * @return typed Limelight camera configuration
+   * @param name coprocessor NetworkTables name configured in the Limelight web UI
+   * @param robotToCamera fixed 3D transform from robot center (+X forward, +Y left, +Z up) to the
+   *     camera lens
+   * @return typed Limelight camera configuration ready for chaining optional overrides
    */
   public static Limelight limelight(String name, Transform3d robotToCamera) {
     return new Limelight(name, robotToCamera);
   }
 
   /**
-   * Creates a Limelight camera configuration with a dynamic robot-to-camera transform.
+   * Creates a Limelight camera configuration with a dynamic robot-to-camera transform. Use this
+   * when the Limelight is mounted on a moving mechanism such as a turret, elevator, or pivoting
+   * hood so its live 3D transform is queried every loop.
    *
-   * @param name coprocessor camera name
-   * @param robotToCameraSupplier supplier returning the current robot-to-camera transform
-   * @return typed Limelight camera configuration
+   * @param name coprocessor NetworkTables name configured in the Limelight web UI
+   * @param robotToCameraSupplier supplier returning the current robot-to-camera transform each tick
+   * @return typed Limelight camera configuration ready for chaining optional overrides
    */
   public static Limelight limelight(String name, Supplier<Transform3d> robotToCameraSupplier) {
     return new Limelight(name, robotToCameraSupplier);
   }
 
   /**
-   * Creates a PhotonVision camera configuration with a fixed robot-to-camera transform.
+   * Creates a PhotonVision camera configuration with a fixed robot-to-camera transform. Use this
+   * for rigidly mounted PhotonVision AprilTag cameras on the chassis or superstructure.
    *
-   * @param name coprocessor camera name
-   * @param robotToCamera transform from robot center to camera mount
-   * @return typed PhotonVision camera configuration
+   * @param name camera name configured in the PhotonVision UI
+   * @param robotToCamera fixed 3D transform from robot center (+X forward, +Y left, +Z up) to the
+   *     camera lens
+   * @return typed PhotonVision camera configuration ready for chaining optional overrides
    */
   public static Photon photon(String name, Transform3d robotToCamera) {
     return new Photon(name, robotToCamera);
   }
 
   /**
-   * Creates a PhotonVision camera configuration with a dynamic robot-to-camera transform.
+   * Creates a PhotonVision camera configuration with a dynamic robot-to-camera transform. Use this
+   * when a PhotonVision camera rides on a turret, elevator, or arm whose pose changes during the
+   * match.
    *
-   * @param name coprocessor camera name
-   * @param robotToCameraSupplier supplier returning the current robot-to-camera transform
-   * @return typed PhotonVision camera configuration
+   * @param name camera name configured in the PhotonVision UI
+   * @param robotToCameraSupplier supplier returning the current robot-to-camera transform each tick
+   * @return typed PhotonVision camera configuration ready for chaining optional overrides
    */
   public static Photon photon(String name, Supplier<Transform3d> robotToCameraSupplier) {
     return new Photon(name, robotToCameraSupplier);
@@ -98,14 +106,16 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
   }
 
   /**
-   * Returns an independent copy of this configuration.
+   * Returns an independent copy of this configuration. Used internally by {@link OverVision} to
+   * snapshot camera configs at startup so later edits to the caller's object have no side effects.
    *
    * @return copied camera configuration
    */
   public abstract CameraConfig copy();
 
   /**
-   * Sets the per-camera trust multiplier override.
+   * Sets the per-camera trust multiplier override; subclasses expose fluent {@code
+   * withTrustScale(double)} methods to callers.
    *
    * @param trustScale positive trust multiplier
    */
@@ -114,7 +124,8 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
   }
 
   /**
-   * Sets whether this camera starts enabled.
+   * Sets whether this camera starts enabled; subclasses expose fluent {@code withEnabled(boolean)}
+   * methods to callers.
    *
    * @param enabled initial enabled state
    */
@@ -123,7 +134,7 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
   }
 
   /**
-   * Returns the coprocessor camera name.
+   * Returns the coprocessor camera name used for NetworkTables lookup and telemetry paths.
    *
    * @return camera name
    */
@@ -132,7 +143,7 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
   }
 
   /**
-   * Returns the robot-to-camera transform supplier.
+   * Returns the supplier providing this camera's current robot-to-camera transform.
    *
    * @return transform supplier
    */
@@ -141,7 +152,8 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
   }
 
   /**
-   * Returns the per-camera trust scale override, or {@code null} if inheriting defaults.
+   * Returns the per-camera trust scale override, or {@code null} if inheriting {@link
+   * OverVision.Defaults#trustScale}.
    *
    * @return trust scale override, or {@code null}
    */
@@ -150,7 +162,7 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
   }
 
   /**
-   * Returns whether this camera is configured to start enabled.
+   * Returns whether this camera is configured to start enabled when {@link OverVision} initializes.
    *
    * @return initial enabled flag
    */
@@ -187,13 +199,20 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
       this.yawCorrectionMaxSpeedMetersPerSecond = other.yawCorrectionMaxSpeedMetersPerSecond;
     }
 
+    /**
+     * Returns an independent copy of this Limelight configuration.
+     *
+     * @return copied Limelight configuration
+     */
     @Override
     public Limelight copy() {
       return new Limelight(this);
     }
 
     /**
-     * Overrides the Limelight botpose mode ({@link LimelightMode#MEGA_TAG_1} or {@code 2}).
+     * Overrides the Limelight pose pipeline mode ({@link LimelightMode#MEGA_TAG_1} or {@link
+     * LimelightMode#MEGA_TAG_2}) for this camera. Use this if one specific camera should run
+     * MegaTag1 while other cameras stay on MegaTag2.
      *
      * @param mode Limelight pose mode
      * @return this configuration for chaining
@@ -204,8 +223,9 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     }
 
     /**
-     * Specifies the Limelight hardware model so MegaTag2 cross-range uncertainty reflects its yaw
-     * latency while turning.
+     * Specifies the Limelight hardware model ({@code LL3}, {@code LL3A}, {@code LL3G}, or {@code
+     * LL4}) so MegaTag2 cross-range uncertainty reflects its real yaw latency while spinning. Set
+     * this on every Limelight camera (especially Limelight 4) for optimal spin accuracy.
      *
      * @param model Limelight hardware model
      * @return this configuration for chaining
@@ -216,7 +236,8 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     }
 
     /**
-     * Overrides the Limelight Mode 4 IMU assist complementary filter alpha (e.g. {@code 0.005}).
+     * Overrides the Limelight Mode 4 IMU assist complementary filter alpha (default {@code 0.005}).
+     * Use this on a Limelight 4 if you need faster or slower convergence toward external yaw.
      *
      * @param alpha complementary filter alpha
      * @return this configuration for chaining
@@ -227,7 +248,9 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     }
 
     /**
-     * Overrides the MegaTag1 yaw watchdog disagreement threshold, in degrees.
+     * Overrides the MegaTag1 yaw watchdog disagreement threshold in degrees for this camera. Raise
+     * it if a long-range or low-resolution camera falsely snaps heading, or lower it for tighter
+     * heading recovery.
      *
      * @param thresholdDegrees disagreement threshold in degrees
      * @return this configuration for chaining
@@ -238,7 +261,9 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     }
 
     /**
-     * Overrides the minimum visible tags required by the MegaTag1 yaw watchdog.
+     * Overrides the minimum visible AprilTags required before this camera's MegaTag1 yaw watchdog
+     * can reset chassis heading. Keep at 2 or higher to prevent single-tag ambiguity flips from
+     * resetting gyro yaw.
      *
      * @param minTags minimum visible tags
      * @return this configuration for chaining
@@ -249,7 +274,8 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     }
 
     /**
-     * Overrides the consecutive disagreeing frames required before the yaw watchdog snaps.
+     * Overrides how many consecutive disagreeing MegaTag1 frames are required before this camera
+     * triggers a heading reset. Raise this if transient motion blur causes occasional spikes.
      *
      * @param minStreak consecutive frame count
      * @return this configuration for chaining
@@ -260,7 +286,9 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     }
 
     /**
-     * Overrides the maximum chassis translation speed under which the yaw watchdog may act.
+     * Overrides the maximum chassis translation speed under which this camera's yaw watchdog is
+     * allowed to correct heading. Keeping this low ensures yaw resets only happen when motion blur
+     * and latency skew are minimal.
      *
      * @param maxSpeedMetersPerSecond maximum speed in m/s
      * @return this configuration for chaining
@@ -271,7 +299,9 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     }
 
     /**
-     * Overrides the initial trust multiplier ({@code 1.0} = nominal).
+     * Overrides this camera's initial trust multiplier ({@code 1.0} = nominal, {@code > 1.0} trusts
+     * more, {@code < 1.0} trusts less). Use this when one camera has a shakier mount or lower
+     * resolution than the rest.
      *
      * @param trustScale positive trust multiplier
      * @return this configuration for chaining
@@ -282,7 +312,8 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     }
 
     /**
-     * Sets whether this camera starts enabled.
+     * Sets whether this camera starts enabled at boot. Set to {@code false} if a camera is
+     * temporarily disconnected or mounted for testing only and should be toggled on later.
      *
      * @param enabled initial enabled state
      * @return this configuration for chaining
@@ -373,13 +404,20 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
       this.singleTagStrategy = other.singleTagStrategy;
     }
 
+    /**
+     * Returns an independent copy of this PhotonVision configuration.
+     *
+     * @return copied PhotonVision configuration
+     */
     @Override
     public Photon copy() {
       return new Photon(this);
     }
 
     /**
-     * Overrides the PhotonVision single-tag fallback strategy for this camera.
+     * Overrides the single-tag fallback strategy ({@link SingleTagStrategy#LOWEST_AMBIGUITY} or
+     * {@link SingleTagStrategy#TRIG_SOLVE}) for this camera. Choose {@code TRIG_SOLVE} when a
+     * camera frequently sees a single distant tag and your gyro heading is reliable.
      *
      * @param strategy single-tag strategy
      * @return this configuration for chaining
@@ -390,7 +428,9 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     }
 
     /**
-     * Overrides the initial trust multiplier ({@code 1.0} = nominal).
+     * Overrides this camera's initial trust multiplier ({@code 1.0} = nominal, {@code > 1.0} trusts
+     * more, {@code < 1.0} trusts less). Use this to down-weight a less rigid or lower-res camera
+     * relative to primary cameras.
      *
      * @param trustScale positive trust multiplier
      * @return this configuration for chaining
@@ -401,7 +441,8 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     }
 
     /**
-     * Sets whether this camera starts enabled.
+     * Sets whether this camera starts enabled at boot. Set to {@code false} to keep a spare or test
+     * camera disabled until needed.
      *
      * @param enabled initial enabled state
      * @return this configuration for chaining
@@ -412,7 +453,8 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     }
 
     /**
-     * Returns the PhotonVision single-tag strategy override, or {@code null}.
+     * Returns the PhotonVision single-tag strategy override, or {@code null} if inheriting
+     * defaults.
      *
      * @return single-tag strategy override, or {@code null}
      */

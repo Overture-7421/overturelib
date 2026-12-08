@@ -19,7 +19,9 @@ public final class TunableConfig {
   }
 
   /**
-   * Builds a {@link TunableConfig} with the given options.
+   * Builds a {@link TunableConfig} with the given synchronization options. Pass this to {@link
+   * TunableTable} publish calls (for example, {@code TunableConfig.of(TunableOption.GET_ON_CHANGE)}
+   * for writable settings, or {@code IMMUTABLE, ALWAYS_GET} for read-only live readouts).
    *
    * @param opts options to enable
    * @return immutable config
@@ -36,7 +38,8 @@ public final class TunableConfig {
   }
 
   /**
-   * Returns whether this config includes {@code option}.
+   * Returns whether this config enables {@code option}. Used by {@link Tunables} and custom {@link
+   * TunableBackend} implementations.
    *
    * @param option option to check
    * @return {@code true} if enabled
@@ -46,7 +49,8 @@ public final class TunableConfig {
   }
 
   /**
-   * Returns whether dashboard clients are allowed to mutate this entry.
+   * Returns whether dashboard clients are allowed to mutate this entry. Used by {@link Tunables}
+   * and backends to ignore writes on read-only telemetry entries.
    *
    * @return {@code false} when {@link TunableOption#IMMUTABLE} is set
    */

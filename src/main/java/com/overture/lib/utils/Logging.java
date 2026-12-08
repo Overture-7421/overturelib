@@ -148,7 +148,8 @@ public final class Logging {
   private Logging() {}
 
   /**
-   * Replaces the active log sink (for example with an in-memory adapter in JUnit tests).
+   * Replaces the active log sink. Use this in JUnit tests to capture or suppress log writes without
+   * loading Phoenix desktop natives; pair with {@link #resetSink()} in test teardown.
    *
    * @param sink log sink adapter to install
    */
@@ -156,17 +157,18 @@ public final class Logging {
     logSink = Objects.requireNonNull(sink, "sink");
   }
 
-  /** Restores the default Phoenix {@link SignalLogger} sink. */
+  /**
+   * Restores the default Phoenix {@link SignalLogger} sink. Call this in unit test teardown after
+   * installing a fake sink with {@link #registerSink(LogSink)}.
+   */
   public static void resetSink() {
     logSink = kPhoenixSink;
   }
 
   /**
-   * Sets the destination used by calls that do not name one.
-   *
-   * <p>Defaults to {@link Destination#LOG_ONLY}, so an unmarked call is cheap and dashboard traffic
-   * is something you opt into. Flipping this to {@link Destination#BOTH} turns the whole robot
-   * chatty for a debugging session without touching any call site.
+   * Sets the destination used by logging calls that omit a {@link Destination} parameter. Defaults
+   * to {@link Destination#LOG_ONLY}; switch to {@link Destination#BOTH} during pit debugging to
+   * mirror every unmarked signal live to the dashboard without editing call sites.
    *
    * @param destination the destination to use when none is given
    */
@@ -175,7 +177,8 @@ public final class Logging {
   }
 
   /**
-   * Returns the destination used by calls that do not name one.
+   * Returns the destination used by logging calls that omit a {@link Destination} parameter. Use
+   * this when checking whether unmarked logs are currently being published to NetworkTables.
    *
    * @return the current default destination
    */
@@ -184,24 +187,20 @@ public final class Logging {
   }
 
   /**
-   * Starts logging, including the driver station and every gamepad.
-   *
-   * <p>Two recorders run. Phoenix's signal logger captures every CTRE device signal into hoot
-   * files, one per CAN bus. WPILib's data log manager captures the driver station, every joystick
-   * axis, button and POV, the console, and all NetworkTables traffic into a single wpilog, which
-   * includes what other clients publish: a Limelight's raw botpose and tag data come along for
-   * free. AdvantageScope opens both formats and aligns their timestamps, so loading the pair gives
-   * one timeline.
+   * Starts Phoenix SignalLogger (hoot files) and WPILib DataLogManager (wpilog capturing Driver
+   * Station, joysticks, console, and NetworkTables). Call this once in the {@code Robot}
+   * constructor so every match and practice session is automatically recorded for AdvantageScope.
    */
   public static void startLogging() {
     startLogging(true);
   }
 
   /**
-   * Starts logging.
+   * Starts Phoenix SignalLogger and optionally WPILib DataLogManager. Call with {@code false} if
+   * you only want Phoenix hoot files and want to skip writing a separate wpilog.
    *
-   * @param logDriverStation whether to record the driver station, gamepads and console to a wpilog,
-   *     which produces a second log file alongside the hoot files
+   * @param logDriverStation {@code true} to also record Driver Station, gamepads, console, and
+   *     NetworkTables into a wpilog alongside the hoot files
    */
   public static void startLogging(boolean logDriverStation) {
     logSink.start();
@@ -219,7 +218,10 @@ public final class Logging {
     }
   }
 
-  /** Stops the signal logger. The data log manager keeps running until the program exits. */
+  /**
+   * Stops the Phoenix signal logger (the WPILib data log manager stays active until program exit).
+   * Rarely needed on a match robot; useful in bench scripts or controlled capture sessions.
+   */
   public static void stopLogging() {
     logSink.stop();
   }
@@ -227,15 +229,13 @@ public final class Logging {
   /* ------------------------------------------------------------------ structs */
 
   /**
-   * Logs any type WPILib can serialise as a struct.
-   *
-   * <p>This is the escape hatch behind the typed helpers below. Logging a struct rather than
-   * flattening it into an array of doubles is what lets AdvantageScope treat a pose as a pose
-   * instead of three anonymous numbers.
+   * Logs any WPILib struct-serializable value (such as {@code Translation2d}, {@code Transform3d},
+   * or a custom struct) to the chosen destination. Use this when none of the typed helpers below
+   * match your struct type.
    *
    * @param <T> the logged type
-   * @param path the path to log under
-   * @param struct the struct serialiser, for example {@code Pose2d.struct}
+   * @param path slash-delimited PascalCase path (e.g. {@code "/Shooter/TargetPoint"})
+   * @param struct the struct serializer, for example {@code Translation2d.struct}
    * @param value the value to log
    * @param destination where the value should go
    */
@@ -250,11 +250,13 @@ public final class Logging {
   }
 
   /**
-   * Logs any type WPILib can serialise as a struct, using the default destination.
+   * Logs any WPILib struct-serializable value using the default destination ({@link
+   * #getDefaultDestination()}). Use this for high-rate struct telemetry that usually only needs to
+   * be reviewed in post-match logs.
    *
    * @param <T> the logged type
-   * @param path the path to log under
-   * @param struct the struct serialiser
+   * @param path slash-delimited PascalCase path
+   * @param struct the struct serializer
    * @param value the value to log
    */
   public static <T> void logStruct(String path, Struct<T> struct, T value) {
@@ -262,14 +264,13 @@ public final class Logging {
   }
 
   /**
-   * Logs a struct sample that describes a moment in the past.
-   *
-   * <p>Only the log carries the age; NetworkTables has no notion of a stale sample, so the
-   * dashboard sees it as current.
+   * Logs a struct sample whose capture timestamp was {@code latencySeconds} in the past (only the
+   * hoot log stores the backdated timestamp; NetworkTables publishes it as current). Use this for
+   * delayed coprocessor outputs like vision results.
    *
    * @param <T> the logged type
-   * @param path the path to log under
-   * @param struct the struct serialiser
+   * @param path slash-delimited PascalCase path
+   * @param struct the struct serializer
    * @param value the value to log
    * @param latencySeconds how old the sample is, in seconds
    * @param destination where the value should go
@@ -285,12 +286,13 @@ public final class Logging {
   }
 
   /**
-   * Logs an array of struct serialisable values.
+   * Logs an array of WPILib struct-serializable values to the chosen destination. Use this for
+   * collections visualized together in AdvantageScope, such as detected game pieces or waypoints.
    *
-   * @param <T> the logged type
-   * @param path the path to log under
-   * @param struct the struct serialiser
-   * @param values the values to log
+   * @param <T> the logged element type
+   * @param path slash-delimited PascalCase path
+   * @param struct the struct serializer
+   * @param values the array of values to log
    * @param destination where the values should go
    */
   public static <T> void logStructArray(
@@ -304,12 +306,13 @@ public final class Logging {
   }
 
   /**
-   * Logs an array of struct serialisable values, using the default destination.
+   * Logs an array of WPILib struct-serializable values using the default destination. Use this for
+   * post-match analysis of struct arrays that do not need live dashboard rendering.
    *
-   * @param <T> the logged type
-   * @param path the path to log under
-   * @param struct the struct serialiser
-   * @param values the values to log
+   * @param <T> the logged element type
+   * @param path slash-delimited PascalCase path
+   * @param struct the struct serializer
+   * @param values the array of values to log
    */
   public static <T> void logStructArray(String path, Struct<T> struct, T[] values) {
     logStructArray(path, struct, values, defaultDestination);
@@ -318,10 +321,11 @@ public final class Logging {
   /* ------------------------------------------------------------------- poses */
 
   /**
-   * Logs a pose.
+   * Logs a 2D field pose to the chosen destination. Use this to display the robot pose, auto-align
+   * target pose, or virtual aim target on the AdvantageScope 2D field.
    *
-   * @param path the path to log under
-   * @param pose the pose to log
+   * @param path slash-delimited PascalCase path (e.g. {@code "/AutoAlign/TargetPose"})
+   * @param pose the 2D pose to log
    * @param destination where the pose should go
    */
   public static void logPose(String path, Pose2d pose, Destination destination) {
@@ -329,20 +333,22 @@ public final class Logging {
   }
 
   /**
-   * Logs a pose, using the default destination.
+   * Logs a 2D field pose using the default destination. Use this for background pose diagnostics
+   * meant primarily for post-match log review.
    *
-   * @param path the path to log under
-   * @param pose the pose to log
+   * @param path slash-delimited PascalCase path
+   * @param pose the 2D pose to log
    */
   public static void logPose(String path, Pose2d pose) {
     logStruct(path, Pose2d.struct, pose, defaultDestination);
   }
 
   /**
-   * Logs a pose that describes a moment in the past, such as a vision estimate.
+   * Logs a 2D pose captured {@code latencySeconds} ago. Use this when logging raw camera pose
+   * estimates so they line up accurately with chassis odometry in AdvantageScope.
    *
-   * @param path the path to log under
-   * @param pose the pose to log
+   * @param path slash-delimited PascalCase path
+   * @param pose the 2D pose to log
    * @param latencySeconds how old the sample is, in seconds
    * @param destination where the pose should go
    */
@@ -352,10 +358,11 @@ public final class Logging {
   }
 
   /**
-   * Logs a three dimensional pose.
+   * Logs a 3D pose to the chosen destination. Use this for AdvantageScope 3D mechanism components
+   * (such as elevator carriages, arms, turrets) or 3D camera/tag poses.
    *
-   * @param path the path to log under
-   * @param pose the pose to log
+   * @param path slash-delimited PascalCase path
+   * @param pose the 3D pose to log
    * @param destination where the pose should go
    */
   public static void logPose(String path, Pose3d pose, Destination destination) {
@@ -363,20 +370,22 @@ public final class Logging {
   }
 
   /**
-   * Logs a three dimensional pose, using the default destination.
+   * Logs a 3D pose using the default destination. Use this for 3D pose diagnostics recorded mainly
+   * for post-match replay.
    *
-   * @param path the path to log under
-   * @param pose the pose to log
+   * @param path slash-delimited PascalCase path
+   * @param pose the 3D pose to log
    */
   public static void logPose(String path, Pose3d pose) {
     logStruct(path, Pose3d.struct, pose, defaultDestination);
   }
 
   /**
-   * Logs a list of poses, such as the tags a camera can currently see.
+   * Logs an array of 2D poses to the chosen destination. Use this for trajectory previews, path
+   * waypoints, or multiple 2D field targets in AdvantageScope.
    *
-   * @param path the path to log under
-   * @param poses the poses to log
+   * @param path slash-delimited PascalCase path
+   * @param poses the array of 2D poses to log
    * @param destination where the poses should go
    */
   public static void logPoses(String path, Pose2d[] poses, Destination destination) {
@@ -384,10 +393,11 @@ public final class Logging {
   }
 
   /**
-   * Logs a list of three dimensional poses.
+   * Logs an array of 3D poses to the chosen destination. Use this for currently visible AprilTags,
+   * multi-stage 3D articulated mechanisms, or detected 3D game pieces.
    *
-   * @param path the path to log under
-   * @param poses the poses to log
+   * @param path slash-delimited PascalCase path
+   * @param poses the array of 3D poses to log
    * @param destination where the poses should go
    */
   public static void logPoses(String path, Pose3d[] poses, Destination destination) {
@@ -395,9 +405,10 @@ public final class Logging {
   }
 
   /**
-   * Logs a rotation.
+   * Logs a 2D rotation to the chosen destination. Use this to inspect heading setpoints, turret
+   * angles, or gyro readings cleanly in AdvantageScope.
    *
-   * @param path the path to log under
+   * @param path slash-delimited PascalCase path
    * @param rotation the rotation to log
    * @param destination where the rotation should go
    */
@@ -408,10 +419,11 @@ public final class Logging {
   /* ------------------------------------------------------------------ swerve */
 
   /**
-   * Logs a set of chassis speeds.
+   * Logs a {@link ChassisSpeeds} struct to the chosen destination. Use this when debugging desired
+   * vs. measured drivetrain speeds or path-follower velocity commands.
    *
-   * @param path the path to log under
-   * @param speeds the speeds to log
+   * @param path slash-delimited PascalCase path
+   * @param speeds the chassis speeds to log
    * @param destination where the speeds should go
    */
   public static void logChassisSpeeds(String path, ChassisSpeeds speeds, Destination destination) {
@@ -419,9 +431,10 @@ public final class Logging {
   }
 
   /**
-   * Logs the state of every swerve module.
+   * Logs all four swerve module states as a struct array to the chosen destination. Use this to
+   * drive AdvantageScope's swerve module visualizer for measured or commanded wheel vectors.
    *
-   * @param path the path to log under
+   * @param path slash-delimited PascalCase path
    * @param states the module states to log
    * @param destination where the states should go
    */
@@ -431,9 +444,10 @@ public final class Logging {
   }
 
   /**
-   * Logs the position of every swerve module.
+   * Logs all four swerve module positions as a struct array to the chosen destination. Use this for
+   * debugging odometry wheel travel and azimuth angles in post-match logs.
    *
-   * @param path the path to log under
+   * @param path slash-delimited PascalCase path
    * @param positions the module positions to log
    * @param destination where the positions should go
    */
@@ -445,13 +459,11 @@ public final class Logging {
   /* ----------------------------------------------------------------- scalars */
 
   /**
-   * Logs a measure, carrying its unit into the log.
+   * Logs a WPILib {@link Measure} with its unit metadata to the chosen destination (the dashboard
+   * receives the base-unit magnitude). Prefer this over {@link #logDouble} whenever a subsystem
+   * already holds a typed unit such as {@code Angle}, {@code Distance}, or {@code Current}.
    *
-   * <p>Prefer this over {@link #logDouble(String, double, String, Destination)}: passing the
-   * measure itself means the unit cannot drift out of step with the number. The dashboard receives
-   * the value in its base unit, since NetworkTables has no unit metadata.
-   *
-   * @param path the path to log under
+   * @param path slash-delimited PascalCase path
    * @param value the measure to log
    * @param destination where the value should go
    */
@@ -465,9 +477,10 @@ public final class Logging {
   }
 
   /**
-   * Logs a measure, using the default destination.
+   * Logs a WPILib {@link Measure} using the default destination. Use this for routine mechanism
+   * telemetry (such as motor current, elevator height, or flywheel RPM) stored in typed units.
    *
-   * @param path the path to log under
+   * @param path slash-delimited PascalCase path
    * @param value the measure to log
    */
   public static void logValue(String path, Measure<?> value) {
@@ -475,11 +488,13 @@ public final class Logging {
   }
 
   /**
-   * Logs a number together with its unit.
+   * Logs a numeric value together with its unit label to the chosen destination. Use this in
+   * subsystem {@code periodic()} methods to publish key numbers (such as target distance, flywheel
+   * speed, or arm angle) to both the dashboard and log file.
    *
-   * @param path the path to log under
+   * @param path slash-delimited PascalCase path
    * @param value the value to log
-   * @param unit the unit the value is in, for example {@code "m/s"} or {@code "volts"}
+   * @param unit the unit label (e.g. {@code "m/s"}, {@code "deg"}, {@code "V"}, or {@code ""})
    * @param destination where the value should go
    */
   public static void logDouble(String path, double value, String unit, Destination destination) {
@@ -492,21 +507,23 @@ public final class Logging {
   }
 
   /**
-   * Logs a number together with its unit, using the default destination.
+   * Logs a numeric value together with its unit label using the default destination. Use this for
+   * high-rate diagnostic numbers you mainly inspect in AdvantageScope after a match.
    *
-   * @param path the path to log under
+   * @param path slash-delimited PascalCase path
    * @param value the value to log
-   * @param unit the unit the value is in
+   * @param unit the unit label (e.g. {@code "m"}, {@code "rad/s"}, {@code "A"})
    */
   public static void logDouble(String path, double value, String unit) {
     logDouble(path, value, unit, defaultDestination);
   }
 
   /**
-   * Logs a boolean.
+   * Logs a boolean flag to the chosen destination. Use this for driver-visible status indicators
+   * (such as {@code HasGamePiece}, {@code AtSetpoint}, or {@code ReadyToShoot}) or logged triggers.
    *
-   * @param path the path to log under
-   * @param value the value to log
+   * @param path slash-delimited PascalCase path
+   * @param value the boolean value to log
    * @param destination where the value should go
    */
   public static void logBoolean(String path, boolean value, Destination destination) {
@@ -519,20 +536,22 @@ public final class Logging {
   }
 
   /**
-   * Logs a boolean, using the default destination.
+   * Logs a boolean flag using the default destination. Use this for internal state flags recorded
+   * primarily for post-match debugging.
    *
-   * @param path the path to log under
-   * @param value the value to log
+   * @param path slash-delimited PascalCase path
+   * @param value the boolean value to log
    */
   public static void logBoolean(String path, boolean value) {
     logBoolean(path, value, defaultDestination);
   }
 
   /**
-   * Logs a string.
+   * Logs a string to the chosen destination. Use this for readable subsystem state names, active
+   * auto selections, or scoring mode labels on the dashboard and in logs.
    *
-   * @param path the path to log under
-   * @param value the value to log
+   * @param path slash-delimited PascalCase path
+   * @param value the string value to log
    * @param destination where the value should go
    */
   public static void logString(String path, String value, Destination destination) {
@@ -545,10 +564,11 @@ public final class Logging {
   }
 
   /**
-   * Logs a string, using the default destination.
+   * Logs a string using the default destination. Use this for state-machine labels or diagnostic
+   * tags recorded primarily for post-match log analysis.
    *
-   * @param path the path to log under
-   * @param value the value to log
+   * @param path slash-delimited PascalCase path
+   * @param value the string value to log
    */
   public static void logString(String path, String value) {
     logString(path, value, defaultDestination);

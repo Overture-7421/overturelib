@@ -26,14 +26,16 @@ public final class WeightTransferModel {
   private WeightTransferModel() {}
 
   /**
-   * Computes the normal force (N) on each of the four wheels.
+   * Computes the normal force (N) on each of the four wheels under static COM offset and dynamic
+   * weight transfer. Used by {@link SwerveSetpointGenerator} and {@link DrivetrainDynamics} to size
+   * per-wheel friction circles and anti-tip limits.
    *
    * @param profile physical drivetrain profile
    * @param com current 3D center of mass in the robot frame (+X fwd, +Y left, +Z up)
    * @param totalAxMps2 total forward horizontal acceleration including centripetal ({@code ax -
-   *     omega * vy})
+   *     omega * vy}), in m/s^2
    * @param totalAyMps2 total leftward horizontal acceleration including centripetal ({@code ay +
-   *     omega * vx})
+   *     omega * vx}), in m/s^2
    * @return per-wheel normal forces in Newtons (FL, FR, BL, BR)
    */
   public static double[] computeNormalLoads(
@@ -100,8 +102,13 @@ public final class WeightTransferModel {
   }
 
   /**
-   * Computes the minimum normal load across all wheels before clamping, useful for anti-tip
-   * protection. Returns the ratio {@code minLoad / (mg / 4)}.
+   * Returns the minimum wheel normal load divided by an equal static quarter-weight share ({@code
+   * minLoad / (mg / 4)}). Used by {@link SwerveSetpointGenerator} to detect approaching wheel lift
+   * and enforce anti-tip acceleration limits.
+   *
+   * @param normalLoads per-wheel normal forces in Newtons
+   * @param massKg total robot mass in kilograms
+   * @return ratio of the lightest wheel load to an equal share ({@code 0.0} indicates wheel lift)
    */
   public static double minLoadFraction(double[] normalLoads, double massKg) {
     double equalShare = (massKg * ChassisProfile.kGravityMps2) / Math.max(1, normalLoads.length);
