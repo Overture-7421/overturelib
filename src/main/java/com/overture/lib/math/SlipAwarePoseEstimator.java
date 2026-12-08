@@ -449,6 +449,10 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   private final double[] biasSB = new double[9];
   private final double[] biasSBInv = new double[9];
   private final double[] biasKB = new double[9];
+  private final double[] scratchDeltaXy = new double[2];
+  private final double[] scratchUnitRay = new double[2];
+  private final double[] scratchDeltaPose = new double[3];
+  private final double[] scratchBiasVec = new double[3];
 
   /**
    * Constructs a {@link SlipAwarePoseEstimator} with default configuration.
@@ -672,24 +676,9 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     Twist2d rawTwist = kinematics.toTwist2d(prevModulePositions, modulePositions);
     double dtheta = gyroAngle.minus(prevGyroAngle).getRadians();
 
-    // Encoder-only rigid-body consistency residual across the 4 modules + wheel-vs-gyro omega
-    // disagreement (detects 1-3 spinning/airborne wheels without requiring IMU acceleration).
-    double kinResSqSum = 0.0;
-    int modCount =
-        Math.min(
-            moduleLocations.length, Math.min(prevModulePositions.length, modulePositions.length));
-    for (int i = 0; i < modCount; i++) {
-      double dd = modulePositions[i].distance - prevModulePositions[i].distance;
-      Rotation2d ang = modulePositions[i].angle;
-      double mx = dd * ang.getCos();
-      double my = dd * ang.getSin();
-      double px = rawTwist.dx - dtheta * moduleLocations[i].getY();
-      double py = rawTwist.dy + dtheta * moduleLocations[i].getX();
-      double ex = mx - px;
-      double ey = my - py;
-      kinResSqSum += ex * ex + ey * ey;
-    }
-    double rawKinSlipMps = modCount > 0 ? Math.sqrt(kinResSqSum / modCount) / safeDt : 0.0;
+    double rawKinSlipMps =
+        PoseFilterMath.computeKinematicWheelResidualMps(
+            moduleLocations, prevModulePositions, modulePositions, rawTwist, dtheta, safeDt);
     double rawOmegaSlip = Math.abs(rawTwist.dtheta - dtheta) / safeDt;
 
     prevModulePositions = kinematics.copy(modulePositions);
@@ -789,21 +778,15 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     double excess = Math.max(imuExcess, Math.max(kinExcess, omegaExcess));
     slipping = excess > 0.0;
     if (slipping) {
-      double isoSigma = config.slipIsotropicNoiseMeters * excess;
-      double isoVar = isoSigma * isoSigma;
-      double rotExcessSigma = config.slipHeadingNoiseRadians * excess;
-      if (imuExcess > 0.0) {
-        double scale = safeDt * config.slipAlongGain;
-        double sx = filtNuAx * scale;
-        double sy = filtNuAy * scale;
-        stepQBody[0] += 4.0 * sx * sx;
-        stepQBody[1] += 4.0 * sx * sy;
-        stepQBody[3] += 4.0 * sy * sx;
-        stepQBody[4] += 4.0 * sy * sy;
-      }
-      stepQBody[0] += isoVar;
-      stepQBody[4] += isoVar;
-      stepQBody[8] += rotExcessSigma * rotExcessSigma;
+      PoseFilterMath.addSlipProcessNoise(
+          stepQBody,
+          filtNuAx,
+          filtNuAy,
+          safeDt,
+          config.slipAlongGain,
+          imuExcess,
+          config.slipIsotropicNoiseMeters * excess,
+          config.slipHeadingNoiseRadians * excess);
     }
 
     propagateInPlace(poseX, poseY, poseThetaRad, P, fusedDx, fusedDy, dtheta, stepQBody, null);
@@ -840,22 +823,11 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
       double dtheta,
       double[] qBody,
       Snapshot dstSnap) {
-    double s;
-    double c;
-    if (Math.abs(dtheta) < 1e-9) {
-      s = 1.0 - (dtheta * dtheta) / 6.0;
-      c = 0.5 * dtheta;
-    } else {
-      s = Math.sin(dtheta) / dtheta;
-      c = (1.0 - Math.cos(dtheta)) / dtheta;
-    }
-    double dlx = dx * s - dy * c;
-    double dly = dx * c + dy * s;
-
     double cosTheta = Math.cos(theta);
     double sinTheta = Math.sin(theta);
-    double dXw = dlx * cosTheta - dly * sinTheta;
-    double dYw = dlx * sinTheta + dly * cosTheta;
+    PoseFilterMath.integrateBodyTwistToWorld(dx, dy, dtheta, cosTheta, sinTheta, scratchDeltaXy);
+    double dXw = scratchDeltaXy[0];
+    double dYw = scratchDeltaXy[1];
 
     double nextX = x + dXw;
     double nextY = y + dYw;
@@ -964,29 +936,17 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     double camRelY = pkt.robotToCamera().getY();
     double camFieldX = snap.x + cosTheta * camRelX - sinTheta * camRelY;
     double camFieldY = snap.y + sinTheta * camRelX + cosTheta * camRelY;
-
-    double urx;
-    double ury;
-    double geometricDist;
-    Translation2d centroid = pkt.tagCentroidField();
-    if (centroid != null) {
-      double rx = camFieldX - centroid.getX();
-      double ry = camFieldY - centroid.getY();
-      geometricDist = Math.hypot(rx, ry);
-      if (geometricDist > 1e-3) {
-        urx = rx / geometricDist;
-        ury = ry / geometricDist;
-      } else {
-        double rayHeading = theta + pkt.robotToCamera().getRotation().getRadians();
-        urx = -Math.cos(rayHeading);
-        ury = -Math.sin(rayHeading);
-      }
-    } else {
-      geometricDist = pkt.avgTagDistanceMeters();
-      double rayHeading = theta + pkt.robotToCamera().getRotation().getRadians();
-      urx = -Math.cos(rayHeading);
-      ury = -Math.sin(rayHeading);
-    }
+    double geometricDist =
+        PoseFilterMath.computeLineOfSight(
+            camFieldX,
+            camFieldY,
+            pkt.tagCentroidField(),
+            pkt.avgTagDistanceMeters(),
+            theta,
+            pkt.robotToCamera().getRotation().getRadians(),
+            scratchUnitRay);
+    double urx = scratchUnitRay[0];
+    double ury = scratchUnitRay[1];
 
     double rawDist = pkt.avgTagDistanceMeters() > 0.0 ? pkt.avgTagDistanceMeters() : geometricDist;
     if (numTags == 1
@@ -1026,7 +986,6 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     double ambiguityFactor = 1.0 + 2.0 * Math.clamp(pkt.ambiguity(), 0.0, 1.0);
     double combinedTrust = Math.clamp(config.visionTrustScale * pkt.trustScale(), 0.05, 20.0);
     double invTrust = 1.0 / combinedTrust;
-
     double mt2SpinCrossErr = dist * Math.abs(snap.omegaRadPerSec) * pkt.yawLatencySeconds();
     double distSq = dist * dist;
 
@@ -1050,33 +1009,21 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
                 * invTrust
             : kUntrustedHeadingStdDevRadians;
 
-    double varRange = sigmaRange * sigmaRange;
-    double varCross = sigmaCross * sigmaCross;
-
-    // HBias * cb.P * HBias^T (2x2), added when camera offsets are applied.
-    double hbp00 = 0.0;
-    double hbp01 = 0.0;
-    double hbp11 = 0.0;
-    if (config.applyCameraOffsets) {
-      double t00 = hb00 * cb.P[0] + hb01 * cb.P[3] + hb02 * cb.P[6];
-      double t01 = hb00 * cb.P[1] + hb01 * cb.P[4] + hb02 * cb.P[7];
-      double t02 = hb00 * cb.P[2] + hb01 * cb.P[5] + hb02 * cb.P[8];
-      double t10 = hb10 * cb.P[0] + hb11 * cb.P[3] + hb12 * cb.P[6];
-      double t11 = hb10 * cb.P[1] + hb11 * cb.P[4] + hb12 * cb.P[7];
-      double t12 = hb10 * cb.P[2] + hb11 * cb.P[5] + hb12 * cb.P[8];
-      hbp00 = t00 * hb00 + t01 * hb01 + t02 * hb02;
-      hbp01 =
-          0.5 * ((t00 * hb10 + t01 * hb11 + t02 * hb12) + (t10 * hb00 + t11 * hb01 + t12 * hb02));
-      hbp11 = t10 * hb10 + t11 * hb11 + t12 * hb12;
-    }
-
-    Mat3.setZero(measR);
-    measR[0] = urx * urx * varRange + ucx * ucx * varCross + hbp00;
-    double r01 = urx * ury * varRange + ucx * ucy * varCross + hbp01;
-    measR[1] = r01;
-    measR[3] = r01;
-    measR[4] = ury * ury * varRange + ucy * ucy * varCross + hbp11;
-    measR[8] = sigmaTheta * sigmaTheta;
+    PoseFilterMath.buildVisionMeasurementCovariance(
+        urx,
+        ury,
+        sigmaRange * sigmaRange,
+        sigmaCross * sigmaCross,
+        sigmaTheta,
+        hb00,
+        hb01,
+        hb02,
+        hb10,
+        hb11,
+        hb12,
+        cb.P,
+        config.applyCameraOffsets,
+        measR);
 
     double innov0 = zCorrX - snap.x;
     double innov1 = zCorrY - snap.y;
@@ -1104,15 +1051,9 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
       consecutiveGateRejects = 0;
     }
 
-    Mat3.add(snap.P, measR, measS);
-    if (!Mat3.invert(measS, measSInv)) {
-      return false;
-    }
-
-    double sInvInnov0 = measSInv[0] * innov0 + measSInv[1] * innov1 + measSInv[2] * innov2;
-    double sInvInnov1 = measSInv[3] * innov0 + measSInv[4] * innov1 + measSInv[5] * innov2;
-    double sInvInnov2 = measSInv[6] * innov0 + measSInv[7] * innov1 + measSInv[8] * innov2;
-    double mahaSq = innov0 * sInvInnov0 + innov1 * sInvInnov1 + innov2 * sInvInnov2;
+    double mahaSq =
+        PoseFilterMath.computeMahalanobisSquared(
+            snap.P, measR, innov0, innov1, innov2, measS, measSInv);
     if (!Double.isFinite(mahaSq) || mahaSq > config.maxMahalanobisSquared) {
       return false;
     }
@@ -1141,16 +1082,21 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
           cb, snap, rawMeas, rawHeadingRad, hasClean3dHeading, hb00, hb01, hb02, hb10, hb11, hb12);
     }
 
-    // K = snap.P * S^-1
-    Mat3.mult(snap.P, measSInv, measK);
-    double dx0 = measK[0] * innov0 + measK[1] * innov1 + measK[2] * innov2;
-    double dx1 = measK[3] * innov0 + measK[4] * innov1 + measK[5] * innov2;
-    double dx2 = measK[6] * innov0 + measK[7] * innov1 + measK[8] * innov2;
-
-    snap.x += dx0;
-    snap.y += dx1;
-    snap.thetaRad = MathUtil.angleModulus(snap.thetaRad + dx2);
-    Mat3.josephUpdateIdentityH(snap.P, measK, measREff, scratch1, scratch2, scratch3, snap.P);
+    PoseFilterMath.applyKalmanPoseUpdate(
+        snap.P,
+        measSInv,
+        measREff,
+        innov0,
+        innov1,
+        innov2,
+        measK,
+        scratch1,
+        scratch2,
+        scratch3,
+        scratchDeltaPose);
+    snap.x += scratchDeltaPose[0];
+    snap.y += scratchDeltaPose[1];
+    snap.thetaRad = MathUtil.angleModulus(snap.thetaRad + scratchDeltaPose[2]);
     return true;
   }
 
@@ -1166,76 +1112,38 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
       double hb10,
       double hb11,
       double hb12) {
-    Mat3.setZero(biasH3);
-    biasH3[0] = hb00;
-    biasH3[1] = hb01;
-    biasH3[2] = hb02;
-    biasH3[3] = hb10;
-    biasH3[4] = hb11;
-    biasH3[5] = hb12;
-    if (hasClean3dHeading) {
-      biasH3[8] = 1.0;
-    }
-
-    double rawRes0 = rawMeas.getX() - snap.x;
-    double rawRes1 = rawMeas.getY() - snap.y;
-    double rawRes2 = hasClean3dHeading ? MathUtil.angleModulus(rawHeadingRad - snap.thetaRad) : 0.0;
-
-    double biasInnov0 = rawRes0 - (biasH3[0] * cb.bx + biasH3[1] * cb.by + biasH3[2] * cb.byaw);
-    double biasInnov1 = rawRes1 - (biasH3[3] * cb.bx + biasH3[4] * cb.by + biasH3[5] * cb.byaw);
-    double biasInnov2 = rawRes2 - (biasH3[6] * cb.bx + biasH3[7] * cb.by + biasH3[8] * cb.byaw);
-
-    Mat3.add(measR, snap.P, biasRB);
-    if (!hasClean3dHeading) {
-      biasRB[8] = 1e6;
-    }
-
-    // SB = H3 * cb.P * H3^T + RB
-    Mat3.mult(biasH3, cb.P, scratch1);
-    Mat3.multTransposeB(scratch1, biasH3, scratch2);
-    Mat3.add(scratch2, biasRB, biasSB);
-    if (!Mat3.invert(biasSB, biasSBInv)) {
-      return;
-    }
-
-    // KB = cb.P * H3^T * SB^-1
-    Mat3.multTransposeB(cb.P, biasH3, scratch1);
-    Mat3.mult(scratch1, biasSBInv, biasKB);
-
-    double gain = config.cameraOffsetLearningGain;
-    double dbx = gain * (biasKB[0] * biasInnov0 + biasKB[1] * biasInnov1 + biasKB[2] * biasInnov2);
-    double dby = gain * (biasKB[3] * biasInnov0 + biasKB[4] * biasInnov1 + biasKB[5] * biasInnov2);
-    double dbyaw =
-        gain * (biasKB[6] * biasInnov0 + biasKB[7] * biasInnov1 + biasKB[8] * biasInnov2);
-
-    cb.bx = Math.clamp(cb.bx + dbx, -config.cameraMaxOffsetMeters, config.cameraMaxOffsetMeters);
-    cb.by = Math.clamp(cb.by + dby, -config.cameraMaxOffsetMeters, config.cameraMaxOffsetMeters);
-    cb.byaw =
-        Math.clamp(
-            cb.byaw + dbyaw, -config.cameraMaxYawOffsetRadians, config.cameraMaxYawOffsetRadians);
-
-    // cb.P = (I - gain * KB * H3) * cb.P
-    Mat3.mult(biasKB, biasH3, scratch1);
-    for (int i = 0; i < 9; i++) {
-      scratch2[i] = -gain * scratch1[i];
-    }
-    scratch2[0] += 1.0;
-    scratch2[4] += 1.0;
-    scratch2[8] += 1.0;
-    Mat3.mult(scratch2, cb.P, scratch3);
-    // Keep a ~3 mm / ~0.2 deg variance floor so a camera mount bumped mid-match can still adapt.
-    cb.P[0] = Math.max(scratch3[0], 1e-5);
-    cb.P[4] = Math.max(scratch3[4], 1e-5);
-    cb.P[8] = Math.max(scratch3[8], 1e-5);
-    double p01 = 0.5 * (scratch3[1] + scratch3[3]);
-    double p02 = 0.5 * (scratch3[2] + scratch3[6]);
-    double p12 = 0.5 * (scratch3[5] + scratch3[7]);
-    cb.P[1] = p01;
-    cb.P[3] = p01;
-    cb.P[2] = p02;
-    cb.P[6] = p02;
-    cb.P[5] = p12;
-    cb.P[7] = p12;
+    scratchBiasVec[0] = cb.bx;
+    scratchBiasVec[1] = cb.by;
+    scratchBiasVec[2] = cb.byaw;
+    PoseFilterMath.updateCameraBiasState(
+        scratchBiasVec,
+        cb.P,
+        rawMeas.getX() - snap.x,
+        rawMeas.getY() - snap.y,
+        hasClean3dHeading ? MathUtil.angleModulus(rawHeadingRad - snap.thetaRad) : 0.0,
+        hasClean3dHeading,
+        hb00,
+        hb01,
+        hb02,
+        hb10,
+        hb11,
+        hb12,
+        measR,
+        snap.P,
+        config.cameraOffsetLearningGain,
+        config.cameraMaxOffsetMeters,
+        config.cameraMaxYawOffsetRadians,
+        biasH3,
+        biasRB,
+        biasSB,
+        biasSBInv,
+        biasKB,
+        scratch1,
+        scratch2,
+        scratch3);
+    cb.bx = scratchBiasVec[0];
+    cb.by = scratchBiasVec[1];
+    cb.byaw = scratchBiasVec[2];
   }
 
   /**

@@ -259,60 +259,22 @@ public final class SwerveDodge {
       double phiDot = endPhi / Math.max(0.25, arcDurationSeconds);
       phi = Math.min(endPhi, phi + phiDot * dt);
       arcElapsedSeconds += dt;
-
-      double sinPhi = Math.sin(phi);
-      double latRef = targetOffsetMeters * sinPhi * sinPhi;
       boolean arcInFlight = phi < endPhi - 1e-6;
-      double vLatFf = arcInFlight ? (targetOffsetMeters * phiDot * Math.sin(2.0 * phi)) : 0.0;
-      double aLatFf =
-          arcInFlight ? (2.0 * targetOffsetMeters * phiDot * phiDot * Math.cos(2.0 * phi)) : 0.0;
-      double endTaper = Math.clamp((endPhi - phi) / (0.15 * endPhi), 0.0, 1.0);
 
       Translation2d rel = state.pose().getTranslation().minus(originField);
       double latPos = dot(rel, dodgeDirField);
-      double latErr = latRef - latPos;
-      double vLatCmd =
-          Math.clamp(
-              vLatFf + 0.045 * endTaper * aLatFf + kLateralKp * latErr,
-              -0.92 * maxModuleSpeedMps,
-              0.92 * maxModuleSpeedMps);
-
-      double vFwdCmd;
-      if (movingAlongLine) {
-        double latFrac = Math.clamp(Math.abs(vLatCmd) / maxModuleSpeedMps, 0.0, 0.88);
-        vFwdCmd = baseForwardSpeedMps * Math.sqrt(Math.max(0.20, 1.0 - 0.70 * latFrac * latFrac));
-      } else {
-        double fwdPos = dot(rel, lineDirField);
-        vFwdCmd = Math.clamp(-4.0 * fwdPos, -1.5, 1.5);
-      }
+      double latErr = evaluateLateralTargetMeters(phi) - latPos;
+      double vLatCmd = computeLateralSpeedCommand(phi, endPhi, phiDot, arcInFlight, latErr);
+      double vFwdCmd = computeForwardSpeedCommand(rel, vLatCmd);
 
       double targetYawSweep = movingAlongLine ? Math.PI : (0.5 * Math.PI);
       double progress = Math.clamp(phi / endPhi, 0.0, 1.0);
-      double targetYawRad = spinSign * targetYawSweep * 0.5 * (1.0 - Math.cos(Math.PI * progress));
-      double omegaFf =
-          arcInFlight
-              ? (spinSign
-                  * targetYawSweep
-                  * 0.5
-                  * (Math.PI / endPhi)
-                  * phiDot
-                  * Math.sin(Math.PI * progress))
-              : 0.0;
-      double yawErr = targetYawRad - unwrappedYawRad;
-      double omegaCmd = omegaFf + kHeadingKp * yawErr;
+      double yawErr = evaluateTargetYawRadians(targetYawSweep, progress) - unwrappedYawRad;
+      double omegaCmd =
+          evaluateYawRateFeedforward(targetYawSweep, endPhi, phiDot, progress, arcInFlight)
+              + kHeadingKp * yawErr;
 
-      ChassisVelocities meas = state.measuredSpeeds();
-      boolean stalled = Math.abs(meas.omega) < 0.5 && Math.hypot(meas.vx, meas.vy) < 0.35;
-      boolean wedged =
-          arcElapsedSeconds >= 0.45
-              && Math.abs(latPos) < 0.08
-              && Math.abs(unwrappedYawRad) < 0.15
-              && stalled;
-      boolean settledAtEnd =
-          !arcInFlight && Math.abs(latErr) < 0.05 && Math.abs(yawErr) < Units.degreesToRadians(6.0);
-      boolean settleTimeout = arcElapsedSeconds >= arcDurationSeconds + 0.24;
-      boolean hardTimeout = arcElapsedSeconds >= cfg.maxArcDurationSeconds;
-      if (settledAtEnd || settleTimeout || wedged || hardTimeout) {
+      if (isArcCompleteOrWedged(state.measuredSpeeds(), arcInFlight, latPos, latErr, yawErr)) {
         phase = (flickReleased || flickMag <= rearm) ? Phase.ARMED : Phase.WAIT_NEUTRAL;
         return new DodgeStep(armedPass, 0.0, false, false);
       }
@@ -323,6 +285,73 @@ public final class SwerveDodge {
       ChassisVelocities cmdRobot =
           new ChassisVelocities(vxField, vyField, omegaCmd).toRobotRelative(heading);
       return new DodgeStep(cmdRobot, rumbleLevel, true, false);
+    }
+
+    /** Smooth sine-squared lateral cut out to {@code targetOffsetMeters} and back to the line. */
+    private double evaluateLateralTargetMeters(double phaseRad) {
+      double sinPhi = Math.sin(phaseRad);
+      return targetOffsetMeters * sinPhi * sinPhi;
+    }
+
+    /** Computes lateral velocity command from arc velocity/accel feedforward plus position gain. */
+    private double computeLateralSpeedCommand(
+        double phaseRad, double endPhi, double phiDot, boolean arcInFlight, double latErr) {
+      double vLatFf = arcInFlight ? (targetOffsetMeters * phiDot * Math.sin(2.0 * phaseRad)) : 0.0;
+      double aLatFf =
+          arcInFlight
+              ? (2.0 * targetOffsetMeters * phiDot * phiDot * Math.cos(2.0 * phaseRad))
+              : 0.0;
+      double endTaper = Math.clamp((endPhi - phaseRad) / (0.15 * endPhi), 0.0, 1.0);
+      return Math.clamp(
+          vLatFf + 0.045 * endTaper * aLatFf + kLateralKp * latErr,
+          -0.92 * maxModuleSpeedMps,
+          0.92 * maxModuleSpeedMps);
+    }
+
+    /**
+     * Modulates forward speed to leave tire grip for lateral acceleration, or holds standstill
+     * line.
+     */
+    private double computeForwardSpeedCommand(Translation2d relField, double vLatCmd) {
+      if (movingAlongLine) {
+        double latFrac = Math.clamp(Math.abs(vLatCmd) / maxModuleSpeedMps, 0.0, 0.88);
+        return baseForwardSpeedMps * Math.sqrt(Math.max(0.20, 1.0 - 0.70 * latFrac * latFrac));
+      }
+      double fwdPos = dot(relField, lineDirField);
+      return Math.clamp(-4.0 * fwdPos, -1.5, 1.5);
+    }
+
+    /** Smooth raised-cosine yaw sweep over the arc progress in {@code [0, 1]}. */
+    private double evaluateTargetYawRadians(double targetYawSweep, double progress) {
+      return spinSign * targetYawSweep * 0.5 * (1.0 - Math.cos(Math.PI * progress));
+    }
+
+    private double evaluateYawRateFeedforward(
+        double targetYawSweep, double endPhi, double phiDot, double progress, boolean arcInFlight) {
+      if (!arcInFlight) {
+        return 0.0;
+      }
+      return spinSign
+          * targetYawSweep
+          * 0.5
+          * (Math.PI / endPhi)
+          * phiDot
+          * Math.sin(Math.PI * progress);
+    }
+
+    private boolean isArcCompleteOrWedged(
+        ChassisVelocities meas, boolean arcInFlight, double latPos, double latErr, double yawErr) {
+      boolean stalled = Math.abs(meas.omega) < 0.5 && Math.hypot(meas.vx, meas.vy) < 0.35;
+      boolean wedged =
+          arcElapsedSeconds >= 0.45
+              && Math.abs(latPos) < 0.08
+              && Math.abs(unwrappedYawRad) < 0.15
+              && stalled;
+      boolean settledAtEnd =
+          !arcInFlight && Math.abs(latErr) < 0.05 && Math.abs(yawErr) < Units.degreesToRadians(6.0);
+      boolean settleTimeout = arcElapsedSeconds >= arcDurationSeconds + 0.24;
+      boolean hardTimeout = arcElapsedSeconds >= cfg.maxArcDurationSeconds;
+      return settledAtEnd || settleTimeout || wedged || hardTimeout;
     }
 
     private void startArc(
