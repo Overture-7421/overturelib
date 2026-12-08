@@ -25,10 +25,10 @@ package is `com.overture.lib`:
 | `robots` | `OvertureLoop`, `RobotConstants` |
 | `sensors` | `OverCANCoder`, `OverPigeon` |
 | `subsystems.leds` | `LedsManager` and its effects |
-| `subsystems.swerve` | `SwerveChassis`, `SwerveChassisConfig`, `ModuleWiring`, `DriveControlMode`, `SwerveDodge`, `dynamics` |
+| `subsystems.swerve` | `SwerveChassis`, `SwerveChassisConfig`, `ModuleWiring`, `DriveControlMode`, `SwerveDodge`, `dynamics` (`DrivetrainDynamics`, `SwerveSetpointGenerator`, `GripEstimator`, `BatteryBudget`) |
 | `subsystems.vision` | `OverVision`, `CameraConfig`, `LimelightHelpers` |
 | `tunables` | `Tunables`, `ComplexTunable`, `TunableDouble` |
-| `utils` | Logging, alliance flipping, assorted helpers |
+| `utils` | `Logging`, `LogSink`, `AllianceFlip`, assorted helpers |
 
 ## Conventions
 
@@ -78,8 +78,10 @@ with the driver station, gamepads and NetworkTables). Pass `false` to skip the w
 
 ## Documentation
 
-Guides and example robot code live in [documentation/](documentation/README.md). The
-examples are based on Shelby's code and are not compiled by this build.
+Start with the [Architecture Guide](documentation/architecture.md) for a one-page mentor map of
+the 20 ms loop, hardware seams, and where to make changes. Topic guides and example robot code
+live in [documentation/](documentation/README.md). The examples are based on Shelby's code and
+are not compiled by this build.
 
 ## Building
 
@@ -149,15 +151,13 @@ changed underneath it:
   `CameraConfig.photon(...)` with the camera name and required `robotToCamera` transform — using the exact same
   robot-to-camera numbers `cameraToRobotSupplier` took before) to one `OverVision`
   instance. See [documentation/vision](documentation/vision/README.md).
-- **`SwerveBase` uses `SlipAwarePoseEstimator` instead of `SwerveDrivePoseEstimator`.**
-  `SwerveBase.odometry` changed type, and `SwerveChassis.addVisionMeasurement(Pose2d,
-  double, Matrix)` was replaced by `addVisionMeasurement(VisionMeasurement)`, which
-  `OverVision` feeds automatically. Override
-  `getMeasuredAccelerationXMetersPerSecondSquared()` and
-  `getMeasuredAccelerationYMetersPerSecondSquared()` on your `Chassis` using
-  `OverPigeon.getLinearAccelerationX/YMetersPerSecondSquared()` so slip and collision
-  detection are active (without them the estimator degrades gracefully to wheels + gyro +
-  vision with a one-time warning). See
+- **`SwerveChassis` is configured declaratively via `SwerveChassisConfig` + `ModuleWiring`
+  and uses `SlipAwarePoseEstimator` internally.** `SwerveBase` is gone, and
+  `addVisionMeasurement(Pose2d, double, Matrix)` was replaced by
+  `addVisionMeasurement(VisionMeasurement)`, which `OverVision` feeds automatically.
+  `PhoenixDrivetrainIO` reads gravity-compensated linear acceleration from `OverPigeon`
+  automatically (no manual acceleration overrides needed). See
+  [documentation/swerve](documentation/swerve/README.md) and
   [documentation/pose-estimator](documentation/pose-estimator/README.md).
 - **`OverRobot` is gone.** It only existed to drive the simulation. Extend `TimedRobot`
   and call `Logging.startLogging()` in the constructor, as shown above.

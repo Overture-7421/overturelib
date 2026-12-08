@@ -25,17 +25,19 @@ correction has one place to live.
 
 Speeds sent to `setTargetSpeeds` go through the exact same physics loop as the driver's:
 active per-loop `SpeedModifier`s (`aimAt`, `scaleSpeed`, `dodge`) layer on top, and
-`SwerveSetpointGenerator` enforces COM weight transfer, tire traction, and live battery
-budgeting before commanding the modules. Call `chassis.flushOutputs()` right after
-`CommandScheduler.getInstance().run()` so commands actuate on the same 20 ms tick.
+`DrivetrainDynamics` / `SwerveSetpointGenerator` enforce COM weight transfer, tire traction,
+and live battery budgeting before commanding the modules. Call `OvertureLoop.run()` once in
+`Robot.robotPeriodic()` so tunables, commands, and `chassis.flushOutputs()` run in order on
+the same 20 ms tick.
 
 ## IMU acceleration for `SlipAwarePoseEstimator`
 
 `SwerveChassis` fuses wheel odometry, 200 Hz gyroscope heading, and vision using
-[`SlipAwarePoseEstimator`](../pose-estimator/README.md). By default,
-`SwerveChassisConfig.Builder` wires `AccelerationSource.auto(pigeon)`, which reads
-gravity-compensated planar acceleration from `OverPigeon` on hardware and falls back
-automatically to `OnboardIMU` (or pure wheel/gyro kinematics when unmapped) in simulation.
+[`SlipAwarePoseEstimator`](../pose-estimator/README.md). Internally, `PhoenixDrivetrainIO`
+refreshes all module and `OverPigeon` signals in a single CAN batch and feeds
+gravity-compensated robot-frame linear acceleration directly into the estimator and
+`DrivetrainDynamics` (and reads the companion simulation accelerometer channel automatically
+in `wpi-emulator`).
 
 Make sure `Pigeon2Configuration.MountPose` is calibrated (in Phoenix Tuner X or passed to
 `OverPigeon`) whenever the Pigeon 2 is not mounted flat with `+X` forward and `+Z` up.
