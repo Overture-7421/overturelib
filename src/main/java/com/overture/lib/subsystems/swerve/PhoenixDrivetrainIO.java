@@ -9,17 +9,30 @@ import com.overture.lib.sensors.OverPigeon;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import java.util.Arrays;
 import java.util.stream.Stream;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.system.RobotController;
+import org.wpilib.system.Timer;
 
 /**
- * Production Phoenix 6 adapter for {@link DrivetrainIO} (four {@link SwerveModule}s + Pigeon 2).
+ * Production Phoenix 6 adapter for {@link DrivetrainIO} (four {@link SwerveModule}s, Pigeon 2, and
+ * a 250 Hz {@link OdometrySampler}).
  */
 final class PhoenixDrivetrainIO implements DrivetrainIO {
+  private static final double kWaitTimeoutSeconds = 2.0 / OdometrySampler.kDefaultRateHz;
+
   private final SwerveModule[] modules;
   private final OverPigeon pigeon;
   private final BaseStatusSignal[][] signalGroups;
+  private final BaseStatusSignal[][] odometryGroups;
+  private final OdometryQueue odometryQueue = new OdometryQueue();
+  private final OdometrySampler odometrySampler;
+  private final Object signalLock = new Object();
+  private final double[] samplerRotScratch = new double[2];
+  private final double[] latencyScratch = new double[4];
 
-  /** Constructs hardware swerve modules, Pigeon 2, and batched CAN signal refresh groups. */
+  /** Constructs hardware swerve modules, Pigeon 2, signal groups, and starts high-rate sampling. */
   PhoenixDrivetrainIO(SwerveChassisConfig config) {
     this.pigeon =
         config.pigeon != null ? config.pigeon : new OverPigeon(config.pigeonId, config.canBus);
@@ -30,16 +43,34 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
           new SwerveModule(config.backLeft),
           new SwerveModule(config.backRight)
         };
-    this.signalGroups = buildSignalGroups(this.modules, this.pigeon);
+    boolean singleBus = sharesSingleCanBus(this.modules, this.pigeon);
+    this.signalGroups = buildSignalGroups(this.modules, this.pigeon, singleBus);
+    this.odometryGroups = buildOdometryGroups(this.modules, this.pigeon, singleBus);
+    this.odometrySampler =
+        new OdometrySampler(
+            this::waitOdometrySignals,
+            this::refreshOdometrySignals,
+            this::captureOdometrySample,
+            odometryQueue,
+            OdometrySampler.kDefaultRateHz);
+    boolean canFd = singleBus && config.canBus.isNetworkFD();
+    this.odometrySampler.start(canFd);
   }
 
-  /** Groups signals into one batched refresh array when all devices share a single CAN bus. */
-  private static BaseStatusSignal[][] buildSignalGroups(SwerveModule[] mods, OverPigeon pigeon) {
-    boolean oneBus = true;
+  /** Returns {@code true} when all four modules and the Pigeon share a single CAN bus. */
+  private static boolean sharesSingleCanBus(SwerveModule[] mods, OverPigeon pigeon) {
     for (int i = 1; i < mods.length; i++) {
-      oneBus &= mods[i].getCanBus().equals(mods[0].getCanBus());
+      if (!mods[i].getCanBus().equals(mods[0].getCanBus())) {
+        return false;
+      }
     }
-    if (oneBus && pigeon.getCanBus().equals(mods[0].getCanBus())) {
+    return pigeon.getCanBus().equals(mods[0].getCanBus());
+  }
+
+  /** Groups all control/telemetry signals into one array when devices share one CAN bus. */
+  private static BaseStatusSignal[][] buildSignalGroups(
+      SwerveModule[] mods, OverPigeon pigeon, boolean oneBus) {
+    if (oneBus) {
       BaseStatusSignal[] all =
           Stream.concat(
                   Arrays.stream(mods).flatMap(m -> Arrays.stream(m.getInputSignals())),
@@ -55,27 +86,91 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
     return groups;
   }
 
+  /** Groups high-rate odometry signals (4 modules + Pigeon) for {@link OdometrySampler}. */
+  private static BaseStatusSignal[][] buildOdometryGroups(
+      SwerveModule[] mods, OverPigeon pigeon, boolean oneBus) {
+    if (oneBus) {
+      BaseStatusSignal[] all =
+          Stream.concat(
+                  Arrays.stream(mods).flatMap(m -> Arrays.stream(m.getOdometrySignals())),
+                  Arrays.stream(pigeon.getChassisSignals()))
+              .toArray(BaseStatusSignal[]::new);
+      return new BaseStatusSignal[][] {all};
+    }
+    BaseStatusSignal[][] groups = new BaseStatusSignal[mods.length + 1][];
+    for (int i = 0; i < mods.length; i++) {
+      groups[i] = mods[i].getOdometrySignals();
+    }
+    groups[mods.length] = pigeon.getChassisSignals();
+    return groups;
+  }
+
+  /** Blocks on CANivore Timesync frames for high-rate real-hardware sampling. */
+  private void waitOdometrySignals() {
+    if (odometryGroups.length == 1) {
+      BaseStatusSignal.waitForAll(kWaitTimeoutSeconds, odometryGroups[0]);
+    } else {
+      refreshOdometrySignals();
+    }
+  }
+
+  /** Non-blocking refresh of all high-rate odometry signals under {@link #signalLock}. */
+  private void refreshOdometrySignals() {
+    synchronized (signalLock) {
+      for (BaseStatusSignal[] group : odometryGroups) {
+        BaseStatusSignal.refreshAll(group);
+      }
+    }
+  }
+
+  /**
+   * Captures one latency-compensated immutable {@link OdometrySample} under {@link #signalLock}.
+   */
+  private OdometrySample captureOdometrySample() {
+    synchronized (signalLock) {
+      SwerveModulePosition[] positions = new SwerveModulePosition[4];
+      for (int i = 0; i < 4; i++) {
+        positions[i] = modules[i].snapshotOdometryPosition(samplerRotScratch);
+        latencyScratch[i] = modules[i].getOdometryLatencySeconds();
+      }
+      Rotation2d yaw = pigeon.getLatencyCompensatedRotation2d();
+      Translation2d accel = pigeon.getCachedLinearAccelerationMetersPerSecondSquared();
+      double meanLatency = SampleTimeMath.averageLatencySeconds(latencyScratch);
+      double ts = SampleTimeMath.latencyCompensatedTimestamp(Timer.getTimestamp(), meanLatency);
+      return new OdometrySample(ts, yaw, positions, accel.getX(), accel.getY());
+    }
+  }
+
   @Override
   public void readInputs(Inputs out) {
-    for (BaseStatusSignal[] group : signalGroups) {
-      BaseStatusSignal.refreshAll(group);
+    out.odometrySamples.clear();
+    odometryQueue.drainInto(out.odometrySamples);
+    synchronized (signalLock) {
+      for (BaseStatusSignal[] group : signalGroups) {
+        BaseStatusSignal.refreshAll(group);
+      }
+      for (int i = 0; i < 4; i++) {
+        modules[i].readInputs();
+        modules[i].copyPositionInto(out.modulePositions[i]);
+        modules[i].copyStateInto(out.moduleStates[i]);
+        out.driveStatorCurrentsA[i] = modules[i].getDriveStatorCurrentAmps();
+        out.driveSupplyCurrentsA[i] = modules[i].getDriveSupplyCurrentAmps();
+        out.driveVoltagesV[i] = modules[i].getVoltageDrive();
+        out.driveClosedLoopFeedForward[i] = modules[i].getClosedLoopFeedForward();
+        out.usesTorqueCurrentControl[i] = modules[i].usesTorqueCurrentControl();
+        out.driveTempsC[i] = modules[i].getDriveTempCelsius();
+        out.turnTempsC[i] = modules[i].getTurnTempCelsius();
+      }
+      out.yaw = pigeon.getLatencyCompensatedRotation2d();
+      out.gyroOmegaRadPerSec = pigeon.getCachedAngularVelocityZRadiansPerSecond();
+      out.linearAccelRobot = pigeon.getCachedLinearAccelerationMetersPerSecondSquared();
     }
-    for (int i = 0; i < 4; i++) {
-      modules[i].readInputs();
-      modules[i].copyPositionInto(out.modulePositions[i]);
-      modules[i].copyStateInto(out.moduleStates[i]);
-      out.driveStatorCurrentsA[i] = modules[i].getDriveStatorCurrentAmps();
-      out.driveSupplyCurrentsA[i] = modules[i].getDriveSupplyCurrentAmps();
-      out.driveVoltagesV[i] = modules[i].getVoltageDrive();
-      out.driveClosedLoopFeedForward[i] = modules[i].getClosedLoopFeedForward();
-      out.usesTorqueCurrentControl[i] = modules[i].usesTorqueCurrentControl();
-      out.driveTempsC[i] = modules[i].getDriveTempCelsius();
-      out.turnTempsC[i] = modules[i].getTurnTempCelsius();
-    }
-    out.yaw = pigeon.getLatencyCompensatedRotation2d();
-    out.gyroOmegaRadPerSec = pigeon.getCachedAngularVelocityZRadiansPerSecond();
-    out.linearAccelRobot = pigeon.getCachedLinearAccelerationMetersPerSecondSquared();
     out.batteryVoltageV = RobotController.getBatteryVoltage();
+  }
+
+  @Override
+  public void close() {
+    odometrySampler.close();
   }
 
   @Override

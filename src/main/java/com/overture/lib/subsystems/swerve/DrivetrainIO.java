@@ -5,6 +5,8 @@
 package com.overture.lib.subsystems.swerve;
 
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
+import java.util.ArrayList;
+import java.util.List;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.SwerveModulePosition;
@@ -37,6 +39,7 @@ interface DrivetrainIO {
     final boolean[] usesTorqueCurrentControl = new boolean[4];
     final double[] driveTempsC = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
     final double[] turnTempsC = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
+    final List<OdometrySample> odometrySamples = new ArrayList<>(16);
     Rotation2d yaw = Rotation2d.ZERO;
     double gyroOmegaRadPerSec = 0.0;
     Translation2d linearAccelRobot = new Translation2d(Double.NaN, Double.NaN);
@@ -57,4 +60,7 @@ interface DrivetrainIO {
 
   /** Updates Driver Station disconnection alerts for the Pigeon 2 and all four swerve modules. */
   void updateConnectionAlerts();
+
+  /** Stops any background sampling resources owned by this I/O implementation. */
+  default void close() {}
 }

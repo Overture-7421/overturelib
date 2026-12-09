@@ -26,7 +26,7 @@ import org.wpilib.units.measure.LinearAcceleration;
  */
 final class PhoenixPigeonIO implements PigeonIO {
   private static final double kDefaultMotionSignalHz = 100.0;
-  private static final double kDefaultOdometrySignalHz = 200.0;
+  private static final double kDefaultOdometrySignalHz = 250.0;
 
   private final Pigeon2 device;
   private final CANBus canBus;

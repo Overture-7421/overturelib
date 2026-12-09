@@ -69,6 +69,8 @@ final class ChassisLoopCoordinator {
   private ChassisState latestChassisState = null;
   private boolean outputsFlushed = true;
   private double lastPeriodicTimestamp;
+  private double lastOdometryTimestamp = Double.NaN;
+  private int lastOdometrySampleCount = 0;
   private boolean wasEnabled = false;
 
   /**
@@ -192,6 +194,7 @@ final class ChassisLoopCoordinator {
         activeCenterOfRotation,
         dynamics,
         odometry,
+        lastOdometrySampleCount,
         ioInputs,
         lastCommandedStates,
         io);
@@ -201,8 +204,9 @@ final class ChassisLoopCoordinator {
     outputsFlushed = true;
   }
 
-  /** Releases internal telemetry alerts and loop-timer resources. */
+  /** Releases internal telemetry alerts, loop timer, and hardware sampler resources. */
   void close() {
+    io.close();
     telemetry.close();
     loopTimer.close();
   }
@@ -234,12 +238,11 @@ final class ChassisLoopCoordinator {
     return (dt > 0.0 && dt < 0.5) ? dt : RobotConstants.kLoopTime;
   }
 
-  /** Updates pose estimator, measured speeds/accels, and dynamics sensor observers. */
+  /** Updates pose estimator (draining high-rate samples), measured speeds/accels, and observers. */
   private ChassisState updateOdometry(double dt) {
     double now = clockSeconds.getAsDouble();
     Translation2d imuAccel = ioInputs.linearAccelRobot;
-    odometry.updateWithTime(
-        now, ioInputs.yaw, ioInputs.modulePositions, imuAccel.getX(), imuAccel.getY());
+    lastOdometrySampleCount = feedOdometrySamples(now, imuAccel);
     latestPose = odometry.getEstimatedPosition();
     currentSpeeds = kinematics.toChassisVelocities(ioInputs.moduleStates);
     currentAccels = new ChassisAccels(currentSpeeds, lastSpeeds, dt);
@@ -257,6 +260,32 @@ final class ChassisLoopCoordinator {
         dt,
         now);
     return new ChassisState(latestPose, currentSpeeds, currentAccels, dt, now);
+  }
+
+  /** Feeds all drained high-rate samples and the loop-time sample into the pose estimator. */
+  private int feedOdometrySamples(double now, Translation2d loopImuAccel) {
+    int applied = 0;
+    for (int i = 0; i < ioInputs.odometrySamples.size(); i++) {
+      OdometrySample sample = ioInputs.odometrySamples.get(i);
+      if (SampleTimeMath.isDuplicateOrStale(sample.timestampSeconds(), lastOdometryTimestamp)) {
+        continue;
+      }
+      odometry.updateWithTime(
+          sample.timestampSeconds(),
+          sample.yaw(),
+          sample.modulePositions(),
+          sample.accelXMps2(),
+          sample.accelYMps2());
+      lastOdometryTimestamp = sample.timestampSeconds();
+      applied++;
+    }
+    if (applied == 0 || !SampleTimeMath.isDuplicateOrStale(now, lastOdometryTimestamp)) {
+      odometry.updateWithTime(
+          now, ioInputs.yaw, ioInputs.modulePositions, loopImuAccel.getX(), loopImuAccel.getY());
+      lastOdometryTimestamp = now;
+      applied++;
+    }
+    return applied;
   }
 
   /** Applies active {@link SpeedModifier}s and off-center pivot conversion to loop intent. */

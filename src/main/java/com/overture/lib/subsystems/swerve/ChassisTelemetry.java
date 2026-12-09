@@ -111,6 +111,7 @@ final class ChassisTelemetry implements AutoCloseable {
    * @param activeCor active robot-frame center of rotation, in meters
    * @param dynamics vehicle physics pipeline
    * @param odometry slip-aware pose estimator
+   * @param odometrySamplesPerLoop number of odometry samples integrated during this tick
    * @param ioInputs latest refreshed sensor snapshot
    * @param lastCommandedStates latest commanded module states
    * @param io hardware seam for periodic disconnection alert updates
@@ -122,11 +123,12 @@ final class ChassisTelemetry implements AutoCloseable {
       Translation2d activeCor,
       DrivetrainDynamics dynamics,
       SlipAwarePoseEstimator odometry,
+      int odometrySamplesPerLoop,
       DrivetrainIO.Inputs ioInputs,
       SwerveModuleVelocity[] lastCommandedStates,
       DrivetrainIO io) {
     publishChassisAndDynamics(latestPose, currentSpeeds, activeCor, dynamics);
-    publishPoseEstimator(odometry);
+    publishPoseEstimator(odometry, odometrySamplesPerLoop);
     publishModules(ioInputs, lastCommandedStates);
     updateAlertsIfDue(now, io, ioInputs);
   }
@@ -165,10 +167,15 @@ final class ChassisTelemetry implements AutoCloseable {
         "/Swerve/Chassis/CenterOfRotation/Y", activeCor.getY(), "m", Logging.Destination.BOTH);
   }
 
-  /** Logs slip flags, covariance std-devs, and vision acceptance counts. */
-  private void publishPoseEstimator(SlipAwarePoseEstimator odometry) {
+  /** Logs slip flags, covariance std-devs, sample count, and vision acceptance counts. */
+  private void publishPoseEstimator(SlipAwarePoseEstimator odometry, int odometrySamplesPerLoop) {
     Logging.logBoolean(
         "/Swerve/Chassis/PoseEstimator/Slipping", odometry.isSlipping(), Logging.Destination.BOTH);
+    Logging.logDouble(
+        "/Swerve/Chassis/PoseEstimator/OdometrySamplesPerLoop",
+        odometrySamplesPerLoop,
+        "",
+        Logging.Destination.BOTH);
     Logging.logDouble(
         "/Swerve/Chassis/PoseEstimator/SlipMagnitude",
         odometry.getSlipMagnitudeMetersPerSecondSquared(),

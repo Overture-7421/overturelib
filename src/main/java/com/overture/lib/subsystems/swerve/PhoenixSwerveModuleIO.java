@@ -38,6 +38,7 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   private final StatusSignal<AngularVelocity> turnVelocitySignal;
   private final StatusSignal<Temperature> driveTempSignal;
   private final StatusSignal<Temperature> turnTempSignal;
+  private final BaseStatusSignal[] odometrySignals;
   private final BaseStatusSignal[] inputSignals;
 
   private final PositionVoltage turnVoltage = new PositionVoltage(0);
@@ -68,6 +69,10 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     this.turnVelocitySignal = turnMotor.getVelocity(false);
     this.driveTempSignal = driveMotor.getDeviceTemp(false);
     this.turnTempSignal = turnMotor.getDeviceTemp(false);
+    this.odometrySignals =
+        new BaseStatusSignal[] {
+          drivePositionSignal, driveVelocitySignal, turnAngleSignal, turnVelocitySignal
+        };
     this.inputSignals = configureAndCollectSignals();
     BaseStatusSignal.refreshAll(inputSignals);
   }
@@ -75,7 +80,11 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   /** Sets Phoenix CAN update frequencies for all module signals and returns the batched array. */
   private BaseStatusSignal[] configureAndCollectSignals() {
     BaseStatusSignal.setUpdateFrequencyForAll(
-        200.0, drivePositionSignal, driveVelocitySignal, turnAngleSignal, turnVelocitySignal);
+        OdometrySampler.kDefaultRateHz,
+        drivePositionSignal,
+        driveVelocitySignal,
+        turnAngleSignal,
+        turnVelocitySignal);
     BaseStatusSignal.setUpdateFrequencyForAll(
         100.0,
         driveStatorCurrentSignal,
@@ -100,6 +109,27 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   @Override
   public BaseStatusSignal[] getInputSignals() {
     return inputSignals;
+  }
+
+  @Override
+  public BaseStatusSignal[] getOdometrySignals() {
+    return odometrySignals;
+  }
+
+  @Override
+  public void readOdometryRotations(double[] out) {
+    out[0] =
+        BaseStatusSignal.getLatencyCompensatedValueAsDouble(
+            drivePositionSignal, driveVelocitySignal);
+    out[1] =
+        BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnAngleSignal, turnVelocitySignal);
+  }
+
+  @Override
+  public double getOdometryLatencySeconds() {
+    return SampleTimeMath.averageLatencySeconds(
+        drivePositionSignal.getTimestamp().getLatency(),
+        turnAngleSignal.getTimestamp().getLatency());
   }
 
   @Override

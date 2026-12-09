@@ -156,6 +156,32 @@ final class SwerveModule {
     return io.getInputSignals();
   }
 
+  /** Returns high-rate odometry-only Phoenix status signals for {@link OdometrySampler}. */
+  BaseStatusSignal[] getOdometrySignals() {
+    return io.getOdometrySignals();
+  }
+
+  /** Returns average latency of this module's high-rate odometry signals, in seconds. */
+  double getOdometryLatencySeconds() {
+    return io.getOdometryLatencySeconds();
+  }
+
+  /**
+   * Builds a fresh coupling-compensated {@link SwerveModulePosition} from cached odometry signals
+   * without mutating the main-loop {@code inputs} scratch buffer.
+   *
+   * @param scratch two-element reusable buffer for raw rotations
+   * @return freshly allocated wheel position (meters, radians)
+   */
+  SwerveModulePosition snapshotOdometryPosition(double[] scratch) {
+    io.readOdometryRotations(scratch);
+    double wheelRot =
+        DriveSteerCouplingMath.uncoupledWheelRotations(
+            scratch[0], scratch[1], config.couplingGearRatio(), config.driveGearRatio());
+    return new SwerveModulePosition(
+        wheelRot * wheelCircumferenceMeters, Rotation2d.fromRotations(scratch[1]));
+  }
+
   /** Returns the CAN bus handle this module's devices reside on. */
   CANBus getCanBus() {
     return config.canBus();

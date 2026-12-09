@@ -32,6 +32,28 @@ interface SwerveModuleIO {
   /** Returns Phoenix status signals to include in batched CAN refreshes (empty in tests). */
   BaseStatusSignal[] getInputSignals();
 
+  /** Returns high-rate odometry-only Phoenix status signals (empty in tests). */
+  default BaseStatusSignal[] getOdometrySignals() {
+    return new BaseStatusSignal[0];
+  }
+
+  /**
+   * Reads cached raw drive wheel rotations and steer azimuth rotations for high-rate odometry.
+   *
+   * @param out two-element array receiving {@code [drivePositionRotations, turnAngleRotations]}
+   */
+  default void readOdometryRotations(double[] out) {
+    Inputs tmp = new Inputs();
+    readInputs(tmp);
+    out[0] = tmp.drivePositionRotations;
+    out[1] = tmp.turnAngleRotations;
+  }
+
+  /** Returns average latency of this module's odometry signals in seconds (0 in tests). */
+  default double getOdometryLatencySeconds() {
+    return 0.0;
+  }
+
   /** Reads the latest cached hardware signals into {@code out}. */
   void readInputs(Inputs out);
 
