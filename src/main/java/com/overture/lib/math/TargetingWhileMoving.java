@@ -123,7 +123,7 @@ public class TargetingWhileMoving {
    * @return the field-relative shooter location, in meters
    */
   public static Translation2d getShooterLocation(Pose2d robotPose, Translation2d robotToShooter) {
-    return robotPose.getTranslation().plus(robotToShooter.rotateBy(robotPose.getRotation()));
+    return AimRateMath.shooterLocation(robotPose, robotToShooter);
   }
 
   /**
@@ -138,10 +138,7 @@ public class TargetingWhileMoving {
    */
   public static ChassisVelocities getShooterVelocity(
       Pose2d robotPose, ChassisVelocities fieldRelativeSpeed, Translation2d robotToShooter) {
-    Translation2d r = robotToShooter.rotateBy(robotPose.getRotation());
-    double omega = fieldRelativeSpeed.omega;
-    return new ChassisVelocities(
-        fieldRelativeSpeed.vx - omega * r.getY(), fieldRelativeSpeed.vy + omega * r.getX(), omega);
+    return AimRateMath.shooterVelocity(robotPose, fieldRelativeSpeed, robotToShooter);
   }
 
   /**
@@ -156,7 +153,7 @@ public class TargetingWhileMoving {
    */
   public static double getTurretAimRate(
       Translation2d shooterLocation, ChassisVelocities shooterVelocity, Translation2d aimPoint) {
-    return getFieldAimRate(shooterLocation, shooterVelocity, aimPoint) - shooterVelocity.omega;
+    return AimRateMath.turretAimRate(shooterLocation, shooterVelocity, aimPoint, 0.0);
   }
 
   /**
@@ -171,7 +168,7 @@ public class TargetingWhileMoving {
    */
   public static double getFieldAimRate(
       Translation2d shooterLocation, ChassisVelocities shooterVelocity, Translation2d aimPoint) {
-    return getFieldAimRate(shooterLocation, shooterVelocity, aimPoint, 0.0);
+    return AimRateMath.fieldAimRate(shooterLocation, shooterVelocity, aimPoint, 0.0);
   }
 
   /**
@@ -191,14 +188,7 @@ public class TargetingWhileMoving {
       ChassisVelocities shooterVelocity,
       Translation2d aimPoint,
       double minRangeMeters) {
-    double dx = aimPoint.getX() - shooterLocation.getX();
-    double dy = aimPoint.getY() - shooterLocation.getY();
-    double r2 = dx * dx + dy * dy;
-    if (r2 < 1e-9) {
-      return 0.0;
-    }
-    double effR2 = Math.max(minRangeMeters * minRangeMeters, r2);
-    return (dy * shooterVelocity.vx - dx * shooterVelocity.vy) / effR2;
+    return AimRateMath.fieldAimRate(shooterLocation, shooterVelocity, aimPoint, minRangeMeters);
   }
 
   /**
@@ -217,7 +207,8 @@ public class TargetingWhileMoving {
       ChassisVelocities shooterVelocity,
       ChassisAccels fieldRelativeAccel,
       Translation2d aimPoint) {
-    return getFieldAimAccel(shooterLocation, shooterVelocity, fieldRelativeAccel, aimPoint, 0.0);
+    return AimRateMath.fieldAimAccel(
+        shooterLocation, shooterVelocity, fieldRelativeAccel, aimPoint, 0.0);
   }
 
   /**
@@ -239,56 +230,26 @@ public class TargetingWhileMoving {
       ChassisAccels fieldRelativeAccel,
       Translation2d aimPoint,
       double minRangeMeters) {
-    double dx = aimPoint.getX() - shooterLocation.getX();
-    double dy = aimPoint.getY() - shooterLocation.getY();
-    double r2 = dx * dx + dy * dy;
-    if (r2 < 1e-4) {
-      return 0.0;
-    }
-    double effR2 = Math.max(minRangeMeters * minRangeMeters, r2);
-    double vx = shooterVelocity.vx;
-    double vy = shooterVelocity.vy;
-    double omegaFf = (dy * vx - dx * vy) / effR2;
-    double coriolis = 2.0 * omegaFf * (dx * vx + dy * vy) / effR2;
-    double linTerm = 0.0;
-    if (fieldRelativeAccel != null) {
-      double ax = fieldRelativeAccel.axMetersPerSecondSquared;
-      double ay = fieldRelativeAccel.ayMetersPerSecondSquared;
-      if (Double.isFinite(ax) && Double.isFinite(ay)) {
-        linTerm = (dy * ax - dx * ay) / effR2;
-      }
-    }
-    return coriolis + linTerm;
+    return AimRateMath.fieldAimAccel(
+        shooterLocation, shooterVelocity, fieldRelativeAccel, aimPoint, minRangeMeters);
   }
 
-  /** The original refinement loop, measured from {@code shooterLocation}. */
+  /**
+   * Solves the virtual target measured from {@code shooterLocation} via {@link MovingTargetMath}.
+   */
   private Translation2d solve(
       Translation2d shooterLocation, double vx, double vy, double ax, double ay) {
-    double distanceToTarget = targetLocation.getDistance(shooterLocation);
-    double shotTime = distanceToTravelTime.get(distanceToTarget);
-
-    Translation2d movingGoalLocation = new Translation2d();
-    Translation2d testGoalLocation;
-
-    for (int i = 0; i < 5; i++) {
-      double virtualGoalX = targetLocation.getX() - shotTime * (vx + ax * accelCompFactor);
-      double virtualGoalY = targetLocation.getY() - shotTime * (vy + ay * accelCompFactor);
-      testGoalLocation = new Translation2d(virtualGoalX, virtualGoalY);
-
-      double distanceToTestGoal = testGoalLocation.getDistance(shooterLocation);
-      double newShotTime = distanceToTravelTime.get(distanceToTestGoal);
-
-      if (Math.abs(newShotTime - shotTime) <= 0.010) {
-        i = 4;
-      }
-
-      if (i == 4) {
-        movingGoalLocation = testGoalLocation;
-      } else {
-        shotTime = newShotTime;
-      }
-    }
-
-    return movingGoalLocation;
+    return MovingTargetMath.solveVirtualTarget(
+            shooterLocation,
+            targetLocation,
+            vx,
+            vy,
+            ax,
+            ay,
+            accelCompFactor,
+            distanceToTravelTime::get,
+            5,
+            0.010)
+        .virtualTargetMeters();
   }
 }

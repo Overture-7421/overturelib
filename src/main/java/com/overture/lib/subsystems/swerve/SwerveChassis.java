@@ -7,6 +7,7 @@ package com.overture.lib.subsystems.swerve;
 import com.overture.lib.energy.EnergyBudget;
 import com.overture.lib.gamepads.OverXboxController;
 import com.overture.lib.math.ChassisAccels;
+import com.overture.lib.math.ShotSolver;
 import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.math.VisionMeasurement;
 import com.overture.lib.robots.OvertureLoop;
@@ -792,6 +793,36 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    */
   public Command aimAtPoint(Supplier<Translation2d> fieldTargetMeters, Rotation2d robotFaceOffset) {
     return ChassisCommands.aimAtPoint(this, fieldTargetMeters, robotFaceOffset);
+  }
+
+  /**
+   * Returns a non-requiring shoot-on-the-move aiming command backed by {@link ShotSolver} with full
+   * driver translation active. Bind with {@code whileTrue(...)} to aim continuously at a virtual
+   * compensated target while reading {@code getLatestSolution()} for flywheel/hood lookup and
+   * {@code isWithinMissRadius(...)} for shot readiness.
+   *
+   * @param solver configured shoot-on-the-move solver
+   * @param fieldTargetMeters supplier returning the stationary field target coordinate, in meters
+   * @return non-requiring moving-target aiming command
+   */
+  public AimAtMovingTargetCommand aimAtMovingTarget(
+      ShotSolver solver, Supplier<Translation2d> fieldTargetMeters) {
+    return new AimAtMovingTargetCommand(this, solver, fieldTargetMeters);
+  }
+
+  /**
+   * Returns a non-requiring shoot-on-the-move aiming command backed by {@link ShotSolver} that also
+   * scales driver translation by {@code translationScale}. Use this when slowing the robot slightly
+   * while holding the launch button.
+   *
+   * @param solver configured shoot-on-the-move solver
+   * @param fieldTargetMeters supplier returning the stationary field target coordinate, in meters
+   * @param translationScale multiplier applied to robot-frame X/Y velocity while aiming
+   * @return non-requiring moving-target aiming command
+   */
+  public AimAtMovingTargetCommand aimAtMovingTarget(
+      ShotSolver solver, Supplier<Translation2d> fieldTargetMeters, double translationScale) {
+    return new AimAtMovingTargetCommand(this, solver, fieldTargetMeters, translationScale);
   }
 
   /**
