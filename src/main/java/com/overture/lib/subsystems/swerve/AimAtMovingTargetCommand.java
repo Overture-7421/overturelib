@@ -4,6 +4,7 @@
 
 package com.overture.lib.subsystems.swerve;
 
+import com.overture.lib.math.ChassisAccels;
 import com.overture.lib.math.ShotSolution;
 import com.overture.lib.math.ShotSolver;
 import com.overture.lib.utils.Logging;
@@ -13,6 +14,7 @@ import org.wpilib.command2.Command;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
 
 /**
  * Non-requiring shoot-on-the-move aiming command backed by {@link ShotSolver}.
@@ -24,12 +26,17 @@ import org.wpilib.math.geometry.Translation2d;
  * #isWithinMissRadius(double)} for shooter/hood/indexer coordination.
  */
 public final class AimAtMovingTargetCommand extends Command {
+  /** Exponential filter weight suppressing raw 1-tick wheel-encoder acceleration noise. */
+  private static final double kAccelFilterAlpha = 0.20;
+
   private final SwerveChassis chassis;
   private final ShotSolver solver;
   private final Supplier<Translation2d> targetSupplier;
   private final double translationScale;
 
   private ShotSolution latestSolution;
+  private double filteredAx = 0.0;
+  private double filteredAy = 0.0;
 
   /**
    * Creates a moving-target aiming command with full driver translation speed ({@code
@@ -64,6 +71,12 @@ public final class AimAtMovingTargetCommand extends Command {
     this.solver = Objects.requireNonNull(solver, "solver");
     this.targetSupplier = Objects.requireNonNull(targetSupplier, "targetSupplier");
     this.translationScale = Double.isFinite(translationScale) ? translationScale : 1.0;
+  }
+
+  @Override
+  public void initialize() {
+    filteredAx = 0.0;
+    filteredAy = 0.0;
   }
 
   @Override
@@ -106,13 +119,8 @@ public final class AimAtMovingTargetCommand extends Command {
   }
 
   /** Solves the shot for this tick, updates {@code desired}, and publishes telemetry. */
-  private void applyAim(
-      org.wpilib.math.kinematics.ChassisVelocities desired,
-      ChassisState state,
-      Translation2d realTarget) {
-    ShotSolution solution =
-        solver.solveFromRobotRelative(
-            state.pose(), state.measuredSpeeds(), state.measuredAccels(), realTarget);
+  private void applyAim(ChassisVelocities desired, ChassisState state, Translation2d realTarget) {
+    ShotSolution solution = solveWithoutSelfOmegaFeedback(state, realTarget);
     latestSolution = solution;
     desired.vx *= translationScale;
     desired.vy *= translationScale;
@@ -125,6 +133,38 @@ public final class AimAtMovingTargetCommand extends Command {
               solution.aimAlphaRadPerSec2());
     }
     logSolution(solution, state.pose().getRotation());
+  }
+
+  /**
+   * Solves the moving-target lead without feeding the chassis's own transient yaw rate back through
+   * {@code omega x r}, which would otherwise destabilize off-center chassis-aimed shooters.
+   */
+  private ShotSolution solveWithoutSelfOmegaFeedback(ChassisState state, Translation2d realTarget) {
+    ChassisVelocities measured = state.measuredSpeeds();
+    ChassisAccels smoothAccel = filterAccels(state.measuredAccels());
+    ChassisVelocities transOnly = new ChassisVelocities(measured.vx, measured.vy, 0.0);
+    ShotSolution base =
+        solver.solveFromRobotRelative(state.pose(), transOnly, smoothAccel, realTarget);
+    if (!base.valid()
+        || solver.getRobotToShooterMeters().getNorm() < 1e-4
+        || Math.abs(base.aimOmegaRadPerSec()) < 1e-3) {
+      return base;
+    }
+    ChassisVelocities steadySpeeds =
+        new ChassisVelocities(measured.vx, measured.vy, base.aimOmegaRadPerSec());
+    return solver.solveFromRobotRelative(state.pose(), steadySpeeds, smoothAccel, realTarget);
+  }
+
+  /** Applies first-order exponential smoothing to raw per-tick chassis linear accelerations. */
+  private ChassisAccels filterAccels(ChassisAccels raw) {
+    if (raw == null) {
+      return new ChassisAccels();
+    }
+    double ax = Double.isFinite(raw.axMetersPerSecondSquared) ? raw.axMetersPerSecondSquared : 0.0;
+    double ay = Double.isFinite(raw.ayMetersPerSecondSquared) ? raw.ayMetersPerSecondSquared : 0.0;
+    filteredAx += kAccelFilterAlpha * (ax - filteredAx);
+    filteredAy += kAccelFilterAlpha * (ay - filteredAy);
+    return new ChassisAccels(filteredAx, filteredAy, 0.0);
   }
 
   /** Publishes virtual target, range, flight time, and predicted miss through {@link Logging}. */
