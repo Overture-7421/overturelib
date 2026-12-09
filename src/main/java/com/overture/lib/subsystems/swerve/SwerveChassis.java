@@ -1009,6 +1009,47 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   }
 
   /**
+   * Attaches an {@link InputRecorder} to capture per-loop drivetrain sensor inputs and vision
+   * measurements for deterministic offline replay, or passes {@code null} to stop recording. Use
+   * this when debugging rare on-field vision or slip edge cases offline in JUnit.
+   *
+   * @param recorder recorder instance, or {@code null} to detach
+   */
+  public void setInputRecorder(InputRecorder recorder) {
+    loop.setInputRecorder(recorder);
+  }
+
+  /**
+   * Deterministically replays a sequence of recorded {@link InputFrame}s through a fresh {@code
+   * SwerveChassis} without physical or simulated CAN hardware, returning the sequence of fused
+   * robot poses. Use this in JUnit tests to reproduce match pose-estimation behavior offline.
+   *
+   * @param config drivetrain configuration matching the recorded robot
+   * @param frames chronological recorded input frames
+   * @return replayed fused poses (one per input frame)
+   */
+  public static java.util.List<Pose2d> replay(
+      SwerveChassisConfig config, java.util.List<InputFrame> frames) {
+    return ReplayDrivetrainIO.runReplay(config, frames, null);
+  }
+
+  /**
+   * Deterministically replays recorded {@link InputFrame}s through a fresh {@code SwerveChassis},
+   * invoking {@code perTickHook} on each tick for custom assertions or control experiments.
+   *
+   * @param config drivetrain configuration matching the recorded robot
+   * @param frames chronological recorded input frames
+   * @param perTickHook optional callback invoked each tick after sensor and vision fusion
+   * @return replayed fused poses (one per input frame)
+   */
+  public static java.util.List<Pose2d> replay(
+      SwerveChassisConfig config,
+      java.util.List<InputFrame> frames,
+      java.util.function.Consumer<SwerveChassis> perTickHook) {
+    return ReplayDrivetrainIO.runReplay(config, frames, perTickHook);
+  }
+
+  /**
    * Registers a disabled-mode {@link StartPoseAlert} comparing the chassis's live pose against the
    * selected autonomous routine's expected starting pose. Call once in {@code RobotContainer} so
    * field crew immediately sees a Driver Station alert (and optional LED trigger via {@code

@@ -78,6 +78,7 @@ final class ChassisLoopCoordinator {
   private final List<SpeedModifier> pendingModifiers = new ArrayList<>(4);
   private final List<StartPoseAlert> startPoseAlerts = new ArrayList<>(2);
   private volatile HighRateChassisController activeHighRateController = null;
+  private volatile InputRecorder inputRecorder = null;
 
   volatile boolean acceptingVisionMeasurements = true;
   volatile boolean characterizing = false;
@@ -263,6 +264,10 @@ final class ChassisLoopCoordinator {
       controlStepsThisLoop = 0;
       loopTimer.mark("Dynamics");
       publishTelemetrySnapshot(state, reportedSteps);
+      InputRecorder rec = inputRecorder;
+      if (rec != null) {
+        rec.recordTick(now, enabledSupplier.getAsBoolean(), ioInputs, latestPose);
+      }
     } finally {
       controlLock.unlock();
     }
@@ -519,6 +524,10 @@ final class ChassisLoopCoordinator {
     if (!acceptingVisionMeasurements) {
       return false;
     }
+    InputRecorder rec = inputRecorder;
+    if (rec != null) {
+      rec.recordVision(measurement);
+    }
     controlLock.lock();
     try {
       boolean fused = odometry.addVisionMeasurement(measurement);
@@ -549,6 +558,11 @@ final class ChassisLoopCoordinator {
   /** Installs or clears an active high-rate inner-loop controller callback. */
   void setHighRateController(HighRateChassisController controller) {
     activeHighRateController = controller;
+  }
+
+  /** Attaches or detaches an {@link InputRecorder} for deterministic offline log replay. */
+  void setInputRecorder(InputRecorder recorder) {
+    inputRecorder = recorder;
   }
 
   /**
