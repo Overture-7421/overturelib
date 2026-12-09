@@ -252,6 +252,21 @@ final class PoseFilterMath {
     Mat3.josephUpdateIdentityH(stateP, scratchK, measREff, scratch1, scratch2, scratch3, stateP);
   }
 
+  /** Reusable 3x3 scratch matrices for allocation-free camera-bias EKF updates. */
+  static final class BiasScratch {
+    final double[] h3 = new double[9];
+    final double[] rb = new double[9];
+    final double[] sb = new double[9];
+    final double[] sbInv = new double[9];
+    final double[] kb = new double[9];
+    final double[] s1 = new double[9];
+    final double[] s2 = new double[9];
+    final double[] s3 = new double[9];
+
+    /** Constructs preallocated scratch matrices for {@link #updateCameraBiasState}. */
+    BiasScratch() {}
+  }
+
   /**
    * Executes one damped EKF update on a camera's learned 3-state mounting bias {@code [bx, by,
    * byaw]} and its 3x3 covariance {@code biasP}, clamping offsets and keeping a minimum variance
@@ -260,74 +275,90 @@ final class PoseFilterMath {
   static void updateCameraBiasState(
       double[] biasState,
       double[] biasP,
-      double rawRes0,
-      double rawRes1,
-      double rawRes2,
+      double[] rawResidual,
       boolean hasClean3dHeading,
-      double hb00,
-      double hb01,
-      double hb02,
-      double hb10,
-      double hb11,
-      double hb12,
+      double[] hb,
       double[] measR,
       double[] snapP,
       double learningGain,
       double maxOffsetMeters,
       double maxYawOffsetRadians,
-      double[] biasH3,
-      double[] biasRB,
-      double[] biasSB,
-      double[] biasSBInv,
-      double[] biasKB,
-      double[] scratch1,
-      double[] scratch2,
-      double[] scratch3) {
+      BiasScratch buf) {
+    populateBiasJacobian(buf.h3, hb, hasClean3dHeading);
+    if (!computeBiasGain(biasP, measR, snapP, hasClean3dHeading, buf)) {
+      return;
+    }
+    applyDampedBiasStateStep(
+        biasState, rawResidual, buf.h3, buf.kb, learningGain, maxOffsetMeters, maxYawOffsetRadians);
+    updateBiasCovariance(biasP, buf.h3, buf.kb, learningGain, buf.s1, buf.s2, buf.s3);
+  }
+
+  /** Populates the 3x3 camera-bias observation Jacobian {@code biasH3}. */
+  private static void populateBiasJacobian(
+      double[] biasH3, double[] hb, boolean hasClean3dHeading) {
     Mat3.setZero(biasH3);
-    biasH3[0] = hb00;
-    biasH3[1] = hb01;
-    biasH3[2] = hb02;
-    biasH3[3] = hb10;
-    biasH3[4] = hb11;
-    biasH3[5] = hb12;
+    biasH3[0] = hb[0];
+    biasH3[1] = hb[1];
+    biasH3[2] = hb[2];
+    biasH3[3] = hb[3];
+    biasH3[4] = hb[4];
+    biasH3[5] = hb[5];
     if (hasClean3dHeading) {
       biasH3[8] = 1.0;
     }
+  }
 
+  /** Computes the camera-bias Kalman gain {@code buf.kb}; returns {@code false} if singular. */
+  private static boolean computeBiasGain(
+      double[] biasP, double[] measR, double[] snapP, boolean hasClean3dHeading, BiasScratch buf) {
+    Mat3.add(measR, snapP, buf.rb);
+    if (!hasClean3dHeading) {
+      buf.rb[8] = 1e6;
+    }
+    Mat3.mult(buf.h3, biasP, buf.s1);
+    Mat3.multTransposeB(buf.s1, buf.h3, buf.s2);
+    Mat3.add(buf.s2, buf.rb, buf.sb);
+    if (!Mat3.invert(buf.sb, buf.sbInv)) {
+      return false;
+    }
+    Mat3.multTransposeB(biasP, buf.h3, buf.s1);
+    Mat3.mult(buf.s1, buf.sbInv, buf.kb);
+    return true;
+  }
+
+  /** Applies the damped Kalman innovation step to {@code biasState} with symmetric clamps. */
+  private static void applyDampedBiasStateStep(
+      double[] biasState,
+      double[] rawRes,
+      double[] biasH3,
+      double[] biasKB,
+      double learningGain,
+      double maxOffsetMeters,
+      double maxYawOffsetRadians) {
     double bx = biasState[0];
     double by = biasState[1];
     double byaw = biasState[2];
-    double biasInnov0 = rawRes0 - (biasH3[0] * bx + biasH3[1] * by + biasH3[2] * byaw);
-    double biasInnov1 = rawRes1 - (biasH3[3] * bx + biasH3[4] * by + biasH3[5] * byaw);
-    double biasInnov2 = rawRes2 - (biasH3[6] * bx + biasH3[7] * by + biasH3[8] * byaw);
-
-    Mat3.add(measR, snapP, biasRB);
-    if (!hasClean3dHeading) {
-      biasRB[8] = 1e6;
-    }
-
-    Mat3.mult(biasH3, biasP, scratch1);
-    Mat3.multTransposeB(scratch1, biasH3, scratch2);
-    Mat3.add(scratch2, biasRB, biasSB);
-    if (!Mat3.invert(biasSB, biasSBInv)) {
-      return;
-    }
-
-    Mat3.multTransposeB(biasP, biasH3, scratch1);
-    Mat3.mult(scratch1, biasSBInv, biasKB);
-
-    double dbx =
-        learningGain * (biasKB[0] * biasInnov0 + biasKB[1] * biasInnov1 + biasKB[2] * biasInnov2);
-    double dby =
-        learningGain * (biasKB[3] * biasInnov0 + biasKB[4] * biasInnov1 + biasKB[5] * biasInnov2);
-    double dbyaw =
-        learningGain * (biasKB[6] * biasInnov0 + biasKB[7] * biasInnov1 + biasKB[8] * biasInnov2);
-
+    double i0 = rawRes[0] - (biasH3[0] * bx + biasH3[1] * by + biasH3[2] * byaw);
+    double i1 = rawRes[1] - (biasH3[3] * bx + biasH3[4] * by + biasH3[5] * byaw);
+    double i2 = rawRes[2] - (biasH3[6] * bx + biasH3[7] * by + biasH3[8] * byaw);
+    double dbx = learningGain * (biasKB[0] * i0 + biasKB[1] * i1 + biasKB[2] * i2);
+    double dby = learningGain * (biasKB[3] * i0 + biasKB[4] * i1 + biasKB[5] * i2);
+    double dbyaw = learningGain * (biasKB[6] * i0 + biasKB[7] * i1 + biasKB[8] * i2);
     biasState[0] = Math.clamp(bx + dbx, -maxOffsetMeters, maxOffsetMeters);
     biasState[1] = Math.clamp(by + dby, -maxOffsetMeters, maxOffsetMeters);
     biasState[2] =
         Math.clamp(MathUtil.angleModulus(byaw + dbyaw), -maxYawOffsetRadians, maxYawOffsetRadians);
+  }
 
+  /** Updates {@code biasP = (I - gain * K * H) * P} with variance floor and symmetrization. */
+  private static void updateBiasCovariance(
+      double[] biasP,
+      double[] biasH3,
+      double[] biasKB,
+      double learningGain,
+      double[] scratch1,
+      double[] scratch2,
+      double[] scratch3) {
     Mat3.mult(biasKB, biasH3, scratch1);
     for (int i = 0; i < 9; i++) {
       scratch2[i] = -learningGain * scratch1[i];

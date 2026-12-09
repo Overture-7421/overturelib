@@ -458,13 +458,13 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     }
   }
 
+  /** Polls one enabled camera, applies any yaw watchdog snap, and queues pose observations. */
   private void pollCamera(
       CameraSlot slot, double now, boolean robotEnabled, boolean throttleDisabled) {
     Transform3d robotToCamera =
         Objects.requireNonNull(
             slot.robotToCameraSupplier.get(),
             "robotToCameraSupplier returned null for camera " + slot.name);
-
     VisionCamera.Context ctx =
         new VisionCamera.Context(
             now,
@@ -485,9 +485,12 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     if (result.clearTargetPoses()) {
       Logging.logPoses(slot.targetPosesLogPath, kEmptyPoses3d, Logging.Destination.BOTH);
     }
+    enqueueObservations(slot, toPlanarTransform(robotToCamera), result.observations());
+  }
 
-    Transform2d planarTransform = toPlanarTransform(robotToCamera);
-    List<VisionCamera.Observation> observations = result.observations();
+  /** Logs visible target poses and queues normalized {@link VisionMeasurement}s for fusion. */
+  private void enqueueObservations(
+      CameraSlot slot, Transform2d planarTransform, List<VisionCamera.Observation> observations) {
     for (int i = 0; i < observations.size(); i++) {
       VisionCamera.Observation obs = observations.get(i);
       Logging.logPoses(slot.targetPosesLogPath, obs.targetPoses(), Logging.Destination.BOTH);

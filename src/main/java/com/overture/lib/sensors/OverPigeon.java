@@ -269,15 +269,8 @@ public class OverPigeon implements AutoCloseable {
    */
   public static Translation3d subtractChassisGravity(
       double axMps2, double ayMps2, double azMps2, double rollRad, double pitchRad) {
-    double normSq = axMps2 * axMps2 + ayMps2 * ayMps2 + azMps2 * azMps2;
-    if (!Double.isFinite(normSq) || normSq < 1.0) {
-      return new Translation3d(Double.NaN, Double.NaN, Double.NaN);
-    }
-    double g = kStandardGravityMetersPerSecondSquared;
-    double gx = -g * Math.sin(pitchRad);
-    double gy = g * Math.cos(pitchRad) * Math.sin(rollRad);
-    double gz = g * Math.cos(pitchRad) * Math.cos(rollRad);
-    return new Translation3d(axMps2 - gx, ayMps2 - gy, azMps2 - gz);
+    return ImuGravityMath.subtractChassisGravity(
+        axMps2, ayMps2, azMps2, rollRad, pitchRad, kStandardGravityMetersPerSecondSquared);
   }
 
   /**

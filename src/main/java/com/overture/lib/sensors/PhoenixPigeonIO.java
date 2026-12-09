@@ -51,6 +51,13 @@ final class PhoenixPigeonIO implements PigeonIO {
   private final SimDouble simAccelY;
   private final SimDouble simAccelZ;
 
+  /**
+   * Constructs a Phoenix 6 Pigeon 2 adapter on {@code canbus} and subscribes its odometry and
+   * motion status signals.
+   *
+   * @param deviceId Pigeon 2 CAN ID
+   * @param canbus CAN bus handle (defaults to RIO bus when null)
+   */
   PhoenixPigeonIO(int deviceId, CANBus canbus) {
     this.canBus = canbus != null ? canbus : new CANBus("");
     this.device = new Pigeon2(deviceId, this.canBus);
@@ -65,63 +72,67 @@ final class PhoenixPigeonIO implements PigeonIO {
     gravityVectorYSignal = device.getGravityVectorY(false);
     gravityVectorZSignal = device.getGravityVectorZ(false);
     angularVelocityZWorldSignal = device.getAngularVelocityZWorld(false);
-    linearAccelSignals =
-        new BaseStatusSignal[] {
-          accelerationXSignal,
-          accelerationYSignal,
-          accelerationZSignal,
-          gravityVectorXSignal,
-          gravityVectorYSignal,
-          gravityVectorZSignal
-        };
+
+    linearAccelSignals = buildLinearAccelSignals();
     odometrySignals = new BaseStatusSignal[] {yawSignal, angularVelocityZWorldSignal};
     simTiltSignals = new BaseStatusSignal[] {rollSignal, pitchSignal};
 
-    if (RobotBase.isSimulation()) {
-      SimDevice dev = SimDevice.create(OverPigeon.simAccelDeviceName(deviceId));
-      simAccelDevice = dev;
-      if (dev != null) {
-        simAccelX = dev.createDouble("accelX", SimDevice.Direction.INPUT, 0.0);
-        simAccelY = dev.createDouble("accelY", SimDevice.Direction.INPUT, 0.0);
-        simAccelZ = dev.createDouble("accelZ", SimDevice.Direction.INPUT, 0.0);
-      } else {
-        simAccelX = null;
-        simAccelY = null;
-        simAccelZ = null;
-      }
-    } else {
-      simAccelDevice = null;
-      simAccelX = null;
-      simAccelY = null;
-      simAccelZ = null;
+    simAccelDevice = createSimAccelDevice(deviceId);
+    simAccelX = createSimAccelAxis(simAccelDevice, "accelX");
+    simAccelY = createSimAccelAxis(simAccelDevice, "accelY");
+    simAccelZ = createSimAccelAxis(simAccelDevice, "accelZ");
+    chassisSignals = buildChassisSignals();
+    configureSignalFrequencies();
+  }
+
+  /** Builds the 6-signal raw accelerometer plus gravity-vector refresh array. */
+  private BaseStatusSignal[] buildLinearAccelSignals() {
+    return new BaseStatusSignal[] {
+      accelerationXSignal,
+      accelerationYSignal,
+      accelerationZSignal,
+      gravityVectorXSignal,
+      gravityVectorYSignal,
+      gravityVectorZSignal
+    };
+  }
+
+  /** Creates the simulator accelerometer {@link SimDevice} channel in desktop simulation only. */
+  private static SimDevice createSimAccelDevice(int deviceId) {
+    return RobotBase.isSimulation()
+        ? SimDevice.create(OverPigeon.simAccelDeviceName(deviceId))
+        : null;
+  }
+
+  /** Registers one double input axis on {@code simDevice}, or returns {@code null} on hardware. */
+  private static SimDouble createSimAccelAxis(SimDevice simDevice, String name) {
+    return simDevice != null ? simDevice.createDouble(name, SimDevice.Direction.INPUT, 0.0) : null;
+  }
+
+  /** Selects the batched chassis signal set appropriate for simulation vs real hardware. */
+  private BaseStatusSignal[] buildChassisSignals() {
+    if (simAccelDevice != null) {
+      return new BaseStatusSignal[] {
+        yawSignal, angularVelocityZWorldSignal, rollSignal, pitchSignal
+      };
     }
+    return new BaseStatusSignal[] {
+      yawSignal,
+      angularVelocityZWorldSignal,
+      accelerationXSignal,
+      accelerationYSignal,
+      accelerationZSignal,
+      gravityVectorXSignal,
+      gravityVectorYSignal,
+      gravityVectorZSignal
+    };
+  }
 
-    chassisSignals =
-        simAccelDevice != null
-            ? new BaseStatusSignal[] {
-              yawSignal, angularVelocityZWorldSignal, rollSignal, pitchSignal
-            }
-            : new BaseStatusSignal[] {
-              yawSignal,
-              angularVelocityZWorldSignal,
-              accelerationXSignal,
-              accelerationYSignal,
-              accelerationZSignal,
-              gravityVectorXSignal,
-              gravityVectorYSignal,
-              gravityVectorZSignal
-            };
-
+  /** Applies default 200 Hz odometry and 100 Hz motion update rates on the Pigeon 2. */
+  private void configureSignalFrequencies() {
     BaseStatusSignal.setUpdateFrequencyForAll(
         kDefaultOdometrySignalHz, yawSignal, angularVelocityZWorldSignal);
-    BaseStatusSignal.setUpdateFrequencyForAll(
-        kDefaultMotionSignalHz,
-        accelerationXSignal,
-        accelerationYSignal,
-        accelerationZSignal,
-        gravityVectorXSignal,
-        gravityVectorYSignal,
-        gravityVectorZSignal);
+    BaseStatusSignal.setUpdateFrequencyForAll(kDefaultMotionSignalHz, linearAccelSignals);
   }
 
   @Override

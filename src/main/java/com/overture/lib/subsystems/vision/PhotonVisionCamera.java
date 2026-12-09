@@ -96,64 +96,81 @@ final class PhotonVisionCamera implements VisionCamera {
     List<Observation> out = new ArrayList<>(frames.size());
     boolean clearTargets = false;
     Pose3d currentRobot3d = new Pose3d(ctx.estimatedPose());
-
     for (int i = 0; i < frames.size(); i++) {
-      SolvedFrame solved = frames.get(i);
-      if (solved.estimatedPose() == null) {
+      Observation obs = convertSolvedFrame(frames.get(i), currentRobot3d, ctx.robotToCamera());
+      if (obs == null) {
         clearTargets = true;
-        continue;
+      } else {
+        out.add(obs);
       }
-
-      Pose2d pose2d = solved.estimatedPose().toPose2d();
-      List<TargetObservation> targets = solved.allTargets();
-      int numTags = 0;
-      double avgDist = 0.0;
-      double sumX = 0.0;
-      double sumY = 0.0;
-      double maxAmbiguity = 0.0;
-      List<Pose3d> targetPoses = new ArrayList<>(targets.size());
-
-      for (int t = 0; t < targets.size(); t++) {
-        TargetObservation tgt = targets.get(t);
-        targetPoses.add(
-            currentRobot3d.transformBy(ctx.robotToCamera()).transformBy(tgt.bestCameraToTarget()));
-        if (Double.isFinite(tgt.poseAmbiguity()) && tgt.poseAmbiguity() > maxAmbiguity) {
-          maxAmbiguity = tgt.poseAmbiguity();
-        }
-        Optional<Pose3d> tagPoseOpt = tagLayout.getTagPose(tgt.fiducialId());
-        if (tagPoseOpt.isPresent()) {
-          Pose3d tagPose = tagPoseOpt.get();
-          numTags++;
-          avgDist += tagPose.toPose2d().getTranslation().getDistance(pose2d.getTranslation());
-          sumX += tagPose.getX();
-          sumY += tagPose.getY();
-        }
-      }
-
-      if (numTags <= 0) {
-        clearTargets = true;
-        continue;
-      }
-
-      avgDist /= numTags;
-      Translation2d centroid = new Translation2d(sumX / numTags, sumY / numTags);
-      boolean headingTrusted = solved.isMultiTagCoproc() && numTags >= 2;
-      double ambiguity = (solved.isMultiTagCoproc() || solved.isTrigSolve()) ? 0.0 : maxAmbiguity;
-      double yawLag = solved.isTrigSolve() ? kTrigSolveYawLatencySeconds : 0.0;
-      out.add(
-          new Observation(
-              pose2d,
-              solved.timestampSeconds(),
-              numTags,
-              avgDist,
-              ambiguity,
-              centroid,
-              targetPoses.isEmpty() ? kEmptyPoses3d : targetPoses.toArray(Pose3d[]::new),
-              headingTrusted,
-              yawLag));
     }
-
     return new PollResult(out, Optional.empty(), clearTargets && out.isEmpty());
+  }
+
+  /**
+   * Converts one PhotonVision {@link SolvedFrame} into a normalized {@link Observation}, or null.
+   */
+  private Observation convertSolvedFrame(
+      SolvedFrame solved, Pose3d currentRobot3d, Transform3d robotToCamera) {
+    if (solved.estimatedPose() == null) {
+      return null;
+    }
+    Pose2d pose2d = solved.estimatedPose().toPose2d();
+    List<TargetObservation> targets = solved.allTargets();
+    int numTags = 0;
+    double avgDist = 0.0;
+    double sumX = 0.0;
+    double sumY = 0.0;
+    double maxAmbiguity = 0.0;
+    List<Pose3d> targetPoses = new ArrayList<>(targets.size());
+
+    for (int t = 0; t < targets.size(); t++) {
+      TargetObservation tgt = targets.get(t);
+      targetPoses.add(
+          currentRobot3d.transformBy(robotToCamera).transformBy(tgt.bestCameraToTarget()));
+      if (Double.isFinite(tgt.poseAmbiguity()) && tgt.poseAmbiguity() > maxAmbiguity) {
+        maxAmbiguity = tgt.poseAmbiguity();
+      }
+      Optional<Pose3d> tagPoseOpt = tagLayout.getTagPose(tgt.fiducialId());
+      if (tagPoseOpt.isPresent()) {
+        Pose3d tagPose = tagPoseOpt.get();
+        numTags++;
+        avgDist += tagPose.toPose2d().getTranslation().getDistance(pose2d.getTranslation());
+        sumX += tagPose.getX();
+        sumY += tagPose.getY();
+      }
+    }
+    if (numTags <= 0) {
+      return null;
+    }
+    return buildObservation(
+        solved, pose2d, numTags, avgDist, sumX, sumY, maxAmbiguity, targetPoses);
+  }
+
+  /** Finalizes centroid, ambiguity, and heading-trust metadata for a valid PhotonVision frame. */
+  private static Observation buildObservation(
+      SolvedFrame solved,
+      Pose2d pose2d,
+      int numTags,
+      double distSum,
+      double sumX,
+      double sumY,
+      double maxAmbiguity,
+      List<Pose3d> targetPoses) {
+    Translation2d centroid = new Translation2d(sumX / numTags, sumY / numTags);
+    boolean headingTrusted = solved.isMultiTagCoproc() && numTags >= 2;
+    double ambiguity = (solved.isMultiTagCoproc() || solved.isTrigSolve()) ? 0.0 : maxAmbiguity;
+    double yawLag = solved.isTrigSolve() ? kTrigSolveYawLatencySeconds : 0.0;
+    return new Observation(
+        pose2d,
+        solved.timestampSeconds(),
+        numTags,
+        distSum / numTags,
+        ambiguity,
+        centroid,
+        targetPoses.isEmpty() ? kEmptyPoses3d : targetPoses.toArray(Pose3d[]::new),
+        headingTrusted,
+        yawLag);
   }
 
   @Override

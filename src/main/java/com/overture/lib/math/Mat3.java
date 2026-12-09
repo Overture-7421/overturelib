@@ -94,70 +94,60 @@ final class Mat3 {
       double sinTheta,
       double[] QBody,
       double[] outP) {
-    double p00 = P[0];
-    double p01 = P[1];
-    double p02 = P[2];
-    double p10 = P[3];
-    double p11 = P[4];
-    double p12 = P[5];
+    propagateJacobianProduct(P, dXw, dYw, outP);
+    addRotatedBodyNoiseAndSymmetrize(outP, QBody, cosTheta, sinTheta);
+  }
+
+  /**
+   * Computes {@code F * P * F^T} in place into {@code outP} where {@code F =
+   * [[1,0,-dYw],[0,1,dXw],[0,0,1]]}.
+   */
+  private static void propagateJacobianProduct(double[] P, double dXw, double dYw, double[] outP) {
+    double fp00 = P[0] - dYw * P[6];
+    double fp01 = P[1] - dYw * P[7];
+    double fp02 = P[2] - dYw * P[8];
+    double fp10 = P[3] + dXw * P[6];
+    double fp11 = P[4] + dXw * P[7];
+    double fp12 = P[5] + dXw * P[8];
     double p20 = P[6];
     double p21 = P[7];
     double p22 = P[8];
 
-    // F * P
-    double fp00 = p00 - dYw * p20;
-    double fp01 = p01 - dYw * p21;
-    double fp02 = p02 - dYw * p22;
-    double fp10 = p10 + dXw * p20;
-    double fp11 = p11 + dXw * p21;
-    double fp12 = p12 + dXw * p22;
+    outP[0] = fp00 - dYw * fp02;
+    outP[1] = fp01 + dXw * fp02;
+    outP[2] = fp02;
+    outP[3] = fp10 - dYw * fp12;
+    outP[4] = fp11 + dXw * fp12;
+    outP[5] = fp12;
+    outP[6] = p20 - dYw * p22;
+    outP[7] = p21 + dXw * p22;
+    outP[8] = p22;
+  }
 
-    // (F * P) * F^T
-    double fpf00 = fp00 - dYw * fp02;
-    double fpf01 = fp01 + dXw * fp02;
-    double fpf02 = fp02;
-    double fpf10 = fp10 - dYw * fp12;
-    double fpf11 = fp11 + dXw * fp12;
-    double fpf12 = fp12;
-    double fpf20 = p20 - dYw * p22;
-    double fpf21 = p21 + dXw * p22;
-    double fpf22 = p22;
-
-    // R * QBody * R^T (R rotates upper-left 2x2 block; row/col 2 is identity)
-    double q00 = QBody[0];
-    double q01 = QBody[1];
-    double q02 = QBody[2];
-    double q10 = QBody[3];
-    double q11 = QBody[4];
-    double q12 = QBody[5];
-    double q20 = QBody[6];
-    double q21 = QBody[7];
-    double q22 = QBody[8];
-
-    double rq00 = cosTheta * q00 - sinTheta * q10;
-    double rq01 = cosTheta * q01 - sinTheta * q11;
-    double rq02 = cosTheta * q02 - sinTheta * q12;
-    double rq10 = sinTheta * q00 + cosTheta * q10;
-    double rq11 = sinTheta * q01 + cosTheta * q11;
-    double rq12 = sinTheta * q02 + cosTheta * q12;
+  /** Adds {@code R * QBody * R^T} to {@code outP}, enforces variance floors, and symmetrizes. */
+  private static void addRotatedBodyNoiseAndSymmetrize(
+      double[] outP, double[] QBody, double cosTheta, double sinTheta) {
+    double rq00 = cosTheta * QBody[0] - sinTheta * QBody[3];
+    double rq01 = cosTheta * QBody[1] - sinTheta * QBody[4];
+    double rq02 = cosTheta * QBody[2] - sinTheta * QBody[5];
+    double rq10 = sinTheta * QBody[0] + cosTheta * QBody[3];
+    double rq11 = sinTheta * QBody[1] + cosTheta * QBody[4];
+    double rq12 = sinTheta * QBody[2] + cosTheta * QBody[5];
 
     double rqr00 = rq00 * cosTheta - rq01 * sinTheta;
     double rqr01 = rq00 * sinTheta + rq01 * cosTheta;
-    double rqr02 = rq02;
     double rqr10 = rq10 * cosTheta - rq11 * sinTheta;
     double rqr11 = rq10 * sinTheta + rq11 * cosTheta;
-    double rqr12 = rq12;
-    double rqr20 = q20 * cosTheta - q21 * sinTheta;
-    double rqr21 = q20 * sinTheta + q21 * cosTheta;
-    double rqr22 = q22;
+    double rqr20 = QBody[6] * cosTheta - QBody[7] * sinTheta;
+    double rqr21 = QBody[6] * sinTheta + QBody[7] * cosTheta;
 
-    outP[0] = Math.max(fpf00 + rqr00, kMinVariance);
-    outP[4] = Math.max(fpf11 + rqr11, kMinVariance);
-    outP[8] = Math.max(fpf22 + rqr22, kMinVariance);
+    outP[0] = Math.max(outP[0] + rqr00, kMinVariance);
+    outP[4] = Math.max(outP[4] + rqr11, kMinVariance);
+    outP[8] = Math.max(outP[8] + QBody[8], kMinVariance);
 
-    double s01 = 0.5 * ((fpf01 + rqr01) + (fpf10 + rqr10));
-    double s02 = 0.5 * ((fpf02 + rqr02) + (fpf20 + rqr20));
-    double s12 = 0.5 * ((fpf12 + rqr12) + (fpf21 + rqr21));
+    double s01 = 0.5 * ((outP[1] + rqr01) + (outP[3] + rqr10));
+    double s02 = 0.5 * ((outP[2] + rq02) + (outP[6] + rqr20));
+    double s12 = 0.5 * ((outP[5] + rq12) + (outP[7] + rqr21));
     outP[1] = s01;
     outP[3] = s01;
     outP[2] = s02;

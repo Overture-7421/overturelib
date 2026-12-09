@@ -14,7 +14,6 @@ import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.geometry.Translation2d;
-import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.util.Units;
 
 /**
@@ -74,6 +73,7 @@ final class LimelightVisionCamera implements VisionCamera {
   private int yawErrorStreak = 0;
   private double lastWatchdogTimestampSeconds = Double.NaN;
 
+  /** Creates a Limelight camera adapter from per-camera config and shared vision defaults. */
   static LimelightVisionCamera fromConfig(
       CameraConfig.Limelight cfg,
       OverVision.Defaults defaults,
@@ -88,6 +88,21 @@ final class LimelightVisionCamera implements VisionCamera {
         cfg.getImuAssistAlpha() != null && Double.isFinite(cfg.getImuAssistAlpha())
             ? cfg.getImuAssistAlpha()
             : defaults.imuAssistAlpha;
+    return new LimelightVisionCamera(
+        cfg.getName(),
+        tagLayout,
+        mode,
+        yawLatency,
+        imuAlpha,
+        resolveWatchdogConfig(cfg, defaults),
+        initialRobotToCamera,
+        false,
+        source);
+  }
+
+  /** Merges per-camera MegaTag1 yaw-watchdog overrides with shared {@link OverVision.Defaults}. */
+  private static WatchdogConfig resolveWatchdogConfig(
+      CameraConfig.Limelight cfg, OverVision.Defaults defaults) {
     double thresholdDeg =
         cfg.getYawCorrectionThresholdDegrees() != null
                 && Double.isFinite(cfg.getYawCorrectionThresholdDegrees())
@@ -106,17 +121,7 @@ final class LimelightVisionCamera implements VisionCamera {
                 && Double.isFinite(cfg.getYawCorrectionMaxSpeedMetersPerSecond())
             ? Math.max(0.0, cfg.getYawCorrectionMaxSpeedMetersPerSecond())
             : defaults.yawCorrectionMaxSpeedMetersPerSecond;
-
-    return new LimelightVisionCamera(
-        cfg.getName(),
-        tagLayout,
-        mode,
-        yawLatency,
-        imuAlpha,
-        new WatchdogConfig(thresholdDeg, minTags, minStreak, maxSpeed),
-        initialRobotToCamera,
-        false,
-        source);
+    return new WatchdogConfig(thresholdDeg, minTags, minStreak, maxSpeed);
   }
 
   LimelightVisionCamera(
@@ -160,6 +165,24 @@ final class LimelightVisionCamera implements VisionCamera {
 
   @Override
   public PollResult poll(Context ctx) {
+    syncHardwareSettings(ctx);
+    source.setRobotOrientation(ctx.estimatedPose().getRotation().getDegrees());
+
+    if (mode == LimelightMode.MEGA_TAG_2 && ctx.robotEnabled()) {
+      Optional<Rotation2d> correction = evaluateMegaTag1YawWatchdog(source.getMegaTag1(), ctx);
+      if (correction.isPresent()) {
+        return new PollResult(List.of(), correction, false);
+      }
+      return consumeFrame(source.getMegaTag2(), false, yawLatencySeconds);
+    }
+
+    LimelightFrame mt1 = source.getMegaTag1();
+    boolean trustedHeading = mt1 != null && mt1.tagCount() >= 2;
+    return consumeFrame(mt1, trustedHeading, 0.0);
+  }
+
+  /** Pushes updated camera mount pose, IMU mode, and disabled throttling only on change. */
+  private void syncHardwareSettings(Context ctx) {
     if (!ctx.robotToCamera().equals(lastPushedTransform)) {
       pushCameraPose(ctx.robotToCamera());
     }
@@ -174,45 +197,30 @@ final class LimelightVisionCamera implements VisionCamera {
       source.setThrottle(wantedThrottle);
       lastThrottle = wantedThrottle;
     }
-
-    source.setRobotOrientation(ctx.estimatedPose().getRotation().getDegrees());
-
-    if (mode == LimelightMode.MEGA_TAG_2 && ctx.robotEnabled()) {
-      LimelightFrame mt1 = source.getMegaTag1();
-      Optional<Rotation2d> correction = evaluateMegaTag1YawWatchdog(mt1, ctx);
-      if (correction.isPresent()) {
-        return new PollResult(List.of(), correction, false);
-      }
-
-      LimelightFrame mt2 = source.getMegaTag2();
-      if (mt2 == null || mt2.tagCount() <= 0) {
-        return PollResult.NO_TAGS;
-      }
-      if (mt2.timestampSeconds() <= 0.0
-          || Double.compare(mt2.timestampSeconds(), lastConsumedTimestampSeconds) == 0) {
-        return PollResult.EMPTY;
-      }
-      lastConsumedTimestampSeconds = mt2.timestampSeconds();
-      return new PollResult(
-          List.of(toObservation(mt2, false, yawLatencySeconds)), Optional.empty(), false);
-    }
-
-    LimelightFrame mt1 = source.getMegaTag1();
-    if (mt1 == null || mt1.tagCount() <= 0) {
-      return PollResult.NO_TAGS;
-    }
-    if (mt1.timestampSeconds() <= 0.0
-        || Double.compare(mt1.timestampSeconds(), lastConsumedTimestampSeconds) == 0) {
-      return PollResult.EMPTY;
-    }
-    lastConsumedTimestampSeconds = mt1.timestampSeconds();
-    return new PollResult(
-        List.of(toObservation(mt1, mt1.tagCount() >= 2, 0.0)), Optional.empty(), false);
   }
 
+  /**
+   * Deduplicates {@code frame} by timestamp and wraps valid observations into a {@link PollResult}.
+   */
+  private PollResult consumeFrame(
+      LimelightFrame frame, boolean headingTrusted, double frameYawLatencySec) {
+    if (frame == null || frame.tagCount() <= 0) {
+      return PollResult.NO_TAGS;
+    }
+    if (frame.timestampSeconds() <= 0.0
+        || Double.compare(frame.timestampSeconds(), lastConsumedTimestampSeconds) == 0) {
+      return PollResult.EMPTY;
+    }
+    lastConsumedTimestampSeconds = frame.timestampSeconds();
+    return new PollResult(
+        List.of(toObservation(frame, headingTrusted, frameYawLatencySec)), Optional.empty(), false);
+  }
+
+  /**
+   * Evaluates the MegaTag1 yaw watchdog and returns a corrected current heading on sustained drift.
+   */
   private Optional<Rotation2d> evaluateMegaTag1YawWatchdog(LimelightFrame mt1, Context ctx) {
-    ChassisVelocities speeds = ctx.currentSpeeds();
-    double speedMag = Math.hypot(speeds.vx, speeds.vy);
+    double speedMag = VisionSpeedMath.planarSpeedMetersPerSecond(ctx.currentSpeeds());
 
     boolean eligible =
         mt1 != null

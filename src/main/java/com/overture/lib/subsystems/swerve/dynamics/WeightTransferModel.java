@@ -44,15 +44,38 @@ public final class WeightTransferModel {
     double mg = profile.massKg() * ChassisProfile.kGravityMps2;
     double[] rx = new double[n];
     double[] ry = new double[n];
+    double[] moments = buildSupportMoments(profile, com, rx, ry);
 
-    // Shift wheel coordinates into the COM frame so static offset shifts load naturally.
-    double s11 = n;
+    double h = Math.max(0.0, com.getZ());
+    double[] lambda =
+        solve3x3(
+            n,
+            moments[0],
+            moments[1],
+            moments[0],
+            moments[2],
+            moments[3],
+            moments[1],
+            moments[3],
+            moments[4],
+            mg,
+            -profile.massKg() * totalAxMps2 * h,
+            -profile.massKg() * totalAyMps2 * h);
+    if (lambda == null) {
+      return equalLoads(n, mg);
+    }
+    return clampAndRenormalizeLoads(rx, ry, lambda, mg);
+  }
+
+  /** Shifts wheel coordinates into the COM frame and returns {@code [s12, s13, s22, s23, s33]}. */
+  private static double[] buildSupportMoments(
+      ChassisProfile profile, Translation3d com, double[] rx, double[] ry) {
     double s12 = 0.0;
     double s13 = 0.0;
     double s22 = 0.0;
     double s23 = 0.0;
     double s33 = 0.0;
-    for (int i = 0; i < n; i++) {
+    for (int i = 0; i < rx.length; i++) {
       Translation2d loc = profile.moduleLocation(i);
       rx[i] = loc.getX() - com.getX();
       ry[i] = loc.getY() - com.getY();
@@ -62,23 +85,27 @@ public final class WeightTransferModel {
       s23 += rx[i] * ry[i];
       s33 += ry[i] * ry[i];
     }
+    return new double[] {s12, s13, s22, s23, s33};
+  }
 
-    // Solve (A * A^T) * lambda = b for the minimum-norm load vector N = A^T * lambda.
-    double h = Math.max(0.0, com.getZ());
-    double b0 = mg;
-    double b1 = -profile.massKg() * totalAxMps2 * h;
-    double b2 = -profile.massKg() * totalAyMps2 * h;
-
-    double[] lambda = solve3x3(s11, s12, s13, s12, s22, s23, s13, s23, s33, b0, b1, b2);
+  /** Returns an array splitting total weight {@code mg} equally across {@code n} wheels. */
+  private static double[] equalLoads(int n, double mg) {
     double[] loads = new double[n];
-    if (lambda == null) {
-      double equal = mg / n;
-      for (int i = 0; i < n; i++) {
-        loads[i] = equal;
-      }
-      return loads;
+    double equal = mg / n;
+    for (int i = 0; i < n; i++) {
+      loads[i] = equal;
     }
+    return loads;
+  }
 
+  /**
+   * Evaluates {@code N_i = lambda_0 + lambda_1*rx_i + lambda_2*ry_i}, clamping lift and
+   * renormalizing.
+   */
+  private static double[] clampAndRenormalizeLoads(
+      double[] rx, double[] ry, double[] lambda, double mg) {
+    int n = rx.length;
+    double[] loads = new double[n];
     double sumPos = 0.0;
     boolean anyClamped = false;
     for (int i = 0; i < n; i++) {
@@ -91,7 +118,6 @@ public final class WeightTransferModel {
         sumPos += load;
       }
     }
-
     if (anyClamped && sumPos > 1e-6) {
       double scale = mg / sumPos;
       for (int i = 0; i < n; i++) {

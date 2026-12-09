@@ -41,15 +41,9 @@ final class CameraBiasLearner {
   }
 
   private Slot[] slots;
-  private final double[] biasH3 = new double[9];
-  private final double[] biasRB = new double[9];
-  private final double[] biasSB = new double[9];
-  private final double[] biasSBInv = new double[9];
-  private final double[] biasKB = new double[9];
-  private final double[] scratch1 = new double[9];
-  private final double[] scratch2 = new double[9];
-  private final double[] scratch3 = new double[9];
+  private final PoseFilterMath.BiasScratch scratch = new PoseFilterMath.BiasScratch();
   private final double[] scratchBiasVec = new double[3];
+  private final double[] scratchRawRes = new double[3];
 
   /**
    * Constructs the camera bias learner with preallocated slots initialized to the prior covariance.
@@ -162,36 +156,24 @@ final class CameraBiasLearner {
     scratchBiasVec[0] = slot.bx;
     scratchBiasVec[1] = slot.by;
     scratchBiasVec[2] = slot.byaw;
-    double rawYawErr =
+    scratchRawRes[0] = rawMeas.getX() - snap.x;
+    scratchRawRes[1] = rawMeas.getY() - snap.y;
+    scratchRawRes[2] =
         hasClean3dHeading
             ? MathUtil.angleModulus(rawMeas.getRotation().getRadians() - snap.thetaRad)
             : 0.0;
     PoseFilterMath.updateCameraBiasState(
         scratchBiasVec,
         slot.P,
-        rawMeas.getX() - snap.x,
-        rawMeas.getY() - snap.y,
-        rawYawErr,
+        scratchRawRes,
         hasClean3dHeading,
-        hb[0],
-        hb[1],
-        hb[2],
-        hb[3],
-        hb[4],
-        hb[5],
+        hb,
         measR,
         snap.P,
         cfg.cameraOffsetLearningGain,
         cfg.cameraMaxOffsetMeters,
         cfg.cameraMaxYawOffsetRadians,
-        biasH3,
-        biasRB,
-        biasSB,
-        biasSBInv,
-        biasKB,
-        scratch1,
-        scratch2,
-        scratch3);
+        scratch);
     slot.bx = scratchBiasVec[0];
     slot.by = scratchBiasVec[1];
     slot.byaw = scratchBiasVec[2];

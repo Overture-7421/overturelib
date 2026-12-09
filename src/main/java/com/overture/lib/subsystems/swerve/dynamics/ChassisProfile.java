@@ -305,7 +305,7 @@ public final class ChassisProfile {
     double sum = 0.0;
     for (int i = 0; i < 4; i++) {
       Translation2d loc = moduleLocations[i];
-      sum += Math.hypot(loc.getX(), loc.getY());
+      sum += TractionMath.norm(loc.getX(), loc.getY());
     }
     return sum * 0.25;
   }
