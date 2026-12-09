@@ -5,14 +5,7 @@
 package com.overture.lib.subsystems.swerve;
 
 import com.ctre.phoenix6.CANBus;
-import com.ctre.phoenix6.configs.CurrentLimitsConfigs;
-import com.ctre.phoenix6.configs.MotorOutputConfigs;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
-import com.ctre.phoenix6.configs.TorqueCurrentConfigs;
-import com.ctre.phoenix6.configs.VoltageConfigs;
-import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
-import com.ctre.phoenix6.signals.NeutralModeValue;
-import com.ctre.phoenix6.signals.StaticFeedforwardSignValue;
 import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.sensors.CanCoderConfig;
 import com.overture.lib.sensors.OverPigeon;
@@ -51,7 +44,8 @@ public final class SwerveChassisConfig {
     private final TalonFXConfiguration turnMotorConfig;
     private final CanCoderConfig encoderConfig;
 
-    private ResolvedModuleConfig(
+    /** Constructs an immutable resolved configuration for one swerve corner. */
+    ResolvedModuleConfig(
         String moduleName,
         CANBus canBus,
         int driveMotorId,
@@ -308,10 +302,18 @@ public final class SwerveChassisConfig {
     double motorROhms = this.profile.driveMotorResistanceOhms();
     double slot1Kp = Math.clamp(0.45 * derivedKV / motorROhms, 12.0, 18.0);
 
-    this.frontLeft = resolveModule(b, b.frontLeftWiring, derivedKV, derivedTurnKV, slot1Kp);
-    this.frontRight = resolveModule(b, b.frontRightWiring, derivedKV, derivedTurnKV, slot1Kp);
-    this.backLeft = resolveModule(b, b.backLeftWiring, derivedKV, derivedTurnKV, slot1Kp);
-    this.backRight = resolveModule(b, b.backRightWiring, derivedKV, derivedTurnKV, slot1Kp);
+    this.frontLeft =
+        ModuleConfigResolver.resolve(
+            b, this.profile, this.canBus, b.frontLeftWiring, derivedKV, derivedTurnKV, slot1Kp);
+    this.frontRight =
+        ModuleConfigResolver.resolve(
+            b, this.profile, this.canBus, b.frontRightWiring, derivedKV, derivedTurnKV, slot1Kp);
+    this.backLeft =
+        ModuleConfigResolver.resolve(
+            b, this.profile, this.canBus, b.backLeftWiring, derivedKV, derivedTurnKV, slot1Kp);
+    this.backRight =
+        ModuleConfigResolver.resolve(
+            b, this.profile, this.canBus, b.backRightWiring, derivedKV, derivedTurnKV, slot1Kp);
 
     this.brakeDragKSAmps = this.frontLeft.driveMotorConfigInternal().Slot1.kS;
     this.brakeDragKVAmpsPerWheelRps = this.frontLeft.driveMotorConfigInternal().Slot1.kV;
@@ -336,112 +338,6 @@ public final class SwerveChassisConfig {
     return new ResolvedModuleConfig[] {frontLeft, frontRight, backLeft, backRight};
   }
 
-  private ResolvedModuleConfig resolveModule(
-      Builder b, ModuleWiring wiring, double derivedKV, double derivedTurnKV, double slot1Kp) {
-    if (wiring == null) {
-      throw new NullPointerException("All four swerve modules must be configured via modules(...)");
-    }
-
-    double statorLimit = this.profile.statorCurrentLimitAmps();
-    double supplyLimit = this.profile.supplyCurrentLimitAmps();
-    double wheelDiameter = this.profile.wheelRadiusMeters() * 2.0;
-    double driveRatio = this.profile.driveGearRatio();
-    double turnRatio = this.profile.turnGearRatio();
-
-    TalonFXConfiguration driveCfg =
-        new TalonFXConfiguration()
-            .withCurrentLimits(
-                new CurrentLimitsConfigs()
-                    .withStatorCurrentLimitEnable(true)
-                    .withStatorCurrentLimit(statorLimit)
-                    .withSupplyCurrentLimitEnable(true)
-                    .withSupplyCurrentLimit(supplyLimit)
-                    .withSupplyCurrentLowerLimit(b.supplyCurrentLowerLimitAmps)
-                    .withSupplyCurrentLowerTime(0.5))
-            .withTorqueCurrent(
-                new TorqueCurrentConfigs()
-                    .withPeakForwardTorqueCurrent(statorLimit)
-                    .withPeakReverseTorqueCurrent(-statorLimit)
-                    .withTorqueNeutralDeadband(1.0))
-            .withVoltage(
-                new VoltageConfigs().withPeakForwardVoltage(12.0).withPeakReverseVoltage(-12.0))
-            .withMotorOutput(
-                new MotorOutputConfigs()
-                    .withInverted(wiring.driveInverted())
-                    .withNeutralMode(NeutralModeValue.Brake));
-    driveCfg.Feedback.withSensorToMechanismRatio(driveRatio);
-    driveCfg.Slot0.withKV(derivedKV).withKS(0.2).withKP(0.5);
-    driveCfg
-        .Slot1
-        .withKP(slot1Kp)
-        .withKV(0.35)
-        .withKS(1.5)
-        .withStaticFeedforwardSign(StaticFeedforwardSignValue.UseVelocitySign);
-
-    CanCoderConfig encoderCfg = new CanCoderConfig();
-    encoderCfg.CanCoderId = wiring.canCoderId();
-    encoderCfg.Offset = wiring.encoderOffsetRotations();
-
-    TalonFXConfiguration turnCfg =
-        new TalonFXConfiguration()
-            .withCurrentLimits(
-                new CurrentLimitsConfigs()
-                    .withStatorCurrentLimitEnable(true)
-                    .withStatorCurrentLimit(80.0)
-                    .withSupplyCurrentLimitEnable(true)
-                    .withSupplyCurrentLimit(b.turnSupplyCurrentLimitAmps)
-                    .withSupplyCurrentLowerLimit(40.0)
-                    .withSupplyCurrentLowerTime(0.2))
-            .withVoltage(
-                new VoltageConfigs().withPeakForwardVoltage(12.0).withPeakReverseVoltage(-12.0))
-            .withMotorOutput(
-                new MotorOutputConfigs()
-                    .withInverted(wiring.turnInverted())
-                    .withNeutralMode(NeutralModeValue.Coast));
-    turnCfg.ClosedLoopGeneral.withContinuousWrap(true);
-    turnCfg
-        .Feedback
-        .withFeedbackRemoteSensorID(encoderCfg.CanCoderId)
-        .withFeedbackSensorSource(FeedbackSensorSourceValue.FusedCANcoder)
-        .withRotorToSensorRatio(turnRatio);
-    turnCfg.Slot0.withKP(b.turnKP).withKD(b.turnKD).withKS(b.turnKS).withKV(derivedTurnKV);
-
-    if (b.driveMotorCustomizer != null) {
-      b.driveMotorCustomizer.accept(driveCfg);
-    }
-    if (b.turnMotorCustomizer != null) {
-      b.turnMotorCustomizer.accept(turnCfg);
-    }
-    if (b.canCoderCustomizer != null) {
-      b.canCoderCustomizer.accept(encoderCfg);
-    }
-
-    DriveControlMode mode =
-        b.driveControlMode != null
-            ? b.driveControlMode
-            : DriveControlMode.PREFER_TORQUE_CURRENT_FOC;
-    boolean useTorqueCurrent =
-        mode == DriveControlMode.VELOCITY_TORQUE_CURRENT_FOC
-            || (mode == DriveControlMode.PREFER_TORQUE_CURRENT_FOC && b.useFOCDrive);
-
-    return new ResolvedModuleConfig(
-        wiring.name(),
-        this.canBus,
-        wiring.driveMotorId(),
-        wiring.turnMotorId(),
-        wheelDiameter,
-        driveRatio,
-        turnRatio,
-        b.useFOCDrive,
-        b.useFOCTurn,
-        mode,
-        useTorqueCurrent,
-        b.turnDeadbandDegrees,
-        driveCfg,
-        turnCfg,
-        encoderCfg);
-  }
-
   /**
    * Starts a fluent builder for {@link SwerveChassisConfig}. Call this inside your robot's {@code
    * Chassis} constructor to describe your drivetrain from CAD facts and per-corner {@link
@@ -462,33 +358,33 @@ public final class SwerveChassisConfig {
     /** Creates a new builder initialized with sensible swerve defaults. */
     public Builder() {}
 
-    private CANBus canBus;
-    private String canBusName;
-    private OverPigeon pigeon;
-    private int pigeonId = -1;
-    private ModuleWiring frontLeftWiring;
-    private ModuleWiring frontRightWiring;
-    private ModuleWiring backLeftWiring;
-    private ModuleWiring backRightWiring;
-    private DriveControlMode driveControlMode;
-    private boolean useFOCDrive = true;
-    private boolean useFOCTurn = true;
-    private double supplyCurrentLowerLimitAmps = 40.0;
-    private double turnSupplyCurrentLimitAmps = 40.0;
-    private double turnKP = 75.0;
-    private double turnKD = 0.40;
-    private double turnKS = 0.15;
-    private double turnDeadbandDegrees = 0.5;
-    private Consumer<TalonFXConfiguration> driveMotorCustomizer;
-    private Consumer<TalonFXConfiguration> turnMotorCustomizer;
-    private Consumer<CanCoderConfig> canCoderCustomizer;
-    private final ChassisProfile.Builder profileBuilder = ChassisProfile.builder();
-    private SlipAwarePoseEstimator.Config estimatorConfig = new SlipAwarePoseEstimator.Config();
-    private HeadingController headingController;
-    private SwerveDodge.Config dodgeConfig;
-    private double batteryVoltageFloorV = 9.4;
-    private double minDrivetrainBudgetAmps = 55.0;
-    private double maxDrivetrainBudgetAmps = 115.0;
+    CANBus canBus;
+    String canBusName;
+    OverPigeon pigeon;
+    int pigeonId = -1;
+    ModuleWiring frontLeftWiring;
+    ModuleWiring frontRightWiring;
+    ModuleWiring backLeftWiring;
+    ModuleWiring backRightWiring;
+    DriveControlMode driveControlMode;
+    boolean useFOCDrive = true;
+    boolean useFOCTurn = true;
+    double supplyCurrentLowerLimitAmps = 40.0;
+    double turnSupplyCurrentLimitAmps = 40.0;
+    double turnKP = 75.0;
+    double turnKD = 0.40;
+    double turnKS = 0.15;
+    double turnDeadbandDegrees = 0.5;
+    Consumer<TalonFXConfiguration> driveMotorCustomizer;
+    Consumer<TalonFXConfiguration> turnMotorCustomizer;
+    Consumer<CanCoderConfig> canCoderCustomizer;
+    final ChassisProfile.Builder profileBuilder = ChassisProfile.builder();
+    SlipAwarePoseEstimator.Config estimatorConfig = new SlipAwarePoseEstimator.Config();
+    HeadingController headingController;
+    SwerveDodge.Config dodgeConfig;
+    double batteryVoltageFloorV = 9.4;
+    double minDrivetrainBudgetAmps = 55.0;
+    double maxDrivetrainBudgetAmps = 115.0;
 
     /**
      * Sets the drivetrain CAN bus by name (e.g. {@code "OverCANivore"} or {@code "rio"}). Use this
