@@ -8,7 +8,6 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.DoubleSupplier;
-import org.wpilib.system.Timer;
 import org.wpilib.util.Alert;
 
 /**
@@ -16,13 +15,16 @@ import org.wpilib.util.Alert;
  *
  * <p>Records the elapsed milliseconds of each named stage within a periodic cycle through {@link
  * Logging} and raises a Driver Station warning {@link Alert} whenever total cycle time exceeds a
- * configured overrun threshold (default {@code 20.0 ms}).
+ * configured overrun threshold (default {@code 20.0 ms}). Uses monotonic wall-clock time ({@link
+ * System#nanoTime()}) by default so CPU execution cost is measured accurately both on the RoboRIO
+ * and in lockstep simulation where simulated FPGA time is paused between ticks.
  */
 public final class LoopTimer implements AutoCloseable {
   /** Default overrun threshold matching the standard 50 Hz WPILib robot period, in milliseconds. */
   public static final double kDefaultOverrunThresholdMs = 20.0;
 
   private static final double kSecondsToMillis = 1000.0;
+  private static final double kNanosToSeconds = 1e-9;
 
   private final String logPrefix;
   private final String totalPath;
@@ -44,7 +46,7 @@ public final class LoopTimer implements AutoCloseable {
    * @param logPrefix telemetry path prefix (for example {@code "/Swerve/LoopTime"})
    */
   public LoopTimer(String logPrefix) {
-    this(logPrefix, kDefaultOverrunThresholdMs, Timer::getTimestamp);
+    this(logPrefix, kDefaultOverrunThresholdMs, LoopTimer::monotonicWallSeconds);
   }
 
   /**
@@ -56,7 +58,7 @@ public final class LoopTimer implements AutoCloseable {
    * @param overrunThresholdMs total cycle duration above which the overrun alert activates, in ms
    */
   public LoopTimer(String logPrefix, double overrunThresholdMs) {
-    this(logPrefix, overrunThresholdMs, Timer::getTimestamp);
+    this(logPrefix, overrunThresholdMs, LoopTimer::monotonicWallSeconds);
   }
 
   /**
@@ -171,5 +173,10 @@ public final class LoopTimer implements AutoCloseable {
   /** Looks up or caches the full telemetry path for {@code stageName}. */
   private String pathFor(String stageName) {
     return stagePaths.computeIfAbsent(stageName, name -> logPrefix + "/" + name);
+  }
+
+  /** Returns the JVM monotonic wall clock in seconds for measuring CPU execution time. */
+  private static double monotonicWallSeconds() {
+    return System.nanoTime() * kNanosToSeconds;
   }
 }
