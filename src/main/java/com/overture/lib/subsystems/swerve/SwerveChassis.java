@@ -674,6 +674,32 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   }
 
   /**
+   * Returns a non-requiring command that latches and holds the robot's field heading whenever the
+   * driver releases {@code rotationInput} and yaw rate settles below 10 deg/s for 0.25 s. Schedule
+   * alongside teleop driving to resist defender pushes without interfering with manual turning or
+   * {@link #aimAt} overrides.
+   *
+   * @param rotationInput supplier returning the driver's rotation stick or omega input
+   * @return non-requiring maintain-heading assist command
+   */
+  public MaintainHeadingCommand maintainHeading(DoubleSupplier rotationInput) {
+    return new MaintainHeadingCommand(this, rotationInput);
+  }
+
+  /**
+   * Returns a non-requiring maintain-heading assist command with custom deadband and settle-time
+   * thresholds. Use this when tuning how quickly heading hold engages after manual turns.
+   *
+   * @param rotationInput supplier returning the driver's rotation stick or omega input
+   * @param config deadband and settle-time configuration
+   * @return non-requiring maintain-heading assist command
+   */
+  public MaintainHeadingCommand maintainHeading(
+      DoubleSupplier rotationInput, HeadingHoldMath.Config config) {
+    return new MaintainHeadingCommand(this, rotationInput, config);
+  }
+
+  /**
    * Returns a non-requiring command that locks chassis heading to {@code targetHeading} using the
    * physics-derived {@link HeadingController} while leaving driver translation active. Bind with
    * {@code whileTrue(...)} to snap to a field angle (such as a feeder station, intake wall, or
