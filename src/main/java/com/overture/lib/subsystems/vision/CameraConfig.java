@@ -183,6 +183,8 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     private Integer yawCorrectionMinTags;
     private Integer yawCorrectionMinStreak;
     private Double yawCorrectionMaxSpeedMetersPerSecond;
+    private Integer blueAlliancePipeline;
+    private Integer redAlliancePipeline;
 
     /** Constructs a Limelight config with a fixed robot-to-camera transform. */
     private Limelight(String name, Transform3d robotToCamera) {
@@ -204,6 +206,8 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
       this.yawCorrectionMinTags = other.yawCorrectionMinTags;
       this.yawCorrectionMinStreak = other.yawCorrectionMinStreak;
       this.yawCorrectionMaxSpeedMetersPerSecond = other.yawCorrectionMaxSpeedMetersPerSecond;
+      this.blueAlliancePipeline = other.blueAlliancePipeline;
+      this.redAlliancePipeline = other.redAlliancePipeline;
     }
 
     /**
@@ -328,6 +332,43 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     public Limelight withEnabled(boolean enabled) {
       setEnabled(enabled);
       return this;
+    }
+
+    /**
+     * Configures automatic alliance-based Limelight pipeline switching so robot code never has to
+     * call {@code LimelightHelpers.setPipelineIndex(...)} directly. Pass the pipeline index tuned
+     * for Blue alliance tags and the index tuned for Red alliance tags; {@link OverVision} updates
+     * the camera automatically on startup and whenever Driver Station alliance changes.
+     *
+     * @param bluePipelineIndex Limelight pipeline index for Blue alliance ({@code >= 0})
+     * @param redPipelineIndex Limelight pipeline index for Red alliance ({@code >= 0})
+     * @return this configuration for chaining
+     */
+    public Limelight withAlliancePipelines(int bluePipelineIndex, int redPipelineIndex) {
+      if (bluePipelineIndex < 0 || redPipelineIndex < 0) {
+        throw new IllegalArgumentException("Pipeline indices must be >= 0");
+      }
+      this.blueAlliancePipeline = bluePipelineIndex;
+      this.redAlliancePipeline = redPipelineIndex;
+      return this;
+    }
+
+    /**
+     * Returns the configured Blue-alliance pipeline index, or {@code null} if unset.
+     *
+     * @return Blue pipeline index, or {@code null}
+     */
+    public Integer getBlueAlliancePipeline() {
+      return blueAlliancePipeline;
+    }
+
+    /**
+     * Returns the configured Red-alliance pipeline index, or {@code null} if unset.
+     *
+     * @return Red pipeline index, or {@code null}
+     */
+    public Integer getRedAlliancePipeline() {
+      return redAlliancePipeline;
     }
 
     /**

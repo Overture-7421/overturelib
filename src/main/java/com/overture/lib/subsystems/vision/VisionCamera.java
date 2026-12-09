@@ -27,7 +27,40 @@ interface VisionCamera {
       Pose2d estimatedPose,
       ChassisVelocities currentSpeeds,
       DoubleFunction<Optional<Pose2d>> historicalPoseLookup,
-      Transform3d robotToCamera) {}
+      Transform3d robotToCamera,
+      boolean redAlliance) {
+
+    /**
+     * Convenience constructor defaulting {@code redAlliance} to {@code false} for camera unit tests
+     * that do not exercise alliance pipeline switching.
+     *
+     * @param nowSeconds current monotonic timestamp, in seconds
+     * @param robotEnabled {@code true} while robot is enabled
+     * @param throttleWhenDisabled {@code true} when disabled thermal throttling is active
+     * @param estimatedPose current estimated robot pose
+     * @param currentSpeeds current robot-relative chassis velocities
+     * @param historicalPoseLookup historical pose lookup by timestamp
+     * @param robotToCamera current 3D transform from robot center to camera lens
+     */
+    Context(
+        double nowSeconds,
+        boolean robotEnabled,
+        boolean throttleWhenDisabled,
+        Pose2d estimatedPose,
+        ChassisVelocities currentSpeeds,
+        DoubleFunction<Optional<Pose2d>> historicalPoseLookup,
+        Transform3d robotToCamera) {
+      this(
+          nowSeconds,
+          robotEnabled,
+          throttleWhenDisabled,
+          estimatedPose,
+          currentSpeeds,
+          historicalPoseLookup,
+          robotToCamera,
+          false);
+    }
+  }
 
   /** Single normalized AprilTag pose observation emitted by a camera adapter. */
   record Observation(

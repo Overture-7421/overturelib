@@ -8,6 +8,7 @@ import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.math.VisionMeasurement;
 import com.overture.lib.subsystems.swerve.SwerveChassis;
 import com.overture.lib.utils.Logging;
+import com.overture.lib.utils.UtilityFunctions;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -45,6 +46,7 @@ import org.wpilib.tunable.Tunables;
  */
 public class OverVision extends SubsystemBase implements ComplexTunable, AutoCloseable {
   private static final Pose3d[] kEmptyPoses3d = new Pose3d[0];
+  private static final double kTargetFreshnessSeconds = 0.25;
 
   /**
    * Shared fallback settings inherited by every camera in {@link OverVision} that does not override
@@ -178,6 +180,8 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
 
     double trustScale;
     boolean enabled;
+    int lastTagCount = 0;
+    double lastObservationTimestampSec = Double.NaN;
 
     /** Creates a runtime slot binding camera index, log paths, trust scale, and adapter. */
     CameraSlot(int cameraId, CameraConfig cfg, Defaults defaults, VisionCamera camera) {
@@ -199,6 +203,7 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
   private final BooleanSupplier robotEnabledSupplier;
   private final BooleanSupplier throttleWhenDisabledSupplier;
   private final DoubleSupplier clockSecondsSupplier;
+  private final BooleanSupplier redAllianceSupplier;
   private final List<CameraSlot> cameraSlots = new ArrayList<>();
   private final Map<String, CameraSlot> slotsByName = new LinkedHashMap<>();
   private final List<PendingMeasurement> pendingMeasurements = new ArrayList<>();
@@ -240,7 +245,8 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
         kDefaultCameraFactory,
         RobotState::isEnabled,
         throttleWhenDisabledEntry::get,
-        Timer::getTimestamp);
+        Timer::getTimestamp,
+        UtilityFunctions::isRedAlliance);
   }
 
   /** Package-private constructor injecting chassis bridge, camera factory, and clock for tests. */
@@ -253,6 +259,29 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
       BooleanSupplier robotEnabledSupplier,
       BooleanSupplier throttleWhenDisabledSupplier,
       DoubleSupplier clockSecondsSupplier) {
+    this(
+        tagLayout,
+        chassis,
+        defaults,
+        cameras,
+        cameraFactory,
+        robotEnabledSupplier,
+        throttleWhenDisabledSupplier,
+        clockSecondsSupplier,
+        () -> false);
+  }
+
+  /** Package-private full constructor injecting alliance state as well for unit tests. */
+  OverVision(
+      Field tagLayout,
+      ChassisBridge chassis,
+      Defaults defaults,
+      List<CameraConfig> cameras,
+      CameraFactory cameraFactory,
+      BooleanSupplier robotEnabledSupplier,
+      BooleanSupplier throttleWhenDisabledSupplier,
+      DoubleSupplier clockSecondsSupplier,
+      BooleanSupplier redAllianceSupplier) {
     Objects.requireNonNull(tagLayout, "tagLayout");
     this.chassis = Objects.requireNonNull(chassis, "chassis");
     Defaults safeDefaults = new Defaults(Objects.requireNonNull(defaults, "defaults"));
@@ -264,7 +293,19 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
         Objects.requireNonNull(throttleWhenDisabledSupplier, "throttleWhenDisabledSupplier");
     this.clockSecondsSupplier =
         Objects.requireNonNull(clockSecondsSupplier, "clockSecondsSupplier");
+    this.redAllianceSupplier = Objects.requireNonNull(redAllianceSupplier, "redAllianceSupplier");
 
+    registerCameras(tagLayout, safeDefaults, cameras, cameraFactory);
+    TunableRegistry.remove("/Vision");
+    Tunables.publish("/Vision", this);
+  }
+
+  /** Validates unique camera names, snapshots configs, and builds runtime {@link CameraSlot}s. */
+  private void registerCameras(
+      Field tagLayout,
+      Defaults safeDefaults,
+      List<CameraConfig> cameras,
+      CameraFactory cameraFactory) {
     Set<String> seenNames = new HashSet<>();
     for (int i = 0; i < cameras.size(); i++) {
       CameraConfig rawCfg = Objects.requireNonNull(cameras.get(i), "cameras[" + i + "]");
@@ -272,20 +313,15 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
       if (!seenNames.add(cfg.getName())) {
         throw new IllegalArgumentException("Duplicate camera name in OverVision: " + cfg.getName());
       }
-
       Transform3d initialTransform =
           Objects.requireNonNull(
               cfg.getRobotToCameraSupplier().get(),
               "robotToCameraSupplier returned null for camera " + cfg.getName());
       VisionCamera camera = cameraFactory.create(cfg, safeDefaults, tagLayout, initialTransform);
       CameraSlot slot = new CameraSlot(i, cfg, safeDefaults, camera);
-
       cameraSlots.add(slot);
       slotsByName.put(slot.name, slot);
     }
-
-    TunableRegistry.remove("/Vision");
-    Tunables.publish("/Vision", this);
   }
 
   /** Adapts a {@link SwerveChassis} to the narrow {@link ChassisBridge} seam. */
@@ -428,6 +464,78 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
   }
 
   /**
+   * Returns {@code true} when vision is enabled and at least one enabled camera currently sees a
+   * fresh AprilTag target (within {@value #kTargetFreshnessSeconds} s). Use this for LED target
+   * lock indicators or robot readiness checks without calling {@code LimelightHelpers}.
+   *
+   * @return {@code true} if any enabled camera has a fresh AprilTag target
+   */
+  public boolean hasAnyTarget() {
+    if (!systemEnabled) {
+      return false;
+    }
+    double now = clockSecondsSupplier.getAsDouble();
+    for (int i = 0; i < cameraSlots.size(); i++) {
+      if (isSlotTargetFresh(cameraSlots.get(i), now)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Returns {@code true} when the named camera is enabled and has a fresh AprilTag target. Use this
+   * when checking visibility on a specific scoring or intake camera.
+   *
+   * @param cameraName name given to the camera's {@link CameraConfig}
+   * @return {@code true} if that camera currently has a fresh target
+   * @throws IllegalArgumentException if {@code cameraName} does not match any configured camera
+   */
+  public boolean hasTarget(String cameraName) {
+    return systemEnabled
+        && isSlotTargetFresh(requireCamera(cameraName), clockSecondsSupplier.getAsDouble());
+  }
+
+  /**
+   * Returns the number of visible AprilTags most recently observed by {@code cameraName}, or {@code
+   * 0} if disabled, unseen, or stale beyond {@value #kTargetFreshnessSeconds} s.
+   *
+   * @param cameraName name given to the camera's {@link CameraConfig}
+   * @return visible AprilTag count
+   * @throws IllegalArgumentException if {@code cameraName} does not match any configured camera
+   */
+  public int getCameraTagCount(String cameraName) {
+    CameraSlot slot = requireCamera(cameraName);
+    return (systemEnabled && isSlotTargetFresh(slot, clockSecondsSupplier.getAsDouble()))
+        ? slot.lastTagCount
+        : 0;
+  }
+
+  /**
+   * Returns the elapsed time in seconds since {@code cameraName} last produced a valid AprilTag
+   * observation, or {@link Double#POSITIVE_INFINITY} if it has never observed a tag.
+   *
+   * @param cameraName name given to the camera's {@link CameraConfig}
+   * @return age of the latest observation in seconds, or {@code POSITIVE_INFINITY}
+   * @throws IllegalArgumentException if {@code cameraName} does not match any configured camera
+   */
+  public double getCameraObservationAgeSeconds(String cameraName) {
+    CameraSlot slot = requireCamera(cameraName);
+    if (!Double.isFinite(slot.lastObservationTimestampSec)) {
+      return Double.POSITIVE_INFINITY;
+    }
+    return Math.max(0.0, clockSecondsSupplier.getAsDouble() - slot.lastObservationTimestampSec);
+  }
+
+  /** Returns whether {@code slot} is enabled and saw at least one tag within freshness window. */
+  private static boolean isSlotTargetFresh(CameraSlot slot, double now) {
+    return slot.enabled
+        && slot.lastTagCount > 0
+        && Double.isFinite(slot.lastObservationTimestampSec)
+        && (now - slot.lastObservationTimestampSec) <= kTargetFreshnessSeconds;
+  }
+
+  /**
    * Looks up a registered {@link CameraSlot} by name or throws {@link IllegalArgumentException}.
    */
   private CameraSlot requireCamera(String cameraName) {
@@ -447,21 +555,24 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
   @Override
   public void periodic() {
     if (!systemEnabled) {
+      Logging.logBoolean("/Vision/HasAnyTarget", false, Logging.Destination.BOTH);
       return;
     }
 
     double now = clockSecondsSupplier.getAsDouble();
     boolean robotEnabled = robotEnabledSupplier.getAsBoolean();
     boolean throttleDisabled = !robotEnabled && throttleWhenDisabledSupplier.getAsBoolean();
+    boolean redAlliance = redAllianceSupplier.getAsBoolean();
 
     pendingMeasurements.clear();
 
     for (int i = 0; i < cameraSlots.size(); i++) {
       CameraSlot slot = cameraSlots.get(i);
       if (!slot.enabled) {
+        slot.lastTagCount = 0;
         continue;
       }
-      pollCamera(slot, now, robotEnabled, throttleDisabled);
+      pollCamera(slot, now, robotEnabled, throttleDisabled, redAlliance);
     }
 
     if (pendingMeasurements.size() > 1) {
@@ -475,11 +586,16 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
       double latency = Math.max(0.0, now - meas.timestampSeconds());
       Logging.logPose(pending.poseLogPath(), meas.pose(), latency, Logging.Destination.BOTH);
     }
+    Logging.logBoolean("/Vision/HasAnyTarget", hasAnyTarget(), Logging.Destination.BOTH);
   }
 
   /** Polls one enabled camera, applies any yaw watchdog snap, and queues pose observations. */
   private void pollCamera(
-      CameraSlot slot, double now, boolean robotEnabled, boolean throttleDisabled) {
+      CameraSlot slot,
+      double now,
+      boolean robotEnabled,
+      boolean throttleDisabled,
+      boolean redAlliance) {
     Transform3d robotToCamera =
         Objects.requireNonNull(
             slot.robotToCameraSupplier.get(),
@@ -492,7 +608,8 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
             chassis.getEstimatedPose(),
             chassis.getCurrentSpeeds(),
             chassis::getEstimatedPoseAt,
-            robotToCamera);
+            robotToCamera,
+            redAlliance);
     VisionCamera.PollResult result = slot.camera.poll(ctx);
 
     if (result.headingCorrection().isPresent()) {
@@ -502,16 +619,22 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
       return;
     }
     if (result.clearTargetPoses()) {
+      slot.lastTagCount = 0;
       Logging.logPoses(slot.targetPosesLogPath, kEmptyPoses3d, Logging.Destination.BOTH);
     }
-    enqueueObservations(slot, toPlanarTransform(robotToCamera), result.observations());
+    enqueueObservations(slot, now, toPlanarTransform(robotToCamera), result.observations());
   }
 
   /** Logs visible target poses and queues normalized {@link VisionMeasurement}s for fusion. */
   private void enqueueObservations(
-      CameraSlot slot, Transform2d planarTransform, List<VisionCamera.Observation> observations) {
+      CameraSlot slot,
+      double now,
+      Transform2d planarTransform,
+      List<VisionCamera.Observation> observations) {
+    int maxTags = 0;
     for (int i = 0; i < observations.size(); i++) {
       VisionCamera.Observation obs = observations.get(i);
+      maxTags = Math.max(maxTags, obs.tagCount());
       Logging.logPoses(slot.targetPosesLogPath, obs.targetPoses(), Logging.Destination.BOTH);
       VisionMeasurement meas =
           new VisionMeasurement(
@@ -527,6 +650,10 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
               obs.yawLatencySeconds(),
               slot.trustScale);
       pendingMeasurements.add(new PendingMeasurement(meas, slot.poseLogPath));
+    }
+    if (maxTags > 0) {
+      slot.lastTagCount = maxTags;
+      slot.lastObservationTimestampSec = now;
     }
   }
 

@@ -57,6 +57,9 @@ final class LimelightVisionCamera implements VisionCamera {
     /** Sets thermal frame throttling (frames skipped between captures). */
     void setThrottle(int throttle);
 
+    /** Sets the active Limelight pipeline index. */
+    default void setPipelineIndex(int pipelineIndex) {}
+
     /** Sends the robot's current field yaw (degrees) for MegaTag2 solves. */
     void setRobotOrientation(double yawDegrees);
 
@@ -73,6 +76,7 @@ final class LimelightVisionCamera implements VisionCamera {
   private final double yawLatencySeconds;
   private final double imuAssistAlpha;
   private final WatchdogConfig watchdogConfig;
+  private final AlliancePipelineSelector pipelineSelector;
 
   private Transform3d lastPushedTransform;
   private boolean lastRobotEnabled;
@@ -103,6 +107,7 @@ final class LimelightVisionCamera implements VisionCamera {
         yawLatency,
         imuAlpha,
         resolveWatchdogConfig(cfg, defaults),
+        new AlliancePipelineSelector(cfg.getBlueAlliancePipeline(), cfg.getRedAlliancePipeline()),
         initialRobotToCamera,
         false,
         source);
@@ -133,7 +138,7 @@ final class LimelightVisionCamera implements VisionCamera {
   }
 
   /**
-   * Constructs a Limelight vision camera adapter and pushes its initial mount pose and IMU mode.
+   * Constructs a Limelight vision camera adapter without alliance pipeline switching (for tests).
    */
   LimelightVisionCamera(
       String cameraName,
@@ -145,6 +150,33 @@ final class LimelightVisionCamera implements VisionCamera {
       Transform3d initialRobotToCamera,
       boolean initialRobotEnabled,
       Source source) {
+    this(
+        cameraName,
+        tagLayout,
+        mode,
+        yawLatencySeconds,
+        imuAssistAlpha,
+        watchdogConfig,
+        new AlliancePipelineSelector(null, null),
+        initialRobotToCamera,
+        initialRobotEnabled,
+        source);
+  }
+
+  /**
+   * Constructs a Limelight vision camera adapter and pushes its initial mount pose and IMU mode.
+   */
+  LimelightVisionCamera(
+      String cameraName,
+      Field tagLayout,
+      LimelightMode mode,
+      double yawLatencySeconds,
+      double imuAssistAlpha,
+      WatchdogConfig watchdogConfig,
+      AlliancePipelineSelector pipelineSelector,
+      Transform3d initialRobotToCamera,
+      boolean initialRobotEnabled,
+      Source source) {
     this.tagLayout = Objects.requireNonNull(tagLayout, "tagLayout");
     this.source =
         source != null ? source : new HardwareLimelightSource(Objects.requireNonNull(cameraName));
@@ -152,6 +184,7 @@ final class LimelightVisionCamera implements VisionCamera {
     this.yawLatencySeconds = yawLatencySeconds;
     this.imuAssistAlpha = imuAssistAlpha;
     this.watchdogConfig = Objects.requireNonNull(watchdogConfig, "watchdogConfig");
+    this.pipelineSelector = Objects.requireNonNull(pipelineSelector, "pipelineSelector");
     this.lastRobotEnabled = initialRobotEnabled;
 
     pushCameraPose(Objects.requireNonNull(initialRobotToCamera, "initialRobotToCamera"));
@@ -208,6 +241,7 @@ final class LimelightVisionCamera implements VisionCamera {
       source.setThrottle(wantedThrottle);
       lastThrottle = wantedThrottle;
     }
+    pipelineSelector.nextPipelineToApply(ctx.redAlliance()).ifPresent(source::setPipelineIndex);
   }
 
   /**
@@ -361,6 +395,11 @@ final class LimelightVisionCamera implements VisionCamera {
     @Override
     public void setThrottle(int throttle) {
       LimelightHelpers.SetThrottle(cameraName, throttle);
+    }
+
+    @Override
+    public void setPipelineIndex(int pipelineIndex) {
+      LimelightHelpers.setPipelineIndex(cameraName, pipelineIndex);
     }
 
     @Override
