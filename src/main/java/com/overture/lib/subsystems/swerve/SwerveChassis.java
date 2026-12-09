@@ -4,25 +4,12 @@
 
 package com.overture.lib.subsystems.swerve;
 
-import static org.wpilib.units.Units.Meters;
-import static org.wpilib.units.Units.MetersPerSecond;
-import static org.wpilib.units.Units.Volts;
-
 import com.overture.lib.gamepads.OverXboxController;
 import com.overture.lib.math.ChassisAccels;
 import com.overture.lib.math.SlipAwarePoseEstimator;
-import com.overture.lib.math.TargetingWhileMoving;
 import com.overture.lib.math.VisionMeasurement;
 import com.overture.lib.robots.OvertureLoop;
-import com.overture.lib.robots.RobotConstants;
 import com.overture.lib.subsystems.swerve.dynamics.ChassisProfile;
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics;
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.StepResult;
-import com.overture.lib.utils.Logging;
-import com.overture.lib.utils.UtilityFunctions;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BooleanSupplier;
@@ -30,7 +17,6 @@ import java.util.function.DoubleConsumer;
 import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
 import org.wpilib.command2.Command;
-import org.wpilib.command2.Commands;
 import org.wpilib.command2.SubsystemBase;
 import org.wpilib.command2.sysid.SysIdRoutine;
 import org.wpilib.driverstation.RobotState;
@@ -38,15 +24,7 @@ import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
-import org.wpilib.math.kinematics.SwerveDriveKinematics;
-import org.wpilib.math.kinematics.SwerveModuleVelocity;
-import org.wpilib.preferences.Preferences;
 import org.wpilib.system.Timer;
-import org.wpilib.tunable.ComplexTunable;
-import org.wpilib.tunable.TunableConfig;
-import org.wpilib.tunable.TunableOption;
-import org.wpilib.tunable.TunableTable;
-import org.wpilib.tunable.Tunables;
 
 /**
  * Traction-, COM-, and battery-aware swerve drivetrain.
@@ -56,66 +34,31 @@ import org.wpilib.tunable.Tunables;
  *
  * <ol>
  *   <li>Refresh all module and IMU sensors in a single batched CAN call per bus.
- *   <li>Update {@link SlipAwarePoseEstimator} and feed sensors into {@link DrivetrainDynamics}.
+ *   <li>Update {@link SlipAwarePoseEstimator} and feed sensors into {@link
+ *       com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics}.
  *   <li>Resolve this loop's desired speeds and self-expiring {@link SpeedModifier}s.
- *   <li>Step {@link DrivetrainDynamics} and send the resolved commands across {@link DrivetrainIO}.
- *   <li>Publish telemetry through {@link Logging} and update connection alerts, then clear intents.
+ *   <li>Step dynamics and send the resolved commands across {@link DrivetrainIO}.
+ *   <li>Publish telemetry through {@link com.overture.lib.utils.Logging} and update connection
+ *       alerts, then clear intents.
  * </ol>
  */
 public class SwerveChassis extends SubsystemBase implements AutoCloseable {
-  private static final Translation2d kOrigin = new Translation2d();
   private static final double kFieldSkewLeadSeconds = 0.015;
+  private static final double kAimMinSpeedMps = 0.12;
   private static final double kAimRangeFloorMeters = 0.50;
-  private static final String kPersistedGripKey = "OvertureLib/Swerve/EstimatedMu";
 
-  private final ChassisProfile profile;
-  private final DrivetrainIO io;
-  private final DoubleSupplier clockSeconds;
-  private final BooleanSupplier enabledSupplier;
-  private final Runnable flushHook = this::flushOutputs;
-  private final DrivetrainIO.Inputs ioInputs = new DrivetrainIO.Inputs();
-  private final SwerveDriveKinematics kinematics;
-  private final SlipAwarePoseEstimator odometry;
-  private final DrivetrainDynamics dynamics;
+  private final ChassisLoopCoordinator loop;
   private final HeadingController headingController;
   private final SwerveDodge.Config dodgeConfig;
-
-  private final String[] moduleFeedForwardPaths = new String[4];
-  private final String[] moduleAppliedVoltagePaths = new String[4];
-  private final SwerveModuleVelocity[] lastCommandedStates = {
-    new SwerveModuleVelocity(),
-    new SwerveModuleVelocity(),
-    new SwerveModuleVelocity(),
-    new SwerveModuleVelocity()
-  };
-
-  private Pose2d latestPose = new Pose2d();
-  private ChassisVelocities currentSpeeds = new ChassisVelocities();
-  private ChassisVelocities lastSpeeds = new ChassisVelocities();
-  private ChassisAccels currentAccels = new ChassisAccels();
-
-  private ChassisVelocities pendingSpeeds = new ChassisVelocities();
-  private boolean pendingXMode = false;
-  private Translation2d pendingCenterOfRotation = kOrigin;
-  private Translation2d activeCenterOfRotation = kOrigin;
-  private final List<SpeedModifier> pendingModifiers = new ArrayList<>(4);
-
-  private boolean acceptingVisionMeasurements = true;
-  private boolean characterizing = false;
-  private ChassisState latestChassisState = null;
-  private boolean outputsFlushed = true;
-  private double lastPeriodicTimestamp;
-  private double lastAlertTimestamp = 0.0;
-  private boolean wasEnabled = false;
-
+  private final Runnable flushHook = this::flushOutputs;
   private final SysIdRoutine sysIdRoutine;
 
   /**
    * Constructs a {@code SwerveChassis} wired to real Phoenix 6 hardware via {@link
    * PhoenixDrivetrainIO}, initializes {@link SlipAwarePoseEstimator} and {@link
-   * DrivetrainDynamics}, publishes dashboard tunables, and registers its same-tick flush hook with
-   * {@link OvertureLoop}. Call {@code super(config)} from your robot's {@code Chassis} subclass
-   * constructor.
+   * com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics}, publishes dashboard tunables,
+   * and registers its same-tick flush hook with {@link OvertureLoop}. Call {@code super(config)}
+   * from your robot's {@code Chassis} subclass constructor.
    *
    * @param config complete declarative drivetrain configuration built via {@link
    *     SwerveChassisConfig#builder()}
@@ -128,100 +71,30 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
         RobotState::isEnabled);
   }
 
+  /**
+   * Package-private constructor injecting hardware I/O, clock, and enabled state for unit tests.
+   *
+   * @param config complete drivetrain configuration
+   * @param io drivetrain hardware seam
+   * @param clockSeconds monotonic clock supplier in seconds
+   * @param enabledSupplier robot-enabled status supplier
+   */
   SwerveChassis(
       SwerveChassisConfig config,
       DrivetrainIO io,
       DoubleSupplier clockSeconds,
       BooleanSupplier enabledSupplier) {
     Objects.requireNonNull(config, "config");
-    this.profile = config.profile;
-    this.io = Objects.requireNonNull(io, "io");
-    this.clockSeconds = Objects.requireNonNull(clockSeconds, "clockSeconds");
-    this.enabledSupplier = Objects.requireNonNull(enabledSupplier, "enabledSupplier");
-    this.lastPeriodicTimestamp = this.clockSeconds.getAsDouble();
     this.headingController = config.headingController;
     this.dodgeConfig = config.dodgeConfig;
-
-    SwerveChassisConfig.ResolvedModuleConfig[] resolvedMods = config.modules();
-    for (int i = 0; i < 4; i++) {
-      String name = resolvedMods[i].moduleName();
-      moduleFeedForwardPaths[i] = "/Swerve/Modules/" + name + "/FeedForward";
-      moduleAppliedVoltagePaths[i] = "/Swerve/Modules/" + name + "/AppliedVoltage";
-    }
-
-    this.sysIdRoutine =
-        new SysIdRoutine(
-            new SysIdRoutine.Config(),
-            new SysIdRoutine.Mechanism(
-                volts -> sysIdVoltage(volts.in(Volts)),
-                log -> {
-                  String[] names = {"frontLeft", "frontRight", "backLeft", "backRight"};
-                  for (int i = 0; i < 4; i++) {
-                    log.motor(names[i])
-                        .voltage(Volts.of(ioInputs.driveVoltagesV[i]))
-                        .linearPosition(Meters.of(ioInputs.modulePositions[i].distance))
-                        .linearVelocity(MetersPerSecond.of(ioInputs.moduleStates[i].velocity));
-                  }
-                },
-                this));
-
-    this.kinematics = new SwerveDriveKinematics(profile.moduleLocations());
-
-    readSensors();
-    Rotation2d initialGyro = Objects.requireNonNullElse(getRotation2d(), Rotation2d.ZERO);
-    this.odometry =
-        new SlipAwarePoseEstimator(
-            kinematics,
-            initialGyro,
-            ioInputs.modulePositions,
-            new Pose2d(),
-            config.estimatorConfig);
-
-    Rotation2d[] initAngles = {
-      ioInputs.moduleStates[0].angle,
-      ioInputs.moduleStates[1].angle,
-      ioInputs.moduleStates[2].angle,
-      ioInputs.moduleStates[3].angle
-    };
-    this.dynamics =
-        new DrivetrainDynamics(
-            profile,
-            kinematics,
-            config.batteryVoltageFloorV,
-            config.minDrivetrainBudgetAmps,
-            config.maxDrivetrainBudgetAmps,
-            config.brakeDragKSAmps,
-            config.brakeDragKVAmpsPerWheelRps,
-            initAngles);
-
-    if (Preferences.containsKey(kPersistedGripKey)) {
-      dynamics.setEstimatedMu(Preferences.getDouble(kPersistedGripKey, profile.defaultCoF()));
-    }
-
-    Tunables.publish("/Swerve/Chassis/PoseEstimator", odometry);
-    Tunables.publish("/Swerve/Chassis/Dodge", dodgeConfig);
-    Tunables.publish(
-        "/Swerve/Chassis/Dynamics",
-        new ComplexTunable() {
-          @Override
-          public String getTunableType() {
-            return "SwerveDynamics";
-          }
-
-          @Override
-          public void publishTunable(TunableTable table) {
-            table.publishBoolean(
-                "ResetGrip",
-                () -> false,
-                v -> {
-                  if (v) {
-                    resetEstimatedGrip();
-                  }
-                },
-                TunableConfig.of(TunableOption.GET_ON_CHANGE));
-          }
-        });
-
+    this.loop =
+        new ChassisLoopCoordinator(
+            config,
+            Objects.requireNonNull(io, "io"),
+            Objects.requireNonNull(clockSeconds, "clockSeconds"),
+            Objects.requireNonNull(enabledSupplier, "enabledSupplier"));
+    this.sysIdRoutine = ChassisCommands.createDriveSysIdRoutine(this, loop.ioInputs);
+    ChassisTelemetry.publishTunables(this, loop.odometry, dodgeConfig);
     OvertureLoop.registerPostFlush(flushHook);
   }
 
@@ -242,7 +115,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return estimated field pose of the robot center (meters, radians)
    */
   public Pose2d getEstimatedPose() {
-    return latestPose;
+    return loop.latestPose;
   }
 
   /**
@@ -256,9 +129,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    */
   public Pose2d getPoseOf(Translation2d pointInRobotMeters) {
     Objects.requireNonNull(pointInRobotMeters, "pointInRobotMeters");
-    return new Pose2d(
-        latestPose.getTranslation().plus(pointInRobotMeters.rotateBy(latestPose.getRotation())),
-        latestPose.getRotation());
+    return ChassisFrameMath.fieldPoseOf(loop.latestPose, pointInRobotMeters);
   }
 
   /**
@@ -271,17 +142,18 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    *     odometry history has been recorded yet
    */
   public Optional<Pose2d> getEstimatedPoseAt(double timestampSeconds) {
-    return odometry.sampleAt(timestampSeconds);
+    return loop.samplePoseAt(timestampSeconds);
   }
 
   /**
    * Returns the latest measured robot-relative chassis velocities computed from wheel encoders and
-   * kinematics. Pass this to path followers, {@link TargetingWhileMoving}, or speed-gated commands.
+   * kinematics. Pass this to path followers, {@link com.overture.lib.math.TargetingWhileMoving}, or
+   * speed-gated commands.
    *
    * @return measured robot-relative velocities (m/s, rad/s)
    */
   public ChassisVelocities getCurrentSpeeds() {
-    return currentSpeeds;
+    return loop.currentSpeeds;
   }
 
   /**
@@ -295,7 +167,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    */
   public ChassisVelocities getSpeedsOf(Translation2d pointInRobotMeters) {
     Objects.requireNonNull(pointInRobotMeters, "pointInRobotMeters");
-    return toPointSpeeds(currentSpeeds, pointInRobotMeters);
+    return toPointSpeeds(loop.currentSpeeds, pointInRobotMeters);
   }
 
   /**
@@ -306,7 +178,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return active center of rotation in robot coordinates (meters)
    */
   public Translation2d getCenterOfRotation() {
-    return activeCenterOfRotation;
+    return loop.activeCenterOfRotation;
   }
 
   /**
@@ -320,12 +192,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    */
   public static ChassisVelocities toChassisCenterSpeeds(
       ChassisVelocities pointSpeeds, Translation2d centerOfRotationMeters) {
-    double px = centerOfRotationMeters.getX();
-    double py = centerOfRotationMeters.getY();
-    return new ChassisVelocities(
-        pointSpeeds.vx + pointSpeeds.omega * py,
-        pointSpeeds.vy - pointSpeeds.omega * px,
-        pointSpeeds.omega);
+    return ChassisFrameMath.toChassisCenterSpeeds(pointSpeeds, centerOfRotationMeters);
   }
 
   /**
@@ -338,27 +205,18 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    */
   public static ChassisVelocities toPointSpeeds(
       ChassisVelocities centerSpeeds, Translation2d pointInRobotMeters) {
-    double px = pointInRobotMeters.getX();
-    double py = pointInRobotMeters.getY();
-    return new ChassisVelocities(
-        centerSpeeds.vx - centerSpeeds.omega * py,
-        centerSpeeds.vy + centerSpeeds.omega * px,
-        centerSpeeds.omega);
+    return ChassisFrameMath.toPointSpeeds(centerSpeeds, pointInRobotMeters);
   }
 
   /**
    * Returns the latest measured robot-relative chassis accelerations differentiated over the actual
    * loop period. Convert with {@link ChassisAccels#fromRobotRelativeAccels} when feeding field
-   * acceleration into {@link TargetingWhileMoving}.
+   * acceleration into {@link com.overture.lib.math.TargetingWhileMoving}.
    *
    * @return measured robot-relative chassis accelerations (m/s^2, rad/s^2)
    */
   public ChassisAccels getCurrentAccels() {
-    return currentAccels;
-  }
-
-  private double getGyroOmegaRadiansPerSecond() {
-    return ioInputs.gyroOmegaRadPerSec;
+    return loop.currentAccels;
   }
 
   /**
@@ -369,7 +227,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return raw gyro yaw angle
    */
   public Rotation2d getRotation2d() {
-    return ioInputs.yaw;
+    return loop.ioInputs.yaw;
   }
 
   /**
@@ -382,12 +240,11 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return skew-compensated robot-relative velocities
    */
   public ChassisVelocities fieldToRobotRelative(ChassisVelocities fieldSpeeds) {
-    double measuredOmega = getGyroOmegaRadiansPerSecond();
-    Rotation2d compensatedHeading =
-        latestPose
-            .getRotation()
-            .plus(Rotation2d.fromRadians(measuredOmega * kFieldSkewLeadSeconds));
-    return fieldSpeeds.toRobotRelative(compensatedHeading);
+    return ChassisFrameMath.fieldToRobotRelative(
+        fieldSpeeds,
+        loop.latestPose.getRotation(),
+        loop.ioInputs.gyroOmegaRadPerSec,
+        kFieldSkewLeadSeconds);
   }
 
   /**
@@ -398,7 +255,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return maximum module linear speed in meters per second
    */
   public double getMaxModuleSpeed() {
-    return profile.maxModuleSpeedMetersPerSec();
+    return loop.profile.maxModuleSpeedMetersPerSec();
   }
 
   /**
@@ -409,7 +266,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return physical drivetrain profile
    */
   public ChassisProfile getProfile() {
-    return profile;
+    return loop.profile;
   }
 
   /**
@@ -420,7 +277,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return {@code true} while a recent collision hold window is active
    */
   public boolean isColliding() {
-    return dynamics.isColliding(clockSeconds.getAsDouble());
+    return loop.dynamics.isColliding(loop.clockSeconds.getAsDouble());
   }
 
   /**
@@ -430,18 +287,17 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return estimated carpet friction coefficient {@code mu}
    */
   public double getEstimatedGripMu() {
-    return dynamics.getEstimatedMu();
+    return loop.dynamics.getEstimatedMu();
   }
 
   /**
    * Resets the online carpet grip estimate back to the profile default and clears the persisted
-   * value in {@link Preferences}. Call this (or toggle {@code /Swerve/Chassis/Dynamics/ResetGrip}
-   * on the dashboard) when swapping to brand-new wheels or moving to a very different floor
-   * surface.
+   * value in {@link org.wpilib.preferences.Preferences}. Call this (or toggle {@code
+   * /Swerve/Chassis/Dynamics/ResetGrip} on the dashboard) when swapping to brand-new wheels or
+   * moving to a very different floor surface.
    */
   public void resetEstimatedGrip() {
-    dynamics.resetEstimatedMu();
-    Preferences.remove(kPersistedGripKey);
+    loop.resetEstimatedGrip();
   }
 
   /**
@@ -451,7 +307,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return estimated battery internal resistance, in ohms
    */
   public double getEstimatedBatteryResistanceOhm() {
-    return dynamics.getEstimatedBatteryResistanceOhm();
+    return loop.dynamics.getEstimatedBatteryResistanceOhm();
   }
 
   /**
@@ -462,7 +318,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return current allowed total drivetrain supply current, in amps
    */
   public double getCurrentDrivetrainBudgetAmps() {
-    return dynamics.getCurrentBudgetA();
+    return loop.dynamics.getCurrentBudgetA();
   }
 
   /**
@@ -473,8 +329,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @param pose known robot pose on the field
    */
   public void resetPose(Pose2d pose) {
-    odometry.resetPosition(getRotation2d(), ioInputs.modulePositions, pose);
-    latestPose = odometry.getEstimatedPosition();
+    loop.resetPose(pose);
   }
 
   /**
@@ -496,8 +351,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    *     {@code 180} faces toward the blue wall)
    */
   public void resetHeading(double angleDegrees) {
-    odometry.resetRotation(Rotation2d.fromDegrees(angleDegrees));
-    latestPose = odometry.getEstimatedPosition();
+    loop.resetHeading(angleDegrees);
   }
 
   /**
@@ -517,7 +371,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return instant command resetting heading for the active alliance
    */
   public Command resetHeadingCommand() {
-    return Commands.runOnce(() -> resetHeading(UtilityFunctions.isRedAlliance() ? 180.0 : 0.0));
+    return ChassisCommands.resetHeadingCommand(this);
   }
 
   /**
@@ -527,7 +381,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @param accepting {@code true} to fuse vision measurements, {@code false} to ignore them
    */
   public void setAcceptingVisionMeasurements(boolean accepting) {
-    this.acceptingVisionMeasurements = accepting;
+    loop.acceptingVisionMeasurements = accepting;
   }
 
   /**
@@ -539,14 +393,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return {@code true} if the measurement passed gating and updated the pose estimate
    */
   public boolean addVisionMeasurement(VisionMeasurement measurement) {
-    if (!acceptingVisionMeasurements) {
-      return false;
-    }
-    boolean fused = odometry.addVisionMeasurement(measurement);
-    if (fused) {
-      latestPose = odometry.getEstimatedPosition();
-    }
-    return fused;
+    return loop.addVisionMeasurement(measurement);
   }
 
   /**
@@ -558,7 +405,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return learned camera offset in robot coordinates
    */
   public SlipAwarePoseEstimator.CameraOffset getLearnedCameraOffset(int cameraId) {
-    return odometry.getLearnedCameraOffset(cameraId);
+    return loop.odometry.getLearnedCameraOffset(cameraId);
   }
 
   /**
@@ -569,7 +416,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @param speeds desired robot-relative velocities (m/s, rad/s)
    */
   public void setTargetSpeeds(ChassisVelocities speeds) {
-    pendingSpeeds = new ChassisVelocities(speeds.vx, speeds.vy, speeds.omega);
+    loop.setTargetSpeeds(speeds);
   }
 
   /**
@@ -578,7 +425,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * against being pushed, or use {@link #holdXMode()} directly.
    */
   public void requestXMode() {
-    pendingXMode = true;
+    loop.requestXMode();
   }
 
   /**
@@ -590,7 +437,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @param modifier per-loop velocity modifier applied before dynamics limiting
    */
   public void addSpeedModifier(SpeedModifier modifier) {
-    pendingModifiers.add(Objects.requireNonNull(modifier, "modifier"));
+    loop.addSpeedModifier(modifier);
   }
 
   /**
@@ -601,8 +448,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @param centerOfRotationMeters pivot point in the robot frame (+X forward, +Y left), in meters
    */
   public void setCenterOfRotation(Translation2d centerOfRotationMeters) {
-    pendingCenterOfRotation =
-        Objects.requireNonNull(centerOfRotationMeters, "centerOfRotationMeters");
+    loop.setCenterOfRotation(centerOfRotationMeters);
   }
 
   /**
@@ -614,8 +460,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return command asserting the pivot point every tick while running
    */
   public Command pivotAround(Translation2d centerOfRotationMeters) {
-    Objects.requireNonNull(centerOfRotationMeters, "centerOfRotationMeters");
-    return Commands.run(() -> setCenterOfRotation(centerOfRotationMeters));
+    return ChassisCommands.pivotAround(this, centerOfRotationMeters);
   }
 
   /**
@@ -628,8 +473,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return command asserting the dynamic pivot point every tick while running
    */
   public Command pivotAround(Supplier<Translation2d> centerOfRotationSupplier) {
-    Objects.requireNonNull(centerOfRotationSupplier, "centerOfRotationSupplier");
-    return Commands.run(() -> setCenterOfRotation(centerOfRotationSupplier.get()));
+    return ChassisCommands.pivotAround(this, centerOfRotationSupplier);
   }
 
   /**
@@ -715,13 +559,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    */
   public Command driveFieldRelative(
       DoubleSupplier vxMps, DoubleSupplier vyMps, DoubleSupplier omegaRadPerSec) {
-    return run(() -> {
-      ChassisVelocities robotRel =
-          fieldToRobotRelative(
-              new ChassisVelocities(
-                  vxMps.getAsDouble(), vyMps.getAsDouble(), omegaRadPerSec.getAsDouble()));
-      setTargetSpeeds(robotRel);
-    });
+    return ChassisCommands.driveFieldRelative(this, vxMps, vyMps, omegaRadPerSec);
   }
 
   /**
@@ -732,7 +570,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return command holding X-mode wheel lock while scheduled
    */
   public Command holdXMode() {
-    return run(this::requestXMode);
+    return ChassisCommands.holdXMode(this);
   }
 
   /**
@@ -751,8 +589,9 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   /**
    * Returns a non-requiring command that locks chassis heading to {@code targetHeading} with an
    * angular-rate feedforward while leaving driver translation active. Use this when tracking a
-   * moving heading setpoint (for example, combining {@link TargetingWhileMoving#getFieldAimRate}
-   * with a virtual target) to eliminate tracking lag.
+   * moving heading setpoint (for example, combining {@link
+   * com.overture.lib.math.TargetingWhileMoving#getFieldAimRate} with a virtual target) to eliminate
+   * tracking lag.
    *
    * @param targetHeading supplier returning the desired field-relative heading
    * @param targetOmegaFeedforwardRadPerSec supplier returning target angular rate feedforward in
@@ -761,14 +600,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    */
   public Command aimAt(
       Supplier<Rotation2d> targetHeading, DoubleSupplier targetOmegaFeedforwardRadPerSec) {
-    return Commands.run(() ->
-        addSpeedModifier((desired, state) ->
-            desired.omega =
-                calculateHeadingOmega(
-                    state,
-                    targetHeading.get(),
-                    targetOmegaFeedforwardRadPerSec.getAsDouble(),
-                    0.0)));
+    return ChassisCommands.aimAt(this, targetHeading, targetOmegaFeedforwardRadPerSec);
   }
 
   /**
@@ -796,12 +628,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return command continuously aiming the selected robot face toward {@code fieldTargetMeters}
    */
   public Command aimAtPoint(Supplier<Translation2d> fieldTargetMeters, Rotation2d robotFaceOffset) {
-    Objects.requireNonNull(fieldTargetMeters, "fieldTargetMeters");
-    Objects.requireNonNull(robotFaceOffset, "robotFaceOffset");
-    return Commands.run(() ->
-        addSpeedModifier((desired, state) ->
-            desired.omega =
-                calculateAimPointOmega(state, fieldTargetMeters.get(), robotFaceOffset)));
+    return ChassisCommands.aimAtPoint(this, fieldTargetMeters, robotFaceOffset);
   }
 
   /**
@@ -813,11 +640,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return command scaling translation speed via a {@link SpeedModifier}
    */
   public Command scaleSpeed(double translationScale) {
-    return Commands.run(() ->
-        addSpeedModifier((desired, state) -> {
-          desired.vx *= translationScale;
-          desired.vy *= translationScale;
-        }));
+    return ChassisCommands.scaleSpeed(this, translationScale);
   }
 
   /**
@@ -851,7 +674,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
       Rotation2d targetHeading,
       double targetOmegaFeedforwardRadPerSec,
       double targetAlphaFeedforwardRadPerSec2) {
-    double gyroOmega = getGyroOmegaRadiansPerSecond();
+    double gyroOmega = loop.ioInputs.gyroOmegaRadPerSec;
     double measuredOmega = Double.isFinite(gyroOmega) ? gyroOmega : state.measuredSpeeds().omega;
     return headingController.calculate(
         state,
@@ -859,7 +682,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
         targetHeading,
         targetOmegaFeedforwardRadPerSec,
         targetAlphaFeedforwardRadPerSec2,
-        dynamics.getEstimatedMu());
+        loop.dynamics.getEstimatedMu());
   }
 
   /**
@@ -875,25 +698,19 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    */
   public double calculateAimPointOmega(
       ChassisState state, Translation2d fieldTargetMeters, Rotation2d robotFaceOffset) {
-    Rotation2d heading = state.pose().getRotation();
-    Translation2d pos = state.pose().getTranslation();
-    Translation2d delta = fieldTargetMeters.minus(pos);
-    if (delta.getX() * delta.getX() + delta.getY() * delta.getY() < 1e-6) {
+    AimMath.AimTarget target =
+        AimMath.computeAimPoint(
+            state.pose(),
+            state.measuredSpeeds(),
+            fieldTargetMeters,
+            robotFaceOffset,
+            kAimMinSpeedMps,
+            kAimRangeFloorMeters);
+    if (!target.valid()) {
       return 0.0;
     }
-    Rotation2d targetHeading = delta.getAngle().orElse(Rotation2d.ZERO).plus(robotFaceOffset);
-
-    ChassisVelocities fieldVel = state.measuredSpeeds().toFieldRelative(heading);
-    if (Math.hypot(fieldVel.vx, fieldVel.vy) < 0.12) {
-      return calculateHeadingOmega(state, targetHeading, 0.0, 0.0);
-    }
-    double omegaFf =
-        TargetingWhileMoving.getFieldAimRate(
-            pos, fieldVel, fieldTargetMeters, kAimRangeFloorMeters);
-    double alphaFf =
-        TargetingWhileMoving.getFieldAimAccel(
-            pos, fieldVel, null, fieldTargetMeters, kAimRangeFloorMeters);
-    return calculateHeadingOmega(state, targetHeading, omegaFf, alphaFf);
+    return calculateHeadingOmega(
+        state, target.targetHeading(), target.omegaFfRadPerSec(), target.alphaFfRadPerSec2());
   }
 
   /**
@@ -905,14 +722,8 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return SysId quasistatic routine command
    */
   public Command sysIdQuasistatic(SysIdRoutine.Direction direction) {
-    return Commands.sequence(
-            Commands.runOnce(() -> {
-              characterizing = true;
-              sysIdVoltage(0.0);
-            }),
-            Commands.waitSeconds(0.5),
-            sysIdRoutine.quasistatic(direction))
-        .finallyDo(() -> characterizing = false);
+    return ChassisCommands.wrapSysIdCommand(
+        this, v -> loop.characterizing = v, sysIdRoutine.quasistatic(direction));
   }
 
   /**
@@ -924,14 +735,8 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return SysId dynamic routine command
    */
   public Command sysIdDynamic(SysIdRoutine.Direction direction) {
-    return Commands.sequence(
-            Commands.runOnce(() -> {
-              characterizing = true;
-              sysIdVoltage(0.0);
-            }),
-            Commands.waitSeconds(0.5),
-            sysIdRoutine.dynamic(direction))
-        .finallyDo(() -> characterizing = false);
+    return ChassisCommands.wrapSysIdCommand(
+        this, v -> loop.characterizing = v, sysIdRoutine.dynamic(direction));
   }
 
   /**
@@ -941,223 +746,28 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @param volts open-loop voltage applied to all four drive motors
    */
   public void sysIdVoltage(double volts) {
-    io.setVoltageDriveStraight(volts);
+    loop.io.setVoltageDriveStraight(volts);
   }
 
   /**
    * Reads batched CAN sensors, updates {@link SlipAwarePoseEstimator} and {@link
-   * DrivetrainDynamics}, and persists the session carpet grip estimate on disable. Called
-   * automatically each tick by the WPILib command scheduler.
+   * com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics}, and persists the session
+   * carpet grip estimate on disable. Called automatically each tick by the WPILib command
+   * scheduler.
    */
   @Override
   public void periodic() {
-    boolean enabled = enabledSupplier.getAsBoolean();
-    if (wasEnabled && !enabled) {
-      double prev =
-          Preferences.containsKey(kPersistedGripKey)
-              ? Preferences.getDouble(kPersistedGripKey, Double.NaN)
-              : Double.NaN;
-      double next = dynamics.finishSessionAndComputePersistedMu(prev);
-      if (Double.isFinite(next)) {
-        Preferences.setDouble(kPersistedGripKey, next);
-      }
-    }
-    wasEnabled = enabled;
-
-    if (!outputsFlushed && latestChassisState != null) {
-      flushOutputs();
-    }
-    readSensors();
-    double dt = measurePeriod();
-    latestChassisState = updateOdometry(dt);
-    outputsFlushed = false;
+    loop.runPeriodic();
   }
 
   /**
-   * Resolves all speeds, {@link SpeedModifier}s, pivot overrides, and {@link DrivetrainDynamics}
-   * constraints, sends commands to hardware, publishes telemetry, and clears per-loop intents.
-   * Invoked automatically at the end of each tick by {@link OvertureLoop#run()}; call manually only
-   * in tests or custom loops not using {@code OvertureLoop}.
+   * Resolves all speeds, {@link SpeedModifier}s, pivot overrides, and {@link
+   * com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics} constraints, sends commands to
+   * hardware, publishes telemetry, and clears per-loop intents. Invoked automatically at the end of
+   * each tick by {@link OvertureLoop#run()}; call manually only in tests or custom loops not using
+   * {@code OvertureLoop}.
    */
   public void flushOutputs() {
-    if (outputsFlushed || latestChassisState == null) {
-      return;
-    }
-    ChassisState state =
-        new ChassisState(
-            latestPose,
-            latestChassisState.measuredSpeeds(),
-            latestChassisState.measuredAccels(),
-            latestChassisState.dtSeconds(),
-            latestChassisState.timestampSeconds());
-    latestChassisState = state;
-
-    if (!characterizing) {
-      ChassisVelocities desired = resolveIntent(state);
-      StepResult step =
-          dynamics.step(
-              desired,
-              currentSpeeds,
-              activeCenterOfRotation,
-              pendingXMode,
-              ioInputs.batteryVoltageV,
-              state.dtSeconds(),
-              state.timestampSeconds());
-      ModuleCommand[] cmds = step.moduleCommands();
-      for (int i = 0; i < 4; i++) {
-        lastCommandedStates[i] = cmds[i].targetState();
-      }
-      io.setModuleCommands(cmds, pendingXMode);
-    }
-
-    publishTelemetryAndAlerts(state.timestampSeconds());
-    clearLoopIntents();
-    outputsFlushed = true;
-  }
-
-  private void readSensors() {
-    io.readInputs(ioInputs);
-  }
-
-  private double measurePeriod() {
-    double now = clockSeconds.getAsDouble();
-    double dt = now - lastPeriodicTimestamp;
-    lastPeriodicTimestamp = now;
-    return (dt > 0.0 && dt < 0.5) ? dt : RobotConstants.kLoopTime;
-  }
-
-  private ChassisState updateOdometry(double dt) {
-    double now = clockSeconds.getAsDouble();
-    Translation2d imuAccel = ioInputs.linearAccelRobot;
-    double ax = imuAccel.getX();
-    double ay = imuAccel.getY();
-
-    odometry.updateWithTime(now, getRotation2d(), ioInputs.modulePositions, ax, ay);
-    latestPose = odometry.getEstimatedPosition();
-    currentSpeeds = kinematics.toChassisVelocities(ioInputs.moduleStates);
-    currentAccels = new ChassisAccels(currentSpeeds, lastSpeeds, dt);
-    lastSpeeds = currentSpeeds;
-
-    dynamics.observeSensors(
-        ioInputs.moduleStates,
-        currentSpeeds,
-        currentAccels,
-        ioInputs.driveStatorCurrentsA,
-        ioInputs.driveSupplyCurrentsA,
-        ioInputs.batteryVoltageV,
-        getGyroOmegaRadiansPerSecond(),
-        imuAccel,
-        dt,
-        now);
-
-    return new ChassisState(latestPose, currentSpeeds, currentAccels, dt, now);
-  }
-
-  private ChassisVelocities resolveIntent(ChassisState state) {
-    ChassisVelocities target =
-        new ChassisVelocities(pendingSpeeds.vx, pendingSpeeds.vy, pendingSpeeds.omega);
-    for (int i = 0; i < pendingModifiers.size(); i++) {
-      pendingModifiers.get(i).apply(target, state);
-    }
-    activeCenterOfRotation = pendingCenterOfRotation;
-    if (activeCenterOfRotation.getNorm() > 1e-6) {
-      target = toChassisCenterSpeeds(target, activeCenterOfRotation);
-    }
-    return target;
-  }
-
-  private void publishTelemetryAndAlerts(double now) {
-    Logging.logPose("/Swerve/Chassis/Pose", latestPose, Logging.Destination.BOTH);
-    Logging.logChassisSpeeds(
-        "/Swerve/Chassis/DesiredSpeeds",
-        dynamics.getCurrentSetpointSpeeds(),
-        Logging.Destination.BOTH);
-    Logging.logChassisSpeeds(
-        "/Swerve/Chassis/CurrentSpeeds", currentSpeeds, Logging.Destination.BOTH);
-
-    Logging.logDouble(
-        "/Swerve/Chassis/Dynamics/EstimatedMu",
-        dynamics.getEstimatedMu(),
-        "",
-        Logging.Destination.BOTH);
-    Logging.logDouble(
-        "/Swerve/Chassis/Dynamics/EstimatedBatteryR",
-        dynamics.getEstimatedBatteryResistanceOhm(),
-        "ohm",
-        Logging.Destination.BOTH);
-    Logging.logDouble(
-        "/Swerve/Chassis/Dynamics/CurrentBudgetA",
-        dynamics.getCurrentBudgetA(),
-        "A",
-        Logging.Destination.BOTH);
-    Logging.logDouble(
-        "/Swerve/Chassis/CenterOfRotation/X",
-        activeCenterOfRotation.getX(),
-        "m",
-        Logging.Destination.BOTH);
-    Logging.logDouble(
-        "/Swerve/Chassis/CenterOfRotation/Y",
-        activeCenterOfRotation.getY(),
-        "m",
-        Logging.Destination.BOTH);
-
-    Logging.logBoolean(
-        "/Swerve/Chassis/PoseEstimator/Slipping", odometry.isSlipping(), Logging.Destination.BOTH);
-    Logging.logDouble(
-        "/Swerve/Chassis/PoseEstimator/SlipMagnitude",
-        odometry.getSlipMagnitudeMetersPerSecondSquared(),
-        "m/s^2",
-        Logging.Destination.LOG_ONLY);
-    Logging.logDouble(
-        "/Swerve/Chassis/PoseEstimator/PositionStdDev",
-        odometry.getPositionStdDevMeters(),
-        "m",
-        Logging.Destination.LOG_ONLY);
-    Logging.logDouble(
-        "/Swerve/Chassis/PoseEstimator/HeadingStdDev",
-        odometry.getHeadingStdDevRadians(),
-        "rad",
-        Logging.Destination.LOG_ONLY);
-    Logging.logDouble(
-        "/Swerve/Chassis/PoseEstimator/AcceptedVisionFrames",
-        odometry.getAcceptedVisionMeasurements(),
-        "",
-        Logging.Destination.LOG_ONLY);
-    Logging.logDouble(
-        "/Swerve/Chassis/PoseEstimator/RejectedVisionFrames",
-        odometry.getRejectedVisionMeasurements(),
-        "",
-        Logging.Destination.LOG_ONLY);
-
-    Logging.logModuleStates(
-        "/Swerve/Modules/States", ioInputs.moduleStates, Logging.Destination.BOTH);
-    Logging.logModuleStates(
-        "/Swerve/Modules/TargetStates", lastCommandedStates, Logging.Destination.BOTH);
-    Logging.logModulePositions(
-        "/Swerve/Modules/Positions", ioInputs.modulePositions, Logging.Destination.LOG_ONLY);
-    for (int i = 0; i < 4; i++) {
-      Logging.logDouble(
-          moduleFeedForwardPaths[i],
-          ioInputs.driveClosedLoopFeedForward[i],
-          ioInputs.usesTorqueCurrentControl[i] ? "A" : "V",
-          Logging.Destination.LOG_ONLY);
-      Logging.logDouble(
-          moduleAppliedVoltagePaths[i],
-          ioInputs.driveVoltagesV[i],
-          "V",
-          Logging.Destination.LOG_ONLY);
-    }
-
-    if (now - lastAlertTimestamp >= 0.25) {
-      lastAlertTimestamp = now;
-      io.updateConnectionAlerts();
-    }
-  }
-
-  private void clearLoopIntents() {
-    pendingSpeeds = new ChassisVelocities();
-    pendingXMode = false;
-    pendingCenterOfRotation = kOrigin;
-    pendingModifiers.clear();
+    loop.flushOutputs();
   }
 }
