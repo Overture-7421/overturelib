@@ -20,6 +20,7 @@ interface SwerveModuleIO {
     double drivePositionRotations;
     double driveVelocityRps;
     double turnAngleRotations;
+    double turnVelocityRps;
     double driveVoltageV;
     double driveFeedForward;
     double driveStatorCurrentA;

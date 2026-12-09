@@ -45,6 +45,7 @@ class SwerveModuleTest {
     double drivePositionRotations;
     double driveVelocityRps;
     double turnAngleRotations;
+    double turnVelocityRps;
     double driveVoltageV;
     double driveFeedForward;
     double driveStatorCurrentA;
@@ -73,6 +74,7 @@ class SwerveModuleTest {
       out.drivePositionRotations = drivePositionRotations;
       out.driveVelocityRps = driveVelocityRps;
       out.turnAngleRotations = turnAngleRotations;
+      out.turnVelocityRps = turnVelocityRps;
       out.driveVoltageV = driveVoltageV;
       out.driveFeedForward = driveFeedForward;
       out.driveStatorCurrentA = driveStatorCurrentA;
@@ -247,5 +249,40 @@ class SwerveModuleTest {
     assertEquals(DriveMode.OPEN_LOOP_VOLTAGE, io.lastDriveMode);
     assertEquals(4.5, io.lastOpenLoopVolts, kEps);
     assertTrue(io.lastDriveFoc);
+  }
+
+  @Test
+  void couplingGearRatioCancelsSteerInducedDrivePositionAndVelocity() {
+    double driveGear = 7.03;
+    double coupleRatio = 3.57142857;
+    SwerveChassisConfig cfg =
+        SwerveChassisConfig.builder()
+            .pigeonId(13)
+            .moduleGeometryMeters(0.56, 0.55)
+            .drivetrain(DCMotor.getKrakenX60Foc(1), driveGear, 26.09, kWheelDiameterM)
+            .couplingGearRatio(coupleRatio)
+            .modules(
+                new ModuleWiring("FL", 1, 2, 3, 0.0),
+                new ModuleWiring("FR", 4, 5, 6, 0.0),
+                new ModuleWiring("BL", 7, 8, 9, 0.0),
+                new ModuleWiring("BR", 10, 11, 12, 0.0))
+            .build();
+    FakeModuleIO io = new FakeModuleIO();
+    SwerveModule module = new SwerveModule(cfg.frontLeft, io);
+
+    // Pure azimuth rotation of 0.5 rot at 2.0 rps with zero actual wheel travel.
+    io.turnAngleRotations = 0.5;
+    io.turnVelocityRps = 2.0;
+    io.drivePositionRotations = 0.5 * coupleRatio / driveGear;
+    io.driveVelocityRps = 2.0 * coupleRatio / driveGear;
+    module.readInputs();
+
+    SwerveModulePosition pos = new SwerveModulePosition();
+    SwerveModuleVelocity state = new SwerveModuleVelocity();
+    module.copyPositionInto(pos);
+    module.copyStateInto(state);
+    assertEquals(0.0, pos.distance, 1e-9);
+    assertEquals(0.0, state.velocity, 1e-9);
+    assertEquals(180.0, pos.angle.getDegrees(), 1e-9);
   }
 }

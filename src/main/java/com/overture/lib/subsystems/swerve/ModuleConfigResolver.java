@@ -72,6 +72,7 @@ final class ModuleConfigResolver {
         profile.wheelRadiusMeters() * 2.0,
         profile.driveGearRatio(),
         profile.turnGearRatio(),
+        b.couplingGearRatio,
         b.useFOCDrive,
         b.useFOCTurn,
         mode,

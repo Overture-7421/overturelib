@@ -177,9 +177,21 @@ final class SwerveModule {
   void readInputs() {
     io.readInputs(inputs);
     Rotation2d angle = Rotation2d.fromRotations(inputs.turnAngleRotations);
-    latestState.velocity = inputs.driveVelocityRps * wheelCircumferenceMeters;
+    double wheelPosRot =
+        DriveSteerCouplingMath.uncoupledWheelRotations(
+            inputs.drivePositionRotations,
+            inputs.turnAngleRotations,
+            config.couplingGearRatio(),
+            config.driveGearRatio());
+    double wheelVelRps =
+        DriveSteerCouplingMath.uncoupledWheelRps(
+            inputs.driveVelocityRps,
+            inputs.turnVelocityRps,
+            config.couplingGearRatio(),
+            config.driveGearRatio());
+    latestState.velocity = wheelVelRps * wheelCircumferenceMeters;
     latestState.angle = angle;
-    latestPosition.distance = inputs.drivePositionRotations * wheelCircumferenceMeters;
+    latestPosition.distance = wheelPosRot * wheelCircumferenceMeters;
     latestPosition.angle = angle;
   }
 

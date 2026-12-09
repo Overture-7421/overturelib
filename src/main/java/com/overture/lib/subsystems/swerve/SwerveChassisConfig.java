@@ -35,6 +35,7 @@ public final class SwerveChassisConfig {
     private final double wheelDiameterMeters;
     private final double driveGearRatio;
     private final double turnGearRatio;
+    private final double couplingGearRatio;
     private final boolean useFOCDrive;
     private final boolean useFOCTurn;
     private final DriveControlMode driveControlMode;
@@ -53,6 +54,7 @@ public final class SwerveChassisConfig {
         double wheelDiameterMeters,
         double driveGearRatio,
         double turnGearRatio,
+        double couplingGearRatio,
         boolean useFOCDrive,
         boolean useFOCTurn,
         DriveControlMode driveControlMode,
@@ -68,6 +70,7 @@ public final class SwerveChassisConfig {
       this.wheelDiameterMeters = wheelDiameterMeters;
       this.driveGearRatio = driveGearRatio;
       this.turnGearRatio = turnGearRatio;
+      this.couplingGearRatio = couplingGearRatio;
       this.useFOCDrive = useFOCDrive;
       this.useFOCTurn = useFOCTurn;
       this.driveControlMode = driveControlMode;
@@ -139,6 +142,16 @@ public final class SwerveChassisConfig {
      */
     public double turnGearRatio() {
       return turnGearRatio;
+    }
+
+    /**
+     * Returns the mechanical drive-to-steer coupling gear ratio (drive rotor rotations per azimuth
+     * rotation; {@code 0.0} when uncoupled). Use this when inspecting module coupling parameters.
+     *
+     * @return drive-to-steer coupling ratio, in drive rotor rotations per azimuth rotation
+     */
+    public double couplingGearRatio() {
+      return couplingGearRatio;
     }
 
     /**
@@ -394,6 +407,7 @@ public final class SwerveChassisConfig {
     double minDrivetrainBudgetAmps = 55.0;
     double maxDrivetrainBudgetAmps = 115.0;
     double motorTempWarnC = 80.0;
+    double couplingGearRatio = 0.0;
 
     /**
      * Sets the drivetrain CAN bus by name (e.g. {@code "OverCANivore"} or {@code "rio"}). Use this
@@ -813,6 +827,24 @@ public final class SwerveChassisConfig {
         throw new IllegalArgumentException("motorTempWarnC must be finite and > 0");
       }
       this.motorTempWarnC = warnTempCelsius;
+      return this;
+    }
+
+    /**
+     * Sets the mechanical drive-to-steer bevel coupling ratio (drive rotor rotations induced per
+     * full azimuth rotation, matching Phoenix Tuner X's {@code kCoupleRatio}). Use this on coaxial
+     * swerve modules (such as SDS MK4i/MK4n) so rapid steering does not inject phantom travel into
+     * odometry or false slip residuals; defaults to {@code 0.0} (uncoupled).
+     *
+     * @param ratio drive rotor rotations per azimuth rotation (finite; may be positive, negative,
+     *     or {@code 0.0})
+     * @return this builder for chaining
+     */
+    public Builder couplingGearRatio(double ratio) {
+      if (!Double.isFinite(ratio)) {
+        throw new IllegalArgumentException("couplingGearRatio must be finite");
+      }
+      this.couplingGearRatio = ratio;
       return this;
     }
 

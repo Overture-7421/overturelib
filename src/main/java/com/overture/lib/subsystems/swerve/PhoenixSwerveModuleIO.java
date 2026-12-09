@@ -106,6 +106,7 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   public void readInputs(Inputs out) {
     out.turnAngleRotations =
         BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnAngleSignal, turnVelocitySignal);
+    out.turnVelocityRps = turnVelocitySignal.getValueAsDouble();
     out.drivePositionRotations =
         BaseStatusSignal.getLatencyCompensatedValueAsDouble(
             drivePositionSignal, driveVelocitySignal);
