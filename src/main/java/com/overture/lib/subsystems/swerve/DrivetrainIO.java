@@ -35,6 +35,8 @@ interface DrivetrainIO {
     final double[] driveStatorCurrentsA = new double[4];
     final double[] driveSupplyCurrentsA = new double[4];
     final double[] driveVoltagesV = new double[4];
+    final double[] turnVoltagesV = new double[4];
+    final double[] turnVelocitiesRadPerSec = new double[4];
     final double[] driveClosedLoopFeedForward = new double[4];
     final boolean[] usesTorqueCurrentControl = new boolean[4];
     final double[] driveTempsC = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
@@ -59,6 +61,9 @@ interface DrivetrainIO {
 
   /** Locks all four wheels straight forward and applies open-loop {@code volts} for SysId. */
   void setVoltageDriveStraight(double volts);
+
+  /** Applies open-loop steer {@code volts} across all four modules for steer SysId. */
+  default void setVoltageTurn(double volts) {}
 
   /** Updates Driver Station disconnection alerts for the Pigeon 2 and all four swerve modules. */
   void updateConnectionAlerts();

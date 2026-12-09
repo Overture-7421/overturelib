@@ -39,6 +39,7 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   private final StatusSignal<Current> driveSupplyCurrentSignal;
   private final StatusSignal<Angle> turnAngleSignal;
   private final StatusSignal<AngularVelocity> turnVelocitySignal;
+  private final StatusSignal<Voltage> turnVoltageSignal;
   private final StatusSignal<Temperature> driveTempSignal;
   private final StatusSignal<Temperature> turnTempSignal;
   private final BaseStatusSignal[] odometrySignals;
@@ -78,6 +79,7 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     this.driveSupplyCurrentSignal = driveMotor.getSupplyCurrent(false);
     this.turnAngleSignal = turnMotor.getPosition(false);
     this.turnVelocitySignal = turnMotor.getVelocity(false);
+    this.turnVoltageSignal = turnMotor.getMotorVoltage(false);
     this.driveTempSignal = driveMotor.getDeviceTemp(false);
     this.turnTempSignal = turnMotor.getDeviceTemp(false);
     this.odometrySignals =
@@ -101,12 +103,14 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
         driveStatorCurrentSignal,
         driveSupplyCurrentSignal,
         driveVoltageSignal,
+        turnVoltageSignal,
         driveFeedForwardSignal);
     BaseStatusSignal.setUpdateFrequencyForAll(4.0, driveTempSignal, turnTempSignal);
     return new BaseStatusSignal[] {
       drivePositionSignal,
       driveVelocitySignal,
       driveVoltageSignal,
+      turnVoltageSignal,
       driveFeedForwardSignal,
       driveStatorCurrentSignal,
       driveSupplyCurrentSignal,
@@ -157,6 +161,7 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
             drivePositionSignal, driveVelocitySignal);
     out.driveVelocityRps = driveVelocitySignal.getValueAsDouble();
     out.driveVoltageV = driveVoltageSignal.getValueAsDouble();
+    out.turnVoltageV = turnVoltageSignal.getValueAsDouble();
     out.driveFeedForward = driveFeedForwardSignal.getValueAsDouble();
     out.driveStatorCurrentA = driveStatorCurrentSignal.getValueAsDouble();
     out.driveSupplyCurrentA = driveSupplyCurrentSignal.getValueAsDouble();
@@ -223,6 +228,12 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   @Override
   public void setDriveVoltage(double volts, boolean enableFoc) {
     driveMotor.setControl(driveVoltageOut.withOutput(volts).withEnableFOC(enableFoc));
+  }
+
+  @Override
+  public void setTurnVoltage(double volts, boolean enableFoc) {
+    driveMotor.setControl(driveVoltageOut.withOutput(0.0).withEnableFOC(false));
+    turnMotor.setControl(turnVoltageOut.withOutput(volts).withEnableFOC(enableFoc));
   }
 
   @Override

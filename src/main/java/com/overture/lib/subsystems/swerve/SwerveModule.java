@@ -151,6 +151,11 @@ final class SwerveModule {
     io.setDriveVoltage(volts, config.useFOCDrive());
   }
 
+  /** Commands open-loop steer {@code volts} with the drive motor held at idle brake. */
+  void setVoltageTurn(double volts) {
+    io.setTurnVoltage(volts, config.useFOCTurn());
+  }
+
   /** Returns Phoenix status signals to include in batched CAN bus refreshes. */
   BaseStatusSignal[] getInputSignals() {
     return io.getInputSignals();
@@ -251,6 +256,16 @@ final class SwerveModule {
   /** Returns the latest measured drive motor voltage, in volts. */
   double getVoltageDrive() {
     return inputs.driveVoltageV;
+  }
+
+  /** Returns the latest measured turn motor voltage, in volts. */
+  double getVoltageTurn() {
+    return inputs.turnVoltageV;
+  }
+
+  /** Returns the latest measured steer angular velocity, in rad/s. */
+  double getTurnVelocityRadPerSec() {
+    return inputs.turnVelocityRps * 2.0 * Math.PI;
   }
 
   /** Returns the latest closed-loop drive feedforward (amps in FOC, volts in voltage mode). */

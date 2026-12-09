@@ -54,6 +54,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   private final SwerveDodge.Config dodgeConfig;
   private final Runnable flushHook = this::flushOutputs;
   private final SysIdRoutine sysIdRoutine;
+  private final SysIdRoutine steerSysIdRoutine;
 
   /**
    * Constructs a {@code SwerveChassis} wired to real Phoenix 6 hardware via {@link
@@ -109,6 +110,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
             Objects.requireNonNull(enabledSupplier, "enabledSupplier"),
             startHighRateLoop);
     this.sysIdRoutine = ChassisCommands.createDriveSysIdRoutine(this, loop.ioInputs);
+    this.steerSysIdRoutine = ChassisCommands.createSteerSysIdRoutine(this, loop.ioInputs);
     ChassisTelemetry.publishTunables(this, loop.odometry, dodgeConfig);
     OvertureLoop.registerPostFlush(flushHook);
   }
@@ -987,6 +989,80 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   public Command sysIdDynamic(SysIdRoutine.Direction direction) {
     return ChassisCommands.wrapSysIdCommand(
         this, v -> loop.characterizing = v, sysIdRoutine.dynamic(direction));
+  }
+
+  /**
+   * Returns a defensive copy of the latest measured module positions (FL, FR, BL, BR). Use this in
+   * wheel-radius characterization or custom diagnostics.
+   *
+   * @return 4-element array of measured wheel distances and steer angles
+   */
+  public org.wpilib.math.kinematics.SwerveModulePosition[] getModulePositions() {
+    org.wpilib.math.kinematics.SwerveModulePosition[] copy =
+        new org.wpilib.math.kinematics.SwerveModulePosition[4];
+    for (int i = 0; i < 4; i++) {
+      copy[i] =
+          new org.wpilib.math.kinematics.SwerveModulePosition(
+              loop.ioInputs.modulePositions[i].distance, loop.ioInputs.modulePositions[i].angle);
+    }
+    return copy;
+  }
+
+  /**
+   * Returns a one-button in-place wheel-radius characterization command spinning at the default
+   * {@code 1.0 rad/s} and publishing the measured wheel radius under {@code
+   * /Swerve/Characterization/}. Bind temporarily in test/pit mode to measure tire tread wear.
+   *
+   * @return wheel-radius characterization command
+   */
+  public WheelRadiusCharacterizationCommand wheelRadiusCharacterization() {
+    return new WheelRadiusCharacterizationCommand(this);
+  }
+
+  /**
+   * Returns an in-place wheel-radius characterization command spinning at {@code maxOmegaRadPerSec}
+   * (positive = CCW, negative = CW). Use this when testing both spin directions to verify
+   * consistent radius measurements.
+   *
+   * @param maxOmegaRadPerSec target steady angular velocity, in rad/s
+   * @return wheel-radius characterization command
+   */
+  public WheelRadiusCharacterizationCommand wheelRadiusCharacterization(double maxOmegaRadPerSec) {
+    return new WheelRadiusCharacterizationCommand(this, maxOmegaRadPerSec);
+  }
+
+  /**
+   * Returns a WPILib SysId quasistatic characterization command for all four steer motors. Bind
+   * temporarily when characterizing azimuth {@code kS}, {@code kV}, and {@code kA}.
+   *
+   * @param direction forward or reverse ramp direction
+   * @return steer SysId quasistatic command
+   */
+  public Command steerSysIdQuasistatic(SysIdRoutine.Direction direction) {
+    return ChassisCommands.wrapSteerSysIdCommand(
+        this, v -> loop.characterizing = v, steerSysIdRoutine.quasistatic(direction));
+  }
+
+  /**
+   * Returns a WPILib SysId dynamic characterization command for all four steer motors. Bind
+   * temporarily alongside {@link #steerSysIdQuasistatic} when characterizing steer gains.
+   *
+   * @param direction forward or reverse step direction
+   * @return steer SysId dynamic command
+   */
+  public Command steerSysIdDynamic(SysIdRoutine.Direction direction) {
+    return ChassisCommands.wrapSteerSysIdCommand(
+        this, v -> loop.characterizing = v, steerSysIdRoutine.dynamic(direction));
+  }
+
+  /**
+   * Applies open-loop {@code volts} to all four steer motors while holding drive motors at idle
+   * brake. Used internally by steer SysId routines and bench azimuth checks.
+   *
+   * @param volts open-loop voltage applied to all four steer motors
+   */
+  public void steerSysIdVoltage(double volts) {
+    loop.io.setVoltageTurn(volts);
   }
 
   /**

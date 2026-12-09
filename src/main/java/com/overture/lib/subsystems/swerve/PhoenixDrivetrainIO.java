@@ -179,6 +179,8 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
         out.driveStatorCurrentsA[i] = modules[i].getDriveStatorCurrentAmps();
         out.driveSupplyCurrentsA[i] = modules[i].getDriveSupplyCurrentAmps();
         out.driveVoltagesV[i] = modules[i].getVoltageDrive();
+        out.turnVoltagesV[i] = modules[i].getVoltageTurn();
+        out.turnVelocitiesRadPerSec[i] = modules[i].getTurnVelocityRadPerSec();
         out.driveClosedLoopFeedForward[i] = modules[i].getClosedLoopFeedForward();
         out.usesTorqueCurrentControl[i] = modules[i].usesTorqueCurrentControl();
         out.driveTempsC[i] = modules[i].getDriveTempCelsius();
@@ -232,6 +234,13 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
   public void setVoltageDriveStraight(double volts) {
     for (SwerveModule m : modules) {
       m.setVoltageDriveStraight(volts);
+    }
+  }
+
+  @Override
+  public void setVoltageTurn(double volts) {
+    for (SwerveModule m : modules) {
+      m.setVoltageTurn(volts);
     }
   }
 

@@ -22,6 +22,7 @@ interface SwerveModuleIO {
     double turnAngleRotations;
     double turnVelocityRps;
     double driveVoltageV;
+    double turnVoltageV;
     double driveFeedForward;
     double driveStatorCurrentA;
     double driveSupplyCurrentA;
@@ -85,6 +86,9 @@ interface SwerveModuleIO {
 
   /** Commands open-loop drive voltage (used for SysId characterization). */
   void setDriveVoltage(double volts, boolean enableFoc);
+
+  /** Commands open-loop steer voltage with drive at idle brake (used for steer SysId). */
+  default void setTurnVoltage(double volts, boolean enableFoc) {}
 
   /**
    * Applies Coast ({@code true}) or Brake ({@code false}) neutral mode to drive and turn motors.
