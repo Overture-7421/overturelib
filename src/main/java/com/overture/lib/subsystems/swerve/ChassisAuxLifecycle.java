@@ -29,7 +29,8 @@ import org.wpilib.system.Notifier;
 /**
  * Package-private auxiliary lifecycle helper owned internally by {@link ChassisControlLoop}:
  * manages carpet-grip persistence, {@link CoastPolicy} transitions, {@link EnergyBudget} thermal
- * allocation, and disabled-mode {@link StartPoseAlert} checks.
+ * allocation, disabled-mode {@link StartPoseAlert} checks, and the 100 Hz HAL {@link Notifier}
+ * lifecycle.
  */
 final class ChassisAuxLifecycle implements AutoCloseable {
   private static final String kPersistedGripKey = "OvertureLib/Swerve/EstimatedMu";

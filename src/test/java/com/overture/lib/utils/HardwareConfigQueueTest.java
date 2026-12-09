@@ -4,7 +4,9 @@
 
 package com.overture.lib.utils;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
@@ -53,13 +55,55 @@ class HardwareConfigQueueTest {
 
   @Test
   void throwingTaskDoesNotKillSharedWorkerForSubsequentTasks() throws InterruptedException {
+    AtomicReference<Thread> beforeThread = new AtomicReference<>();
+    AtomicReference<Thread> afterThread = new AtomicReference<>();
     CountDownLatch secondRan = new CountDownLatch(1);
+    HardwareConfigQueue.enqueue(() -> beforeThread.set(Thread.currentThread()));
     HardwareConfigQueue.enqueue(() -> {
       throw new IllegalStateException("simulated CAN write failure");
     });
-    HardwareConfigQueue.enqueue(secondRan::countDown);
+    HardwareConfigQueue.enqueue(() -> {
+      afterThread.set(Thread.currentThread());
+      secondRan.countDown();
+    });
 
     assertTrue(secondRan.await(5, TimeUnit.SECONDS));
+    assertSame(beforeThread.get(), afterThread.get());
+  }
+
+  @Test
+  void synchronousTestExecutorIsolatesUncheckedExceptions() {
+    HardwareConfigQueue.setExecutorForTesting(Runnable::run);
+    assertDoesNotThrow(() ->
+        HardwareConfigQueue.enqueue(() -> {
+          throw new IllegalStateException("simulated sync failure");
+        }));
+  }
+
+  @Test
+  void concurrentEnqueueAndShutdownNeverThrowsRejectedExecution() throws InterruptedException {
+    AtomicReference<Throwable> failure = new AtomicReference<>();
+    Thread shutter =
+        new Thread(() -> {
+          for (int i = 0; i < 100; i++) {
+            HardwareConfigQueue.shutdown();
+          }
+        });
+    Thread enqueuer =
+        new Thread(() -> {
+          try {
+            for (int i = 0; i < 200; i++) {
+              HardwareConfigQueue.enqueue(() -> {});
+            }
+          } catch (Throwable t) {
+            failure.set(t);
+          }
+        });
+    shutter.start();
+    enqueuer.start();
+    shutter.join(5000);
+    enqueuer.join(5000);
+    assertEquals(null, failure.get());
   }
 
   @Test

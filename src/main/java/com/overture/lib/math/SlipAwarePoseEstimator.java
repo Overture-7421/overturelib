@@ -69,9 +69,10 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
    * {@link #cameraOffsets()}, {@link #init()}).
    */
   public static final class Config {
-    private final double[] doubles;
-    private final int[] ints;
-    private final boolean[] bools;
+    /** Immutable backing snapshot swapped atomically on live tunable edits. */
+    private record Values(double[] doubles, int[] ints, boolean[] bools) {}
+
+    private volatile Values values;
 
     /** Constructs a validated configuration populated with simulation-tuned defaults. */
     public Config() {
@@ -88,18 +89,18 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
      */
     public Config(Config other) {
       Objects.requireNonNull(other, "other");
-      this.doubles = Arrays.copyOf(other.doubles, other.doubles.length);
-      this.ints = Arrays.copyOf(other.ints, other.ints.length);
-      this.bools = Arrays.copyOf(other.bools, other.bools.length);
-      PoseEstimatorParam.clampAll(this.doubles, this.ints);
+      Values snap = other.values;
+      double[] d = Arrays.copyOf(snap.doubles, snap.doubles.length);
+      int[] i = Arrays.copyOf(snap.ints, snap.ints.length);
+      boolean[] b = Arrays.copyOf(snap.bools, snap.bools.length);
+      PoseEstimatorParam.clampAll(d, i);
+      this.values = new Values(d, i, b);
     }
 
     /** Constructs a validated config directly from newly allocated backing arrays. */
     Config(double[] doubles, int[] ints, boolean[] bools) {
-      this.doubles = doubles;
-      this.ints = ints;
-      this.bools = bools;
-      PoseEstimatorParam.clampAll(this.doubles, this.ints);
+      PoseEstimatorParam.clampAll(doubles, ints);
+      this.values = new Values(doubles, ints, bools);
     }
 
     /**
@@ -126,7 +127,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
      * @return builder initialized from this configuration
      */
     public PoseEstimatorConfigBuilder toBuilder() {
-      return new PoseEstimatorConfigBuilder(doubles, ints, bools);
+      Values v = values;
+      return new PoseEstimatorConfigBuilder(v.doubles, v.ints, v.bools);
     }
 
     /**
@@ -135,7 +137,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
      * @return immutable init settings view
      */
     public InitSettings init() {
-      return PoseEstimatorConfigGroups.initOf(doubles, ints);
+      Values v = values;
+      return PoseEstimatorConfigGroups.initOf(v.doubles, v.ints);
     }
 
     /**
@@ -144,7 +147,7 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
      * @return immutable odometry settings view
      */
     public OdometrySettings odometry() {
-      return PoseEstimatorConfigGroups.odometryOf(doubles);
+      return PoseEstimatorConfigGroups.odometryOf(values.doubles);
     }
 
     /**
@@ -153,7 +156,7 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
      * @return immutable tilt settings view
      */
     public TiltSettings tilt() {
-      return PoseEstimatorConfigGroups.tiltOf(doubles);
+      return PoseEstimatorConfigGroups.tiltOf(values.doubles);
     }
 
     /**
@@ -162,7 +165,7 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
      * @return immutable slip settings view
      */
     public SlipSettings slip() {
-      return PoseEstimatorConfigGroups.slipOf(doubles);
+      return PoseEstimatorConfigGroups.slipOf(values.doubles);
     }
 
     /**
@@ -171,7 +174,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
      * @return immutable IMU blend settings view
      */
     public ImuBlendSettings imuBlend() {
-      return PoseEstimatorConfigGroups.imuBlendOf(doubles, bools);
+      Values v = values;
+      return PoseEstimatorConfigGroups.imuBlendOf(v.doubles, v.bools);
     }
 
     /**
@@ -180,7 +184,7 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
      * @return immutable vision settings view
      */
     public VisionSettings vision() {
-      return PoseEstimatorConfigGroups.visionOf(doubles);
+      return PoseEstimatorConfigGroups.visionOf(values.doubles);
     }
 
     /**
@@ -189,7 +193,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
      * @return immutable gate settings view
      */
     public GateSettings gates() {
-      return PoseEstimatorConfigGroups.gatesOf(doubles, ints);
+      Values v = values;
+      return PoseEstimatorConfigGroups.gatesOf(v.doubles, v.ints);
     }
 
     /**
@@ -198,43 +203,59 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
      * @return immutable camera-offset settings view
      */
     public CameraOffsetSettings cameraOffsets() {
-      return PoseEstimatorConfigGroups.cameraOffsetsOf(doubles, bools);
+      Values v = values;
+      return PoseEstimatorConfigGroups.cameraOffsetsOf(v.doubles, v.bools);
     }
 
     /** Package-private fast indexed read for one double parameter. */
     double get(DoubleParam param) {
-      return doubles[param.ordinal()];
+      return values.doubles[param.ordinal()];
+    }
+
+    /** Package-private atomic snapshot of the current backing arrays for paired-field reads. */
+    Values snapshot() {
+      return values;
     }
 
     /** Package-private fast indexed read for one integer parameter. */
     int get(IntParam param) {
-      return ints[param.ordinal()];
+      return values.ints[param.ordinal()];
     }
 
     /** Package-private fast indexed read for one boolean parameter. */
     boolean get(BoolParam param) {
-      return bools[param.ordinal()];
+      return values.bools[param.ordinal()];
     }
 
     /**
-     * Package-private live tunable write: ignores non-finite values, clamps, and enforces rules.
+     * Package-private live tunable write: ignores non-finite values, clamps, enforces cross-field
+     * invariants on a fresh copy, and publishes the snapshot atomically for concurrent readers.
      */
-    void setLive(DoubleParam param, double value) {
+    synchronized void setLive(DoubleParam param, double value) {
       if (!Double.isFinite(value)) {
         return;
       }
-      doubles[param.ordinal()] = param.clamp(value);
-      PoseEstimatorParam.enforceInvariants(doubles);
+      Values cur = values;
+      double[] next = Arrays.copyOf(cur.doubles, cur.doubles.length);
+      next[param.ordinal()] = param.clamp(value);
+      PoseEstimatorParam.enforceInvariants(next);
+      values = new Values(next, cur.ints, cur.bools);
     }
 
-    /** Package-private live tunable write for one integer parameter with clamping. */
-    void setLive(IntParam param, int value) {
-      ints[param.ordinal()] = param.clamp(value);
+    /** Package-private live tunable write for one integer parameter published atomically. */
+    synchronized void setLive(IntParam param, int value) {
+      Values cur = values;
+      int[] next = Arrays.copyOf(cur.ints, cur.ints.length);
+      next[param.ordinal()] = param.clamp(value);
+      values = new Values(cur.doubles, next, cur.bools);
     }
 
-    /** Package-private live tunable write for one boolean parameter. */
-    void setLive(BoolParam param, boolean value) {
-      bools[param.ordinal()] = value;
+    /** Package-private live tunable write for one boolean parameter published atomically. */
+    synchronized void setLive(BoolParam param, boolean value) {
+      Values cur = values;
+      boolean[] next = Arrays.copyOf(cur.bools, cur.bools.length);
+      next[param.ordinal()] = value;
+      values = new Values(cur.doubles, cur.ints, next);
     }
   }
 
@@ -475,15 +496,19 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   /** Scales planar twist translation and inflates planar process noise when chassis is tilted. */
   private void applyTiltDeweighting(double pitchDegrees, double rollDegrees) {
     double tiltDeg = TiltMath.totalTiltDegrees(pitchDegrees, rollDegrees);
-    double startDeg = config.get(DoubleParam.TILT_DEWEIGHT_START_DEG);
-    double maxDeg = config.get(DoubleParam.TILT_DEWEIGHT_MAX_DEG);
+    Config.Values snap = config.snapshot();
+    double startDeg = snap.doubles[DoubleParam.TILT_DEWEIGHT_START_DEG.ordinal()];
+    double maxDeg = snap.doubles[DoubleParam.TILT_DEWEIGHT_MAX_DEG.ordinal()];
     double scale = TiltMath.translationScale(tiltDeg, startDeg, maxDeg);
     if (scale < 1.0) {
       slipStepOut.fusedDx *= scale;
       slipStepOut.fusedDy *= scale;
       double noiseScale =
           TiltMath.noiseInflationFactor(
-              tiltDeg, startDeg, maxDeg, config.get(DoubleParam.TILT_MAX_NOISE_MULTIPLIER));
+              tiltDeg,
+              startDeg,
+              maxDeg,
+              snap.doubles[DoubleParam.TILT_MAX_NOISE_MULTIPLIER.ordinal()]);
       double varScale = noiseScale * noiseScale;
       stepQBody[0] *= varScale;
       stepQBody[1] *= varScale;

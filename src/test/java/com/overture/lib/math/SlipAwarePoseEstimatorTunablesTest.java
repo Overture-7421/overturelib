@@ -187,4 +187,37 @@ class SlipAwarePoseEstimatorTunablesTest {
     TunableRegistry.update();
     assertEquals(0.0, est.getLearnedCameraOffset(0).xMeters(), 1e-12);
   }
+
+  @Test
+  void concurrentLiveTiltEditsNeverExposeInvertedStartAndMaxBounds() throws InterruptedException {
+    SlipAwarePoseEstimator.Config cfg = SlipAwarePoseEstimator.Config.defaults();
+    java.util.concurrent.atomic.AtomicBoolean running =
+        new java.util.concurrent.atomic.AtomicBoolean(true);
+    java.util.concurrent.atomic.AtomicBoolean sawViolation =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+
+    Thread reader =
+        new Thread(() -> {
+          while (running.get()) {
+            PoseEstimatorConfigGroups.TiltSettings t = cfg.tilt();
+            if (t.deweightMaxDegrees() < t.deweightStartDegrees() + 1.0 - 1e-9) {
+              sawViolation.set(true);
+              break;
+            }
+          }
+        });
+    reader.start();
+    try {
+      for (int i = 0; i < 10_000 && !sawViolation.get(); i++) {
+        cfg.setLive(
+            PoseEstimatorParam.DoubleParam.TILT_DEWEIGHT_START_DEG, (i % 2 == 0) ? 20.0 : 4.0);
+        cfg.setLive(
+            PoseEstimatorParam.DoubleParam.TILT_DEWEIGHT_MAX_DEG, (i % 2 == 0) ? 5.0 : 25.0);
+      }
+    } finally {
+      running.set(false);
+      reader.join(5000);
+    }
+    assertFalse(sawViolation.get());
+  }
 }

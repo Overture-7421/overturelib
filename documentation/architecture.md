@@ -55,7 +55,7 @@ Robot Code (Chassis, Vision, Robot)
 | Change default TalonFX drive/turn gains or motor config | `ModuleConfigResolver` (`SwerveChassisConfig`) |
 | Change wheel cosine scaling, turn deadband, coupling, or standstill 0 V brake | `SwerveModule.conditionCommand(...)` + `DriveSteerCouplingMath` |
 | Change high-rate odometry sampling (200/250 Hz) or sample timestamps | `OdometrySampler`, `OdometryQueue`, `ChassisControlLoop`, `SampleTimeMath` |
-| Change 100 Hz inner swerve control loop or `followHighRate` handoff | `ChassisControlLoop`, `ChassisIntentBuffer`, `HighRateChassisController` |
+| Change 100 Hz inner swerve control loop or `followHighRate` handoff | `ChassisControlLoop`, `ChassisIntentBuffer`, `ChassisAuxLifecycle`, `HighRateChassisController` |
 | Change traction, anti-tip, force feedforward, or battery-budget clamping | `DrivetrainDynamics`, `SwerveSetpointGenerator`, `ModuleCommandResolver`, `ChassisForceMath` |
 | Change main-breaker thermal model or whole-robot priority current allocation | `com.overture.lib.energy` (`BreakerModel`, `EnergyBudget`, `BreakerThermalMath`, `CurrentBudgetMath`) |
 | Change serialized async CAN config writes across drivetrain and mechanisms | `HardwareConfigQueue` (`docs/adr/0001-single-serialized-hardware-config-queue.md`) |
