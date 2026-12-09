@@ -152,9 +152,55 @@ final class SwerveModule {
     io.setDriveVoltage(volts, config.useFOCDrive());
   }
 
+  /** Commands open-loop steer {@code volts} with the drive motor held at idle brake. */
+  void setVoltageTurn(double volts) {
+    io.setTurnVoltage(volts, config.useFOCTurn());
+  }
+
   /** Returns Phoenix status signals to include in batched CAN bus refreshes. */
   BaseStatusSignal[] getInputSignals() {
     return io.getInputSignals();
+  }
+
+  /** Returns high-rate odometry-only Phoenix status signals for {@link OdometrySampler}. */
+  BaseStatusSignal[] getOdometrySignals() {
+    return io.getOdometrySignals();
+  }
+
+  /** Returns average latency of this module's high-rate odometry signals, in seconds. */
+  double getOdometryLatencySeconds() {
+    return io.getOdometryLatencySeconds();
+  }
+
+  /**
+   * Builds a fresh coupling-compensated {@link SwerveModulePosition} from cached odometry signals
+   * without mutating the main-loop {@code inputs} scratch buffer.
+   *
+   * @param scratch reusable buffer of length 2 or 4 populated with raw rotations and velocities
+   * @return freshly allocated wheel position (meters, radians)
+   */
+  SwerveModulePosition snapshotOdometryPosition(double[] scratch) {
+    io.readOdometryRotations(scratch);
+    double wheelRot =
+        DriveSteerCouplingMath.uncoupledWheelRotations(
+            scratch[0], scratch[1], config.couplingGearRatio(), config.driveGearRatio());
+    return new SwerveModulePosition(
+        wheelRot * wheelCircumferenceMeters, Rotation2d.fromRotations(scratch[1]));
+  }
+
+  /**
+   * Builds a fresh coupling-compensated {@link SwerveModuleState} from the 4-element {@code
+   * scratch} buffer already populated by {@link #snapshotOdometryPosition(double[])}.
+   *
+   * @param scratch 4-element buffer containing {@code [driveRot, turnRot, driveRps, turnRps]}
+   * @return freshly allocated wheel velocity (m/s, radians)
+   */
+  SwerveModuleState snapshotOdometryState(double[] scratch) {
+    double wheelRps =
+        DriveSteerCouplingMath.uncoupledWheelRps(
+            scratch[2], scratch[3], config.couplingGearRatio(), config.driveGearRatio());
+    return new SwerveModuleState(
+        wheelRps * wheelCircumferenceMeters, Rotation2d.fromRotations(scratch[1]));
   }
 
   /** Returns the CAN bus handle this module's devices reside on. */
@@ -178,9 +224,21 @@ final class SwerveModule {
   void readInputs() {
     io.readInputs(inputs);
     Rotation2d angle = Rotation2d.fromRotations(inputs.turnAngleRotations);
-    latestState.speedMetersPerSecond = inputs.driveVelocityRps * wheelCircumferenceMeters;
+    double wheelPosRot =
+        DriveSteerCouplingMath.uncoupledWheelRotations(
+            inputs.drivePositionRotations,
+            inputs.turnAngleRotations,
+            config.couplingGearRatio(),
+            config.driveGearRatio());
+    double wheelVelRps =
+        DriveSteerCouplingMath.uncoupledWheelRps(
+            inputs.driveVelocityRps,
+            inputs.turnVelocityRps,
+            config.couplingGearRatio(),
+            config.driveGearRatio());
+    latestState.speedMetersPerSecond = wheelVelRps * wheelCircumferenceMeters;
     latestState.angle = angle;
-    latestPosition.distanceMeters = inputs.drivePositionRotations * wheelCircumferenceMeters;
+    latestPosition.distanceMeters = wheelPosRot * wheelCircumferenceMeters;
     latestPosition.angle = angle;
   }
 
@@ -201,6 +259,16 @@ final class SwerveModule {
     return inputs.driveVoltageV;
   }
 
+  /** Returns the latest measured turn motor voltage, in volts. */
+  double getVoltageTurn() {
+    return inputs.turnVoltageV;
+  }
+
+  /** Returns the latest measured steer angular velocity, in rad/s. */
+  double getTurnVelocityRadPerSec() {
+    return inputs.turnVelocityRps * 2.0 * Math.PI;
+  }
+
   /** Returns the latest closed-loop drive feedforward (amps in FOC, volts in voltage mode). */
   double getClosedLoopFeedForward() {
     return inputs.driveFeedForward;
@@ -214,6 +282,26 @@ final class SwerveModule {
   /** Returns the latest measured drive motor supply current, in amps. */
   double getDriveSupplyCurrentAmps() {
     return inputs.driveSupplyCurrentA;
+  }
+
+  /** Returns the latest measured drive motor temperature in degrees Celsius, or {@code NaN}. */
+  double getDriveTempCelsius() {
+    return inputs.driveTempC;
+  }
+
+  /** Returns the latest measured turn motor temperature in degrees Celsius, or {@code NaN}. */
+  double getTurnTempCelsius() {
+    return inputs.turnTempC;
+  }
+
+  /** Applies Coast ({@code true}) or Brake ({@code false}) neutral mode to this module's motors. */
+  void setNeutralCoast(boolean coast) {
+    io.setNeutralCoast(coast);
+  }
+
+  /** Dynamically applies a new hardware supply-current limit to this module's drive motor. */
+  void setDriveSupplyCurrentLimit(double amps) {
+    io.setDriveSupplyCurrentLimit(amps);
   }
 
   /** Updates Driver Station disconnection alerts for this module's motors and encoder. */

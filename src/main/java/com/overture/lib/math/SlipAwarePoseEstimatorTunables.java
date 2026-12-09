@@ -39,6 +39,7 @@ final class SlipAwarePoseEstimatorTunables {
       SlipAwarePoseEstimator estimator, SlipAwarePoseEstimator.Config config, TunableTable table) {
     TunableTable adv = table.getTable("Advanced");
     publishOdometry(config, table, adv);
+    publishTilt(config, adv);
     publishSlip(config, table, adv);
     publishImuBlend(config, table, adv);
     publishVisionCore(config, table, adv);
@@ -83,6 +84,38 @@ final class SlipAwarePoseEstimatorTunables {
         v -> config.odometryTurnNoise = v,
         0.0,
         0.1);
+  }
+
+  /** Publishes chassis-tilt odometry de-weighting and noise-inflation tunables. */
+  private static void publishTilt(SlipAwarePoseEstimator.Config config, TunableTable adv) {
+    publishClampedDouble(
+        adv,
+        "Odometry/TiltStartDeg",
+        () -> config.tiltDeweightStartDegrees,
+        v -> config.tiltDeweightStartDegrees = v,
+        0.5,
+        20.0);
+    publishClampedDouble(
+        adv,
+        "Odometry/TiltMaxDeg",
+        () -> config.tiltDeweightMaxDegrees,
+        v -> config.tiltDeweightMaxDegrees = v,
+        5.0,
+        60.0);
+    publishClampedDouble(
+        adv,
+        "Odometry/TiltNoiseMultiplier",
+        () -> config.tiltMaxNoiseMultiplier,
+        v -> config.tiltMaxNoiseMultiplier = v,
+        1.0,
+        20.0);
+    publishClampedDouble(
+        adv,
+        "Odometry/DisabledNoiseMultiplier",
+        () -> config.disabledOdometryNoiseMultiplier,
+        v -> config.disabledOdometryNoiseMultiplier = v,
+        1.0,
+        25.0);
   }
 
   /** Publishes slip reaction threshold, smoothing, and process-noise inflation tunables. */

@@ -6,6 +6,8 @@ package com.overture.lib.subsystems.swerve;
 
 import static edu.wpi.first.units.Units.Meters;
 import static edu.wpi.first.units.Units.MetersPerSecond;
+import static edu.wpi.first.units.Units.Radians;
+import static edu.wpi.first.units.Units.RadiansPerSecond;
 import static edu.wpi.first.units.Units.Volts;
 
 import com.overture.lib.utils.UtilityFunctions;
@@ -51,6 +53,53 @@ final class ChassisCommands {
               }
             },
             chassis));
+  }
+
+  /**
+   * Builds the WPILib steer SysId routine bound to {@code chassis} and {@code ioInputs}.
+   *
+   * @param chassis owning swerve chassis subsystem
+   * @param ioInputs shared sensor snapshot populated each periodic tick
+   * @return configured steer {@link SysIdRoutine}
+   */
+  static SysIdRoutine createSteerSysIdRoutine(SwerveChassis chassis, DrivetrainIO.Inputs ioInputs) {
+    return new SysIdRoutine(
+        new SysIdRoutine.Config(),
+        new SysIdRoutine.Mechanism(
+            volts -> chassis.steerSysIdVoltage(volts.in(Volts)),
+            log -> {
+              for (int i = 0; i < 4; i++) {
+                log.motor(kModuleLogNames[i] + "Steer")
+                    .voltage(Volts.of(ioInputs.turnVoltagesV[i]))
+                    .angularPosition(Radians.of(ioInputs.modulePositions[i].angle.getRadians()))
+                    .angularVelocity(RadiansPerSecond.of(ioInputs.turnVelocitiesRadPerSec[i]));
+              }
+            },
+            chassis));
+  }
+
+  /**
+   * Wraps a steer SysId test command with safe {@code characterizing} state toggling.
+   *
+   * @param chassis target swerve chassis
+   * @param setCharacterizing callback toggling the chassis's characterizing bypass flag
+   * @param sysIdCommand underlying quasistatic or dynamic steer SysId command
+   * @return sequenced steer SysId command
+   */
+  static Command wrapSteerSysIdCommand(
+      SwerveChassis chassis, Consumer<Boolean> setCharacterizing, Command sysIdCommand) {
+    return Commands.sequence(
+            Commands.runOnce(
+                () -> {
+                  setCharacterizing.accept(true);
+                  chassis.steerSysIdVoltage(0.0);
+                }),
+            sysIdCommand)
+        .finallyDo(
+            () -> {
+              chassis.steerSysIdVoltage(0.0);
+              setCharacterizing.accept(false);
+            });
   }
 
   /**

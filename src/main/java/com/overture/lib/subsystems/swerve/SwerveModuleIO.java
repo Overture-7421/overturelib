@@ -11,38 +11,55 @@ import com.ctre.phoenix6.BaseStatusSignal;
  * motor, and absolute encoder.
  *
  * <p>Satisfied by {@link PhoenixSwerveModuleIO} on robots and by an in-memory adapter in JUnit
- * tests, keeping all unit scaling, cosine conditioning, deadband, and FOC/voltage selection logic
- * testable without Phoenix native libraries.
+ * tests, keeping wheel scaling, conditioning, deadband, standstill 0 V brake, and FOC/voltage
+ * dispatch testable without Phoenix native libraries.
  */
 interface SwerveModuleIO {
   /** Reusable per-loop raw sensor snapshot populated by {@link #readInputs(Inputs)}. */
   final class Inputs {
-    /** Latency-compensated drive wheel position, in mechanism rotations. */
     double drivePositionRotations;
-
-    /** Drive wheel velocity, in mechanism rotations per second. */
     double driveVelocityRps;
-
-    /** Latency-compensated module azimuth angle, in rotations. */
     double turnAngleRotations;
-
-    /** Applied drive motor voltage, in volts. */
+    double turnVelocityRps;
     double driveVoltageV;
-
-    /**
-     * Active closed-loop drive feedforward (amps in torque-current mode, volts in voltage mode).
-     */
+    double turnVoltageV;
     double driveFeedForward;
-
-    /** Drive motor torque/stator current, in amps. */
     double driveStatorCurrentA;
-
-    /** Drive motor supply current, in amps. */
     double driveSupplyCurrentA;
+    double driveTempC = Double.NaN;
+    double turnTempC = Double.NaN;
   }
 
   /** Returns Phoenix status signals to include in batched CAN refreshes (empty in tests). */
   BaseStatusSignal[] getInputSignals();
+
+  /** Returns high-rate odometry-only Phoenix status signals (empty in tests). */
+  default BaseStatusSignal[] getOdometrySignals() {
+    return new BaseStatusSignal[0];
+  }
+
+  /**
+   * Reads cached raw drive wheel rotations, steer azimuth rotations, and optional drive/turn
+   * velocities for high-rate odometry.
+   *
+   * @param out array receiving {@code [drivePositionRotations, turnAngleRotations]} and, when
+   *     {@code out.length >= 4}, {@code [driveVelocityRps, turnVelocityRps]}
+   */
+  default void readOdometryRotations(double[] out) {
+    Inputs tmp = new Inputs();
+    readInputs(tmp);
+    out[0] = tmp.drivePositionRotations;
+    out[1] = tmp.turnAngleRotations;
+    if (out.length >= 4) {
+      out[2] = tmp.driveVelocityRps;
+      out[3] = tmp.turnVelocityRps;
+    }
+  }
+
+  /** Returns average latency of this module's odometry signals in seconds (0 in tests). */
+  default double getOdometryLatencySeconds() {
+    return 0.0;
+  }
 
   /** Reads the latest cached hardware signals into {@code out}. */
   void readInputs(Inputs out);
@@ -69,6 +86,17 @@ interface SwerveModuleIO {
 
   /** Commands open-loop drive voltage (used for SysId characterization). */
   void setDriveVoltage(double volts, boolean enableFoc);
+
+  /** Commands open-loop steer voltage with drive at idle brake (used for steer SysId). */
+  default void setTurnVoltage(double volts, boolean enableFoc) {}
+
+  /**
+   * Applies Coast ({@code true}) or Brake ({@code false}) neutral mode to drive and turn motors.
+   */
+  default void setNeutralCoast(boolean coast) {}
+
+  /** Dynamically updates this module's drive motor hardware supply-current limit, in amps. */
+  default void setDriveSupplyCurrentLimit(double amps) {}
 
   /** Updates driver-station disconnection alerts for this module's devices. */
   void updateConnectionAlerts();

@@ -23,9 +23,10 @@ final class SlipDetector {
     StepOutput() {}
   }
 
-  private double prevWheelVx;
-  private double prevWheelVy;
-  private boolean wheelVelInitialized;
+  private double prevImuWheelVx;
+  private double prevImuWheelVy;
+  private double imuElapsedDt;
+  private boolean imuWheelVelInitialized;
 
   private double imuFusedVx;
   private double imuFusedVy;
@@ -42,7 +43,8 @@ final class SlipDetector {
 
   /** Resets all velocity differentiation, IMU residual, and kinematic slip filters. */
   void reset() {
-    wheelVelInitialized = false;
+    imuWheelVelInitialized = false;
+    imuElapsedDt = 0.0;
     imuInitialized = false;
     filtNuAx = 0.0;
     filtNuAy = 0.0;
@@ -99,56 +101,68 @@ final class SlipDetector {
     double wheelVx = rawTwist.dx / safeDt;
     double wheelVy = rawTwist.dy / safeDt;
     double omega = dtheta / safeDt;
+    double stepAlpha = SlipMath.dtScaledSmoothing(cfg.slipFilterSmoothing, safeDt);
 
-    double wheelAx = 0.0;
-    double wheelAy = 0.0;
-    if (wheelVelInitialized) {
-      wheelAx = SlipMath.wheelImpliedAccelX(wheelVx, prevWheelVx, wheelVy, omega, safeDt);
-      wheelAy = SlipMath.wheelImpliedAccelY(wheelVy, prevWheelVy, wheelVx, omega, safeDt);
-    } else {
-      wheelVelInitialized = true;
-    }
-    prevWheelVx = wheelVx;
-    prevWheelVy = wheelVy;
-
-    double alpha = cfg.slipFilterSmoothing;
     filtKinematicSlipMps =
         SlipMath.lowPass(
-            filtKinematicSlipMps, Math.min(rawKinSlipMps, kMaxKinematicSlipCapMps), alpha);
+            filtKinematicSlipMps, Math.min(rawKinSlipMps, kMaxKinematicSlipCapMps), stepAlpha);
     filtOmegaSlipRadPerSec =
         SlipMath.lowPass(
-            filtOmegaSlipRadPerSec, Math.min(rawOmegaSlip, kMaxOmegaSlipCapRadPerSec), alpha);
+            filtOmegaSlipRadPerSec, Math.min(rawOmegaSlip, kMaxOmegaSlipCapRadPerSec), stepAlpha);
 
     boolean hasImu = Double.isFinite(imuAx) && Double.isFinite(imuAy);
-    updateImuResiduals(hasImu, wheelVx, wheelVy, wheelAx, wheelAy, imuAx, imuAy, alpha);
+    imuElapsedDt += safeDt;
+    updateImuResiduals(cfg, hasImu, wheelVx, wheelVy, omega, imuAx, imuAy);
     blendVelocity(cfg, hasImu, rawTwist, wheelVx, wheelVy, imuAx, imuAy, omega, safeDt, out);
     fillProcessNoise(cfg, hasImu, out.fusedDx, out.fusedDy, dtheta, safeDt, outQBody);
   }
 
-  /** Updates the low-passed IMU-minus-wheel acceleration residual state. */
+  /** Updates the low-passed IMU-minus-wheel acceleration residual over the IMU sample interval. */
   private void updateImuResiduals(
+      SlipAwarePoseEstimator.Config cfg,
       boolean hasImu,
       double wheelVx,
       double wheelVy,
-      double wheelAx,
-      double wheelAy,
+      double omega,
       double imuAx,
-      double imuAy,
-      double alpha) {
-    if (!hasImu || !imuInitialized) {
+      double imuAy) {
+    if (!hasImu) {
       imuFusedVx = wheelVx;
       imuFusedVy = wheelVy;
-      filtNuAx = 0.0;
-      filtNuAy = 0.0;
-      slipMagnitude = 0.0;
-      imuInitialized = hasImu;
       return;
     }
+    double imuDt = Math.max(imuElapsedDt, 1e-4);
+    imuElapsedDt = 0.0;
+    double wheelAx = 0.0;
+    double wheelAy = 0.0;
+    if (imuWheelVelInitialized) {
+      wheelAx = SlipMath.wheelImpliedAccelX(wheelVx, prevImuWheelVx, wheelVy, omega, imuDt);
+      wheelAy = SlipMath.wheelImpliedAccelY(wheelVy, prevImuWheelVy, wheelVx, omega, imuDt);
+    } else {
+      imuWheelVelInitialized = true;
+    }
+    prevImuWheelVx = wheelVx;
+    prevImuWheelVy = wheelVy;
+    if (!imuInitialized) {
+      resetImuFilterState(wheelVx, wheelVy);
+      imuInitialized = true;
+      return;
+    }
+    double alpha = SlipMath.dtScaledSmoothing(cfg.slipFilterSmoothing, imuDt);
     double nuAx = SlipMath.clampedAccelResidual(imuAx, wheelAx);
     double nuAy = SlipMath.clampedAccelResidual(imuAy, wheelAy);
     filtNuAx = SlipMath.lowPass(filtNuAx, nuAx, alpha);
     filtNuAy = SlipMath.lowPass(filtNuAy, nuAy, alpha);
     slipMagnitude = SlipMath.vectorNorm(filtNuAx, filtNuAy);
+  }
+
+  /** Seeds IMU-fused velocity and zeroes acceleration residual filters on first IMU frame. */
+  private void resetImuFilterState(double wheelVx, double wheelVy) {
+    imuFusedVx = wheelVx;
+    imuFusedVy = wheelVy;
+    filtNuAx = 0.0;
+    filtNuAy = 0.0;
+    slipMagnitude = 0.0;
   }
 
   /** Blends integrated IMU velocity into body displacement when configured and slip is active. */
@@ -196,13 +210,14 @@ final class SlipDetector {
       double dtheta,
       double safeDt,
       double[] outQBody) {
+    double dtScale = SlipMath.dtNoiseScale(safeDt);
     SlipMath.fillBaseOdometryNoise(
         fusedDx,
         fusedDy,
         dtheta,
-        cfg.odometryPositionNoiseMeters,
+        cfg.odometryPositionNoiseMeters * dtScale,
         cfg.odometryDistanceNoise,
-        cfg.odometryHeadingNoiseRadians,
+        cfg.odometryHeadingNoiseRadians * dtScale,
         cfg.odometryTurnNoise,
         outQBody);
     applySlipInflation(cfg, hasImu, safeDt, outQBody);

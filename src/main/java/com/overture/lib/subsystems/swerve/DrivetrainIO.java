@@ -9,6 +9,8 @@ import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.kinematics.SwerveModulePosition;
 import edu.wpi.first.math.kinematics.SwerveModuleState;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Package-private drivetrain I/O seam between {@link SwerveChassis} and physical or simulated
@@ -33,10 +35,17 @@ interface DrivetrainIO {
     final double[] driveStatorCurrentsA = new double[4];
     final double[] driveSupplyCurrentsA = new double[4];
     final double[] driveVoltagesV = new double[4];
+    final double[] turnVoltagesV = new double[4];
+    final double[] turnVelocitiesRadPerSec = new double[4];
     final double[] driveClosedLoopFeedForward = new double[4];
     final boolean[] usesTorqueCurrentControl = new boolean[4];
+    final double[] driveTempsC = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
+    final double[] turnTempsC = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
+    final List<OdometrySample> odometrySamples = new ArrayList<>(16);
     Rotation2d yaw = Rotation2d.kZero;
     double gyroOmegaRadPerSec = 0.0;
+    double pitchDegrees = 0.0;
+    double rollDegrees = 0.0;
     Translation2d linearAccelRobot = new Translation2d(Double.NaN, Double.NaN);
     double batteryVoltageV = 12.0;
   }
@@ -53,6 +62,29 @@ interface DrivetrainIO {
   /** Locks all four wheels straight forward and applies open-loop {@code volts} for SysId. */
   void setVoltageDriveStraight(double volts);
 
+  /** Applies open-loop steer {@code volts} across all four modules for steer SysId. */
+  default void setVoltageTurn(double volts) {}
+
   /** Updates Driver Station disconnection alerts for the Pigeon 2 and all four swerve modules. */
   void updateConnectionAlerts();
+
+  /** Asynchronously applies Coast ({@code true}) or Brake ({@code false}) neutral mode. */
+  default void setNeutralCoast(boolean coast) {}
+
+  /** Asynchronously updates each drive motor's hardware supply-current limit, in amps. */
+  default void setDriveSupplyCurrentLimit(double perMotorAmps) {}
+
+  /**
+   * Drains any buffered high-rate {@link OdometrySample}s into {@code out} without performing a
+   * full 50 Hz CAN sensor refresh. Used by the 100 Hz inner control loop.
+   *
+   * @param out destination list cleared or appended by caller
+   * @return number of high-rate samples drained
+   */
+  default int drainHighRateSamples(List<OdometrySample> out) {
+    return 0;
+  }
+
+  /** Stops any background sampling resources owned by this I/O implementation. */
+  default void close() {}
 }

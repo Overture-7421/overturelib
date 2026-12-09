@@ -4,8 +4,10 @@
 
 package com.overture.lib.subsystems.swerve;
 
+import com.overture.lib.energy.EnergyBudget;
 import com.overture.lib.gamepads.OverXboxController;
 import com.overture.lib.math.ChassisAccels;
+import com.overture.lib.math.ShotSolver;
 import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.math.VisionMeasurement;
 import com.overture.lib.robots.OvertureLoop;
@@ -52,6 +54,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   private final SwerveDodge.Config dodgeConfig;
   private final Runnable flushHook = this::flushOutputs;
   private final SysIdRoutine sysIdRoutine;
+  private final SysIdRoutine steerSysIdRoutine;
 
   /**
    * Constructs a {@code SwerveChassis} wired to real Phoenix 6 hardware via {@link
@@ -68,11 +71,13 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
         config,
         new PhoenixDrivetrainIO(Objects.requireNonNull(config, "config")),
         Timer::getFPGATimestamp,
-        RobotState::isEnabled);
+        RobotState::isEnabled,
+        true);
   }
 
   /**
-   * Package-private constructor injecting hardware I/O, clock, and enabled state for unit tests.
+   * Package-private constructor injecting hardware I/O, clock, and enabled state for unit tests
+   * (without launching background HAL control {@code Notifier} threads).
    *
    * @param config complete drivetrain configuration
    * @param io drivetrain hardware seam
@@ -84,6 +89,16 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
       DrivetrainIO io,
       DoubleSupplier clockSeconds,
       BooleanSupplier enabledSupplier) {
+    this(config, io, clockSeconds, enabledSupplier, false);
+  }
+
+  /** Internal constructor shared by production and test entry points. */
+  private SwerveChassis(
+      SwerveChassisConfig config,
+      DrivetrainIO io,
+      DoubleSupplier clockSeconds,
+      BooleanSupplier enabledSupplier,
+      boolean startHighRateLoop) {
     Objects.requireNonNull(config, "config");
     this.headingController = config.headingController;
     this.dodgeConfig = config.dodgeConfig;
@@ -92,8 +107,10 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
             config,
             Objects.requireNonNull(io, "io"),
             Objects.requireNonNull(clockSeconds, "clockSeconds"),
-            Objects.requireNonNull(enabledSupplier, "enabledSupplier"));
+            Objects.requireNonNull(enabledSupplier, "enabledSupplier"),
+            startHighRateLoop);
     this.sysIdRoutine = ChassisCommands.createDriveSysIdRoutine(this, loop.ioInputs);
+    this.steerSysIdRoutine = ChassisCommands.createSteerSysIdRoutine(this, loop.ioInputs);
     ChassisTelemetry.publishTunables(this, loop.odometry, dodgeConfig);
     OvertureLoop.registerPostFlush(flushHook);
   }
@@ -105,6 +122,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   @Override
   public void close() {
     OvertureLoop.unregisterPostFlush(flushHook);
+    loop.close();
   }
 
   /**
@@ -420,12 +438,79 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   }
 
   /**
+   * Sets desired robot-relative chassis velocities alongside explicit robot-relative force
+   * feedforward (whole-chassis wrench or per-wheel forces from PathPlanner/Choreo) for the current
+   * loop. Use this with trajectory followers or point-to-point controllers to sharpen acceleration
+   * tracking while keeping traction and battery limiting active.
+   *
+   * @param speeds desired robot-relative velocities (m/s, rad/s)
+   * @param forces robot-relative chassis or per-wheel force feedforward (Newtons / N*m)
+   */
+  public void setTargetSpeeds(ChassisSpeeds speeds, ChassisForces forces) {
+    loop.setTargetSpeeds(speeds, forces);
+  }
+
+  /**
    * Requests wheel X-lock braking (45-degree defensive stance) for the current loop (self-expiring
    * next tick if not re-requested). Call inside a custom command when you want maximum resistance
    * against being pushed, or use {@link #holdXMode()} directly.
    */
   public void requestXMode() {
     loop.requestXMode();
+  }
+
+  /**
+   * Sets the disabled-mode neutral policy ({@link CoastRequest#AUTOMATIC}, {@link
+   * CoastRequest#ALWAYS_BRAKE}, or {@link CoastRequest#ALWAYS_COAST}). Use this to bind a pit-mode
+   * coast toggle or keep Brake locked on slopes; enabled control always forces Brake mode.
+   *
+   * @param request desired disabled neutral-mode policy
+   */
+  public void setCoastRequest(CoastRequest request) {
+    loop.coastPolicy.setRequest(request);
+  }
+
+  /**
+   * Returns the currently active disabled-mode {@link CoastRequest}. Use this for dashboard status
+   * indicators or operator switches.
+   *
+   * @return active coast policy request
+   */
+  public CoastRequest getCoastRequest() {
+    return loop.coastPolicy.getRequest();
+  }
+
+  /**
+   * Returns whether swerve motors are currently commanded to Coast mode (always {@code false} while
+   * enabled). Use this in telemetry or tests verifying disabled auto-coast behavior.
+   *
+   * @return {@code true} when motors are in Coast mode, {@code false} in Brake mode
+   */
+  public boolean isCoasting() {
+    return loop.coastPolicy.isCoasting();
+  }
+
+  /**
+   * Returns the whole-robot {@link EnergyBudget} owned by this chassis. Use this to register
+   * priority-tiered mechanism consumers (such as a shooter or intake) or inspect live main-breaker
+   * thermal heat.
+   *
+   * @return whole-robot energy and breaker budget coordinator
+   */
+  public EnergyBudget getEnergyBudget() {
+    return loop.energyBudget;
+  }
+
+  /**
+   * Reports a non-drivetrain mechanism's live supply current draw (in amps) to {@link
+   * EnergyBudget}. Call once per loop from mechanism subsystems when no {@code PowerDistribution}
+   * is configured on the chassis.
+   *
+   * @param subsystemName unique mechanism name (for example {@code "Shooter"})
+   * @param supplyCurrentAmps current supply draw in amps
+   */
+  public void reportCurrentUsage(String subsystemName, double supplyCurrentAmps) {
+    loop.energyBudget.reportCurrentUsage(subsystemName, supplyCurrentAmps);
   }
 
   /**
@@ -574,6 +659,143 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   }
 
   /**
+   * Returns a command requiring this chassis that executes {@code controller} at high rate (default
+   * 100 Hz) inside the inner swerve control loop against fresh 200/250 Hz odometry poses. Use this
+   * to run custom trajectory followers (such as PathPlanner, Choreo, or BLine high-rate feedback)
+   * at 100 Hz while keeping traction, battery, and {@link SpeedModifier} protections active.
+   *
+   * @param controller thread-safe high-rate pose/velocity controller
+   * @return command running {@code controller} on the inner control loop while scheduled
+   */
+  public Command followHighRate(HighRateChassisController controller) {
+    Objects.requireNonNull(controller, "controller");
+    return startEnd(
+        () -> loop.setHighRateController(controller), () -> loop.setHighRateController(null));
+  }
+
+  /**
+   * Package-private hook allowing {@link DriveToPoseCommand} and tests to register an active
+   * high-rate inner controller without wrapping an extra command layer.
+   *
+   * @param controller high-rate controller callback, or {@code null} to clear
+   */
+  void setHighRateController(HighRateChassisController controller) {
+    loop.setHighRateController(controller);
+  }
+
+  /** Package-private deterministic single-step trigger for high-rate unit tests. */
+  void stepHighRateTick() {
+    loop.stepHighRateTick();
+  }
+
+  /**
+   * Returns a profiled point-to-point command driving smoothly to {@code targetPose} using
+   * zero-tuning constraints derived from this chassis's {@link ChassisProfile}. Bind with {@code
+   * whileTrue(...)} for auto-align or chain {@code .untilAtGoal()} in autonomous sequences.
+   *
+   * @param targetPose supplier returning the desired field-relative goal pose
+   * @return profiled point-to-point pose controller command
+   */
+  public DriveToPoseCommand driveToPose(Supplier<Pose2d> targetPose) {
+    return new DriveToPoseCommand(this, targetPose);
+  }
+
+  /**
+   * Returns a profiled point-to-point command driving smoothly to {@code targetPose} under custom
+   * {@link DriveToPoseCommand.Constraints}. Use this when you need tighter tolerances or a lower
+   * approach speed than the profile default.
+   *
+   * @param targetPose supplier returning the desired field-relative goal pose
+   * @param constraints motion speed, acceleration, gain, and tolerance limits
+   * @return profiled point-to-point pose controller command
+   */
+  public DriveToPoseCommand driveToPose(
+      Supplier<Pose2d> targetPose, DriveToPoseCommand.Constraints constraints) {
+    return new DriveToPoseCommand(this, targetPose, ChassisSpeeds::new, constraints);
+  }
+
+  /**
+   * Returns a profiled point-to-point command driving to a stationary or moving {@code targetPose}
+   * with field-relative velocity feedforward. Use this when handing off smoothly from a trajectory
+   * or tracking a moving reference pose.
+   *
+   * @param targetPose supplier returning the desired field-relative goal pose
+   * @param targetVelocityFf supplier returning field-relative target velocity feedforward (m/s,
+   *     rad/s)
+   * @param constraints motion speed, acceleration, gain, and tolerance limits
+   * @return profiled point-to-point pose controller command
+   */
+  public DriveToPoseCommand driveToPose(
+      Supplier<Pose2d> targetPose,
+      Supplier<ChassisSpeeds> targetVelocityFf,
+      DriveToPoseCommand.Constraints constraints) {
+    return new DriveToPoseCommand(this, targetPose, targetVelocityFf, constraints);
+  }
+
+  /**
+   * Returns a non-requiring command that latches and holds the robot's field heading whenever the
+   * driver releases {@code rotationInput} and yaw rate settles below 10 deg/s for 0.25 s. Schedule
+   * alongside teleop driving to resist defender pushes without interfering with manual turning or
+   * {@link #aimAt} overrides.
+   *
+   * @param rotationInput supplier returning the driver's rotation stick or omega input
+   * @return non-requiring maintain-heading assist command
+   */
+  public MaintainHeadingCommand maintainHeading(DoubleSupplier rotationInput) {
+    return new MaintainHeadingCommand(this, rotationInput);
+  }
+
+  /**
+   * Returns a non-requiring maintain-heading assist command with custom deadband and settle-time
+   * thresholds. Use this when tuning how quickly heading hold engages after manual turns.
+   *
+   * @param rotationInput supplier returning the driver's rotation stick or omega input
+   * @param config deadband and settle-time configuration
+   * @return non-requiring maintain-heading assist command
+   */
+  public MaintainHeadingCommand maintainHeading(
+      DoubleSupplier rotationInput, HeadingHoldMath.Config config) {
+    return new MaintainHeadingCommand(this, rotationInput, config);
+  }
+
+  /**
+   * Returns a non-requiring corridor-assist command that centers the robot on the nearest capturing
+   * {@link FieldCorridor}, snaps heading to the passage axis, and applies the corridor's speed cap
+   * while keeping driver forward/reverse control active. Bind with {@code whileTrue(...)} or run
+   * continuously during teleop to cross narrow lanes or trenches cleanly.
+   *
+   * @param corridors one or more field corridors to assist through
+   * @return non-requiring corridor-assist command
+   */
+  public CorridorAssistCommand corridorAssist(FieldCorridor... corridors) {
+    return new CorridorAssistCommand(this, java.util.List.of(corridors));
+  }
+
+  /**
+   * Returns a non-requiring corridor-assist command for a list of {@link FieldCorridor}s using
+   * default centering gains. Use this when passing a pre-built list of field-symmetric corridors.
+   *
+   * @param corridors field corridors to assist through
+   * @return non-requiring corridor-assist command
+   */
+  public CorridorAssistCommand corridorAssist(java.util.List<FieldCorridor> corridors) {
+    return new CorridorAssistCommand(this, corridors);
+  }
+
+  /**
+   * Returns a non-requiring corridor-assist command with custom lateral centering gains. Use this
+   * when tuning how firmly the robot centers inside narrow passages.
+   *
+   * @param corridors field corridors to assist through
+   * @param config lateral centering gain and speed cap
+   * @return non-requiring corridor-assist command
+   */
+  public CorridorAssistCommand corridorAssist(
+      java.util.List<FieldCorridor> corridors, CorridorAssistCommand.Config config) {
+    return new CorridorAssistCommand(this, corridors, config);
+  }
+
+  /**
    * Returns a non-requiring command that locks chassis heading to {@code targetHeading} using the
    * physics-derived {@link HeadingController} while leaving driver translation active. Bind with
    * {@code whileTrue(...)} to snap to a field angle (such as a feeder station, intake wall, or
@@ -629,6 +851,36 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    */
   public Command aimAtPoint(Supplier<Translation2d> fieldTargetMeters, Rotation2d robotFaceOffset) {
     return ChassisCommands.aimAtPoint(this, fieldTargetMeters, robotFaceOffset);
+  }
+
+  /**
+   * Returns a non-requiring shoot-on-the-move aiming command backed by {@link ShotSolver} with full
+   * driver translation active. Bind with {@code whileTrue(...)} to aim continuously at a virtual
+   * compensated target while reading {@code getLatestSolution()} for flywheel/hood lookup and
+   * {@code isWithinMissRadius(...)} for shot readiness.
+   *
+   * @param solver configured shoot-on-the-move solver
+   * @param fieldTargetMeters supplier returning the stationary field target coordinate, in meters
+   * @return non-requiring moving-target aiming command
+   */
+  public AimAtMovingTargetCommand aimAtMovingTarget(
+      ShotSolver solver, Supplier<Translation2d> fieldTargetMeters) {
+    return new AimAtMovingTargetCommand(this, solver, fieldTargetMeters);
+  }
+
+  /**
+   * Returns a non-requiring shoot-on-the-move aiming command backed by {@link ShotSolver} that also
+   * scales driver translation by {@code translationScale}. Use this when slowing the robot slightly
+   * while holding the launch button.
+   *
+   * @param solver configured shoot-on-the-move solver
+   * @param fieldTargetMeters supplier returning the stationary field target coordinate, in meters
+   * @param translationScale multiplier applied to robot-frame X/Y velocity while aiming
+   * @return non-requiring moving-target aiming command
+   */
+  public AimAtMovingTargetCommand aimAtMovingTarget(
+      ShotSolver solver, Supplier<Translation2d> fieldTargetMeters, double translationScale) {
+    return new AimAtMovingTargetCommand(this, solver, fieldTargetMeters, translationScale);
   }
 
   /**
@@ -739,6 +991,142 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   public Command sysIdDynamic(SysIdRoutine.Direction direction) {
     return ChassisCommands.wrapSysIdCommand(
         this, v -> loop.characterizing = v, sysIdRoutine.dynamic(direction));
+  }
+
+  /**
+   * Returns a defensive copy of the latest measured module positions (FL, FR, BL, BR). Use this in
+   * wheel-radius characterization or custom diagnostics.
+   *
+   * @return 4-element array of measured wheel distances and steer angles
+   */
+  public edu.wpi.first.math.kinematics.SwerveModulePosition[] getModulePositions() {
+    edu.wpi.first.math.kinematics.SwerveModulePosition[] copy =
+        new edu.wpi.first.math.kinematics.SwerveModulePosition[4];
+    for (int i = 0; i < 4; i++) {
+      copy[i] =
+          new edu.wpi.first.math.kinematics.SwerveModulePosition(
+              loop.ioInputs.modulePositions[i].distanceMeters,
+              loop.ioInputs.modulePositions[i].angle);
+    }
+    return copy;
+  }
+
+  /**
+   * Attaches an {@link InputRecorder} to capture per-loop drivetrain sensor inputs and vision
+   * measurements for deterministic offline replay, or passes {@code null} to stop recording. Use
+   * this when debugging rare on-field vision or slip edge cases offline in JUnit.
+   *
+   * @param recorder recorder instance, or {@code null} to detach
+   */
+  public void setInputRecorder(InputRecorder recorder) {
+    loop.setInputRecorder(recorder);
+  }
+
+  /**
+   * Deterministically replays a sequence of recorded {@link InputFrame}s through a fresh {@code
+   * SwerveChassis} without physical or simulated CAN hardware, returning the sequence of fused
+   * robot poses. Use this in JUnit tests to reproduce match pose-estimation behavior offline.
+   *
+   * @param config drivetrain configuration matching the recorded robot
+   * @param frames chronological recorded input frames
+   * @return replayed fused poses (one per input frame)
+   */
+  public static java.util.List<Pose2d> replay(
+      SwerveChassisConfig config, java.util.List<InputFrame> frames) {
+    return ReplayDrivetrainIO.runReplay(config, frames, null);
+  }
+
+  /**
+   * Deterministically replays recorded {@link InputFrame}s through a fresh {@code SwerveChassis},
+   * invoking {@code perTickHook} on each tick for custom assertions or control experiments.
+   *
+   * @param config drivetrain configuration matching the recorded robot
+   * @param frames chronological recorded input frames
+   * @param perTickHook optional callback invoked each tick after sensor and vision fusion
+   * @return replayed fused poses (one per input frame)
+   */
+  public static java.util.List<Pose2d> replay(
+      SwerveChassisConfig config,
+      java.util.List<InputFrame> frames,
+      java.util.function.Consumer<SwerveChassis> perTickHook) {
+    return ReplayDrivetrainIO.runReplay(config, frames, perTickHook);
+  }
+
+  /**
+   * Registers a disabled-mode {@link StartPoseAlert} comparing the chassis's live pose against the
+   * selected autonomous routine's expected starting pose. Call once in {@code RobotContainer} so
+   * field crew immediately sees a Driver Station alert (and optional LED trigger via {@code
+   * isMismatchActive()}) if the robot is placed off-mark before autonomous.
+   *
+   * @param expectedStartPose supplier returning the expected starting field pose (may return {@code
+   *     null} when no routine is selected)
+   * @param positionToleranceMeters maximum allowed translation disagreement, in meters
+   * @param headingTolerance maximum allowed wrapped heading disagreement
+   * @return managed {@link StartPoseAlert} polled automatically during {@link #periodic()}
+   */
+  public StartPoseAlert startPoseAlert(
+      Supplier<Pose2d> expectedStartPose,
+      double positionToleranceMeters,
+      Rotation2d headingTolerance) {
+    return loop.registerStartPoseAlert(
+        expectedStartPose, positionToleranceMeters, headingTolerance);
+  }
+
+  /**
+   * Returns a one-button in-place wheel-radius characterization command spinning at the default
+   * {@code 1.0 rad/s} and publishing the measured wheel radius under {@code
+   * /Swerve/Characterization/}. Bind temporarily in test/pit mode to measure tire tread wear.
+   *
+   * @return wheel-radius characterization command
+   */
+  public WheelRadiusCharacterizationCommand wheelRadiusCharacterization() {
+    return new WheelRadiusCharacterizationCommand(this);
+  }
+
+  /**
+   * Returns an in-place wheel-radius characterization command spinning at {@code maxOmegaRadPerSec}
+   * (positive = CCW, negative = CW). Use this when testing both spin directions to verify
+   * consistent radius measurements.
+   *
+   * @param maxOmegaRadPerSec target steady angular velocity, in rad/s
+   * @return wheel-radius characterization command
+   */
+  public WheelRadiusCharacterizationCommand wheelRadiusCharacterization(double maxOmegaRadPerSec) {
+    return new WheelRadiusCharacterizationCommand(this, maxOmegaRadPerSec);
+  }
+
+  /**
+   * Returns a WPILib SysId quasistatic characterization command for all four steer motors. Bind
+   * temporarily when characterizing azimuth {@code kS}, {@code kV}, and {@code kA}.
+   *
+   * @param direction forward or reverse ramp direction
+   * @return steer SysId quasistatic command
+   */
+  public Command steerSysIdQuasistatic(SysIdRoutine.Direction direction) {
+    return ChassisCommands.wrapSteerSysIdCommand(
+        this, v -> loop.characterizing = v, steerSysIdRoutine.quasistatic(direction));
+  }
+
+  /**
+   * Returns a WPILib SysId dynamic characterization command for all four steer motors. Bind
+   * temporarily alongside {@link #steerSysIdQuasistatic} when characterizing steer gains.
+   *
+   * @param direction forward or reverse step direction
+   * @return steer SysId dynamic command
+   */
+  public Command steerSysIdDynamic(SysIdRoutine.Direction direction) {
+    return ChassisCommands.wrapSteerSysIdCommand(
+        this, v -> loop.characterizing = v, steerSysIdRoutine.dynamic(direction));
+  }
+
+  /**
+   * Applies open-loop {@code volts} to all four steer motors while holding drive motors at idle
+   * brake. Used internally by steer SysId routines and bench azimuth checks.
+   *
+   * @param volts open-loop voltage applied to all four steer motors
+   */
+  public void steerSysIdVoltage(double volts) {
+    loop.io.setVoltageTurn(volts);
   }
 
   /**

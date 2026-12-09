@@ -51,17 +51,34 @@ Robot Code (Chassis, Vision, Robot)
 | --------------- | ---------- |
 | Change CAN IDs, encoder offsets, or motor inversions | Robot's `Chassis.java` using `ModuleWiring` |
 | Change wheel size, gear ratios, mass, COM, or current limits | Robot's `Chassis.java` using `SwerveChassisConfig.Builder` |
-| Change default TalonFX drive/turn gains or motor config | `SwerveChassisConfig.resolveModule(...)` |
-| Change wheel cosine scaling, turn deadband, or standstill 0 V brake | `SwerveModule.conditionCommand(...)` + `SwerveModuleTest` |
-| Change traction, anti-tip, or battery-budget clamping | `DrivetrainDynamics` / `SwerveSetpointGenerator` + `DrivetrainDynamicsTest` |
+| Change default TalonFX drive/turn gains or motor config | `ModuleConfigResolver` (`SwerveChassisConfig`) |
+| Change wheel cosine scaling, turn deadband, coupling, or standstill 0 V brake | `SwerveModule.conditionCommand(...)` + `DriveSteerCouplingMath` |
+| Change high-rate odometry sampling (200/250 Hz) or sample timestamps | `OdometrySampler`, `OdometryQueue`, `OdometrySampleFeeder`, `SampleTimeMath` |
+| Change 100 Hz inner swerve control loop or `followHighRate` handoff | `HighRateControlLoop`, `HighRateChassisController`, `ChassisLoopCoordinator` |
+| Change traction, anti-tip, force feedforward, or battery-budget clamping | `DrivetrainDynamics`, `SwerveSetpointGenerator`, `ModuleCommandResolver`, `ChassisForceMath` |
+| Change main-breaker thermal model or whole-robot priority current allocation | `com.overture.lib.energy` (`BreakerModel`, `EnergyBudget`, `BreakerThermalMath`, `CurrentBudgetMath`) |
 | Change online carpet grip adaptation or battery sag model | `GripEstimator` / `BatteryBudget` + `OnlineEstimatorsTest` |
-| Change heading lock or aim-at-point responsiveness | `HeadingController` + `HeadingControllerTest` |
-| Change Matador Cut dodge feel or trigger | `SwerveDodge` + `SwerveDodgeTest` |
-| Add/tune an AprilTag camera or change MegaTag1/2 settings | Robot's `Vision.java` using `CameraConfig.limelight(...)` / `CameraConfig.photon(...)` |
+| Change heading lock or aim-at-point responsiveness | `HeadingController` + `HeadingControlMath` + `AimMath` |
+| Change `driveToPose`, `maintainHeading`, or `corridorAssist` | `DriveToPoseCommand`/`PoseProfileMath`, `MaintainHeadingCommand`/`HeadingHoldMath`, `CorridorAssistCommand`/`CorridorMath` |
+| Change shoot-on-the-move virtual target or miss-radius readiness | `ShotSolver`, `ShotSolution`, `MovingTargetMath`, `AimRateMath`, `AimAtMovingTargetCommand` |
+| Change disabled auto-coast policy or starting-line pose alert | `CoastPolicy`/`StandstillMath`, `StartPoseAlert`/`PoseToleranceMath` |
+| Change wheel-radius characterization, steer SysId, or deterministic replay | `WheelRadiusCharacterizationCommand`/`WheelRadiusMath`, `ChassisCommands`, `InputRecorder`/`ReplayDrivetrainIO` |
+| Change Matador Cut dodge feel or trigger | `SwerveDodge` + `DodgeMath` + `SwerveDodgeTest` |
+| Add/tune an AprilTag camera, target status, or alliance pipelines | Robot's `Vision.java` using `CameraConfig.limelight(...)`, `OverVision`, `AlliancePipelineSelector` |
 | Change camera pose conversion, throttling, or yaw watchdog | `LimelightVisionCamera` / `PhotonVisionCamera` + `OverVisionTest` |
-| Change vision outlier gating or slip pose fusion | `SlipAwarePoseEstimator` (matrix math in `PoseFilterMath`, dashboard bindings in `SlipAwarePoseEstimatorTunables`) |
-| Change Pigeon 2 mount-pose rotation or gravity subtraction | `OverPigeon` + `OverPigeonTest` |
+| Change vision outlier gating, tilt scaling, or slip pose fusion | `SlipAwarePoseEstimator` (`PoseFilterMath`, `SlipMath`, `TiltMath`, `VisionGateMath`, `BlendMath`) |
+| Change Pigeon 2 mount-pose rotation, tilt, or gravity subtraction | `OverPigeon` + `OverPigeonTest` |
+| Change per-stage loop timing or overrun alerts | `LoopTimer` (`OvertureLoop`, `ChassisLoopCoordinator`) |
 | Bump WPILib / Phoenix 6 / PhotonLib versions | `build.gradle`, `vendordeps/*.json`, and `OvertureLib.json` |
+
+## Math vs. Logic Map (enforced by `LibraryRulesTest`)
+
+All equations, geometry, filters, and transcendental `Math.*` calls live in stateless `final` `*Math` utility classes (`<= 500` code lines/file, `<= 40` code lines/method across the whole library):
+
+- **Localization (`com.overture.lib.math`)**: `Mat3`, `PoseFilterMath`, `SlipMath`, `BlendMath`, `VisionGateMath`, `TiltMath`, `AimRateMath`, `MovingTargetMath`, `AxisMath`.
+- **Swerve control (`com.overture.lib.subsystems.swerve`)**: `ChassisFrameMath`, `AimMath`, `HeadingControlMath`, `DriveSteerCouplingMath`, `SampleTimeMath`, `StandstillMath`, `PoseProfileMath`, `HeadingHoldMath`, `CorridorMath`, `WheelRadiusMath`, `PoseToleranceMath`, `DodgeMath`.
+- **Dynamics (`com.overture.lib.subsystems.swerve.dynamics`)**: `TractionMath`, `WheelForceMath`, `ChassisForceMath`.
+- **Energy & vision**: `BreakerThermalMath`, `CurrentBudgetMath`, `VisionSpeedMath`.
 
 ## Making changes safely
 

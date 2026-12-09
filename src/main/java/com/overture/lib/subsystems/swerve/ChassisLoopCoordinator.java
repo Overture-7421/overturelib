@@ -4,14 +4,18 @@
 
 package com.overture.lib.subsystems.swerve;
 
+import com.overture.lib.energy.EnergyBudget;
 import com.overture.lib.math.ChassisAccels;
 import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.math.VisionMeasurement;
 import com.overture.lib.robots.RobotConstants;
+import com.overture.lib.subsystems.swerve.HighRateControlLoop.ControlIntent;
 import com.overture.lib.subsystems.swerve.dynamics.ChassisProfile;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.StepResult;
+import com.overture.lib.utils.Logging;
+import com.overture.lib.utils.LoopTimer;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
@@ -23,6 +27,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 
@@ -42,7 +47,16 @@ final class ChassisLoopCoordinator {
   final SwerveDriveKinematics kinematics;
   final SlipAwarePoseEstimator odometry;
   final DrivetrainDynamics dynamics;
+  final EnergyBudget energyBudget;
   final ChassisTelemetry telemetry;
+  final LoopTimer loopTimer;
+  final CoastPolicy coastPolicy = new CoastPolicy();
+  final HighRateControlLoop highRateLoop;
+  private final ReentrantLock controlLock = new ReentrantLock();
+  private final OdometrySampleFeeder sampleFeeder = new OdometrySampleFeeder();
+  private final double minDrivetrainBudgetAmps;
+  private final double maxDrivetrainBudgetAmps;
+  private boolean appliedNeutralCoast = false;
 
   private final SwerveModuleState[] lastCommandedStates = {
     new SwerveModuleState(),
@@ -51,44 +65,56 @@ final class ChassisLoopCoordinator {
     new SwerveModuleState()
   };
 
-  Pose2d latestPose = new Pose2d();
-  ChassisSpeeds currentSpeeds = new ChassisSpeeds();
+  volatile Pose2d latestPose = new Pose2d();
+  volatile ChassisSpeeds currentSpeeds = new ChassisSpeeds();
   private ChassisSpeeds lastSpeeds = new ChassisSpeeds();
-  ChassisAccels currentAccels = new ChassisAccels();
+  volatile ChassisAccels currentAccels = new ChassisAccels();
 
   private ChassisSpeeds pendingSpeeds = new ChassisSpeeds();
+  private ChassisForces pendingForces = ChassisForces.ZERO;
   private boolean pendingXMode = false;
   private Translation2d pendingCenterOfRotation = kOrigin;
-  Translation2d activeCenterOfRotation = kOrigin;
+  volatile Translation2d activeCenterOfRotation = kOrigin;
   private final List<SpeedModifier> pendingModifiers = new ArrayList<>(4);
+  private final List<StartPoseAlert> startPoseAlerts = new ArrayList<>(2);
+  private volatile HighRateChassisController activeHighRateController = null;
+  private volatile InputRecorder inputRecorder = null;
 
-  boolean acceptingVisionMeasurements = true;
-  boolean characterizing = false;
+  volatile boolean acceptingVisionMeasurements = true;
+  volatile boolean characterizing = false;
   private ChassisState latestChassisState = null;
   private boolean outputsFlushed = true;
   private double lastPeriodicTimestamp;
+  private double lastControlStepTimestamp = Double.NaN;
+  private int lastOdometrySampleCount = 0;
+  private int controlStepsThisLoop = 0;
   private boolean wasEnabled = false;
 
   /**
-   * Constructs the coordinator, performs an initial batched sensor read, initializes odometry and
-   * dynamics, and restores any persisted carpet grip estimate.
+   * Constructs the coordinator, performs an initial batched sensor read, initializes odometry,
+   * dynamics, energy budget, and optional 100 Hz inner control loop, and restores any persisted
+   * carpet grip estimate.
    *
    * @param config complete drivetrain configuration
    * @param io hardware I/O seam
    * @param clockSeconds monotonic clock supplier, in seconds
    * @param enabledSupplier robot-enabled supplier
+   * @param startHighRateLoop {@code true} to launch the 100 Hz HAL {@code Notifier}
    */
   ChassisLoopCoordinator(
       SwerveChassisConfig config,
       DrivetrainIO io,
       DoubleSupplier clockSeconds,
-      BooleanSupplier enabledSupplier) {
+      BooleanSupplier enabledSupplier,
+      boolean startHighRateLoop) {
     this.profile = config.profile;
     this.io = io;
     this.clockSeconds = clockSeconds;
     this.enabledSupplier = enabledSupplier;
     this.lastPeriodicTimestamp = clockSeconds.getAsDouble();
-    this.telemetry = new ChassisTelemetry(config.modules());
+    this.telemetry = new ChassisTelemetry(config.modules(), config.motorTempWarnC);
+    this.loopTimer = new LoopTimer("/Swerve/LoopTime");
+    this.highRateLoop = new HighRateControlLoop(config.controlLoopHz, this::stepHighRateTick);
     this.kinematics = new SwerveDriveKinematics(profile.moduleLocations());
 
     io.readInputs(ioInputs);
@@ -101,9 +127,27 @@ final class ChassisLoopCoordinator {
             new Pose2d(),
             config.estimatorConfig);
     this.dynamics = createDynamics(config);
+    this.minDrivetrainBudgetAmps = config.minDrivetrainBudgetAmps;
+    this.maxDrivetrainBudgetAmps = config.maxDrivetrainBudgetAmps;
+    this.energyBudget = new EnergyBudget(config.mainBreakerRatingAmps, config.totalCurrentSupplier);
+    registerDrivetrainEnergyConsumer(config);
     if (Preferences.containsKey(kPersistedGripKey)) {
       dynamics.setEstimatedMu(Preferences.getDouble(kPersistedGripKey, profile.defaultCoF()));
     }
+    if (startHighRateLoop) {
+      highRateLoop.start();
+    }
+  }
+
+  /** Registers the drivetrain as a priority consumer in {@link #energyBudget}. */
+  private void registerDrivetrainEnergyConsumer(SwerveChassisConfig config) {
+    double nominalPerMotorSupplyA = profile.supplyCurrentLimitAmps();
+    energyBudget.registerConsumer(
+        "Drivetrain",
+        EnergyBudget.kPriorityDrivetrain,
+        Math.max(40.0, config.minDrivetrainBudgetAmps),
+        Math.max(config.maxDrivetrainBudgetAmps, 4.0 * nominalPerMotorSupplyA),
+        totalAmps -> io.setDriveSupplyCurrentLimit(Math.max(15.0, totalAmps / 4.0)));
   }
 
   /** Creates {@link DrivetrainDynamics} seeded with the initial measured wheel angles. */
@@ -134,28 +178,63 @@ final class ChassisLoopCoordinator {
     if (!outputsFlushed && latestChassisState != null) {
       flushOutputs();
     }
+    loopTimer.begin();
     io.readInputs(ioInputs);
-    double dt = measurePeriod();
-    latestChassisState = updateOdometry(dt);
+    loopTimer.mark("Sensors");
+    controlLock.lock();
+    try {
+      double dt = measurePeriod();
+      latestChassisState = updateOdometry(dt);
+      updateCoastState(dt);
+    } finally {
+      controlLock.unlock();
+    }
+    for (int i = 0; i < startPoseAlerts.size(); i++) {
+      startPoseAlerts.get(i).update();
+    }
+    loopTimer.mark("Odometry");
     outputsFlushed = false;
   }
 
-  /**
-   * Persists the session carpet grip estimate into {@link Preferences} on enabled->disabled edge.
-   */
+  /** Updates disabled-mode odometry trust and persists carpet grip on enabled->disabled edge. */
   private void handleEnableTransition() {
     boolean enabled = enabledSupplier.getAsBoolean();
-    if (wasEnabled && !enabled) {
-      double prev =
-          Preferences.containsKey(kPersistedGripKey)
-              ? Preferences.getDouble(kPersistedGripKey, Double.NaN)
-              : Double.NaN;
-      double next = dynamics.finishSessionAndComputePersistedMu(prev);
-      if (Double.isFinite(next)) {
-        Preferences.setDouble(kPersistedGripKey, next);
-      }
+    if (!enabled) {
+      highRateLoop.clearIntent();
     }
-    wasEnabled = enabled;
+    controlLock.lock();
+    try {
+      odometry.setDisabled(!enabled);
+      if (wasEnabled && !enabled) {
+        double prev =
+            Preferences.containsKey(kPersistedGripKey)
+                ? Preferences.getDouble(kPersistedGripKey, Double.NaN)
+                : Double.NaN;
+        double next = dynamics.finishSessionAndComputePersistedMu(prev);
+        if (Double.isFinite(next)) {
+          Preferences.setDouble(kPersistedGripKey, next);
+        }
+      }
+      wasEnabled = enabled;
+    } finally {
+      controlLock.unlock();
+    }
+  }
+
+  /** Evaluates {@link CoastPolicy} and dispatches async neutral mode on state changes. */
+  private void updateCoastState(double dt) {
+    boolean enabled = enabledSupplier.getAsBoolean();
+    boolean wantCoast =
+        coastPolicy.update(
+            enabled,
+            currentSpeeds.vxMetersPerSecond,
+            currentSpeeds.vyMetersPerSecond,
+            currentSpeeds.omegaRadiansPerSecond,
+            dt);
+    if (wantCoast != appliedNeutralCoast) {
+      appliedNeutralCoast = wantCoast;
+      io.setNeutralCoast(wantCoast);
+    }
   }
 
   /**
@@ -166,18 +245,137 @@ final class ChassisLoopCoordinator {
     if (outputsFlushed || latestChassisState == null) {
       return;
     }
-    ChassisState state =
-        new ChassisState(
-            latestPose,
-            latestChassisState.measuredSpeeds(),
-            latestChassisState.measuredAccels(),
-            latestChassisState.dtSeconds(),
-            latestChassisState.timestampSeconds());
-    latestChassisState = state;
-
-    if (!characterizing) {
-      dispatchDynamicsStep(state);
+    int reportedSteps;
+    controlLock.lock();
+    try {
+      double now = latestChassisState.timestampSeconds();
+      double stepDt = measureControlStepDt(now, latestChassisState.dtSeconds());
+      ChassisState state = new ChassisState(latestPose, currentSpeeds, currentAccels, stepDt, now);
+      latestChassisState = state;
+      ControlIntent intent = snapshotIntent(now);
+      if (!characterizing) {
+        if (enabledSupplier.getAsBoolean()) {
+          highRateLoop.publishIntent(intent);
+        } else {
+          highRateLoop.clearIntent();
+        }
+        dispatchControlStep(state, intent);
+        lastControlStepTimestamp = now;
+        controlStepsThisLoop++;
+      } else {
+        highRateLoop.clearIntent();
+      }
+      reportedSteps = controlStepsThisLoop;
+      controlStepsThisLoop = 0;
+      loopTimer.mark("Dynamics");
+      publishTelemetrySnapshot(state, reportedSteps);
+      InputRecorder rec = inputRecorder;
+      if (rec != null) {
+        rec.recordTick(now, enabledSupplier.getAsBoolean(), ioInputs, latestPose);
+      }
+    } finally {
+      controlLock.unlock();
     }
+    loopTimer.mark("Telemetry");
+    loopTimer.end();
+    clearLoopIntents();
+    outputsFlushed = true;
+  }
+
+  /**
+   * Executes one high-rate inner control tick (invoked by the 100 Hz {@link HighRateControlLoop}
+   * {@code Notifier} or directly in unit tests). Drains queued 200/250 Hz odometry samples without
+   * issuing a full CAN refresh and steps {@link DrivetrainDynamics} + hardware outputs atomically.
+   */
+  void stepHighRateTick() {
+    if (characterizing || !enabledSupplier.getAsBoolean() || !controlLock.tryLock()) {
+      return;
+    }
+    try {
+      double now = clockSeconds.getAsDouble();
+      ControlIntent intent = highRateLoop.activeIntentAt(now);
+      if (intent == null || !highRateLoop.shouldRunMidTick(now, lastControlStepTimestamp)) {
+        return;
+      }
+      drainMidTickOdometry();
+      double stepDt = measureControlStepDt(now, 1.0 / highRateLoop.getRateHz());
+      ChassisState state = new ChassisState(latestPose, currentSpeeds, currentAccels, stepDt, now);
+      dispatchControlStep(state, intent);
+      lastControlStepTimestamp = now;
+      controlStepsThisLoop++;
+    } finally {
+      controlLock.unlock();
+    }
+  }
+
+  /** Releases internal telemetry alerts, high-rate loop, loop timer, and hardware sampler. */
+  void close() {
+    highRateLoop.close();
+    io.close();
+    energyBudget.close();
+    for (int i = 0; i < startPoseAlerts.size(); i++) {
+      startPoseAlerts.get(i).close();
+    }
+    startPoseAlerts.clear();
+    telemetry.close();
+    loopTimer.close();
+  }
+
+  /** Registers a {@link StartPoseAlert} to be polled automatically on each periodic tick. */
+  StartPoseAlert registerStartPoseAlert(
+      java.util.function.Supplier<Pose2d> expectedStartPose,
+      double positionToleranceMeters,
+      Rotation2d headingTolerance) {
+    StartPoseAlert alert =
+        new StartPoseAlert(
+            () -> latestPose,
+            expectedStartPose,
+            enabledSupplier,
+            positionToleranceMeters,
+            headingTolerance);
+    startPoseAlerts.add(alert);
+    return alert;
+  }
+
+  /** Resolves {@code intent}, steps {@link DrivetrainDynamics}, and sends commands to hardware. */
+  private void dispatchControlStep(ChassisState state, ControlIntent intent) {
+    activeCenterOfRotation = intent.centerOfRotation();
+    HighRateChassisController.ControlOutput resolved =
+        HighRateControlLoop.resolveStepOutput(state, intent);
+    StepResult step =
+        dynamics.step(
+            resolved.speeds(),
+            currentSpeeds,
+            activeCenterOfRotation,
+            intent.xMode(),
+            ioInputs.batteryVoltageV,
+            state.dtSeconds(),
+            state.timestampSeconds(),
+            resolved.forces());
+    ModuleCommand[] cmds = step.moduleCommands();
+    for (int i = 0; i < 4; i++) {
+      lastCommandedStates[i] = cmds[i].targetState();
+    }
+    io.setModuleCommands(cmds, intent.xMode());
+  }
+
+  /** Captures an immutable {@link ControlIntent} snapshot for the 100 Hz inner loop. */
+  private ControlIntent snapshotIntent(double now) {
+    return new ControlIntent(
+        new ChassisSpeeds(
+            pendingSpeeds.vxMetersPerSecond,
+            pendingSpeeds.vyMetersPerSecond,
+            pendingSpeeds.omegaRadiansPerSecond),
+        pendingForces,
+        pendingXMode,
+        pendingCenterOfRotation,
+        pendingModifiers.isEmpty() ? List.of() : List.copyOf(pendingModifiers),
+        activeHighRateController,
+        now + HighRateControlLoop.kIntentTimeoutSeconds);
+  }
+
+  /** Publishes all chassis telemetry plus high-rate inner-loop step cadence. */
+  private void publishTelemetrySnapshot(ChassisState state, int controlSteps) {
     telemetry.publishAll(
         state.timestampSeconds(),
         latestPose,
@@ -185,30 +383,41 @@ final class ChassisLoopCoordinator {
         activeCenterOfRotation,
         dynamics,
         odometry,
+        lastOdometrySampleCount,
+        appliedNeutralCoast,
         ioInputs,
         lastCommandedStates,
         io);
-    clearLoopIntents();
-    outputsFlushed = true;
+    Logging.logDouble(
+        "/Swerve/LoopTime/ControlStepsPerLoop",
+        controlSteps,
+        "count",
+        Logging.Destination.LOG_ONLY);
   }
 
-  /** Resolves desired velocity intent, steps {@link DrivetrainDynamics}, and sends commands. */
-  private void dispatchDynamicsStep(ChassisState state) {
-    ChassisSpeeds desired = resolveIntent(state);
-    StepResult step =
-        dynamics.step(
-            desired,
-            currentSpeeds,
-            activeCenterOfRotation,
-            pendingXMode,
-            ioInputs.batteryVoltageV,
-            state.dtSeconds(),
-            state.timestampSeconds());
-    ModuleCommand[] cmds = step.moduleCommands();
-    for (int i = 0; i < 4; i++) {
-      lastCommandedStates[i] = cmds[i].targetState();
+  /**
+   * Measures elapsed time since the previous control step, falling back on first tick or spikes.
+   */
+  private double measureControlStepDt(double now, double fallbackDt) {
+    if (!Double.isFinite(lastControlStepTimestamp)) {
+      return fallbackDt;
     }
-    io.setModuleCommands(cmds, pendingXMode);
+    double dt = now - lastControlStepTimestamp;
+    return (dt > 1e-4 && dt < 0.25) ? dt : fallbackDt;
+  }
+
+  /** Drains buffered 200/250 Hz odometry samples on a 100 Hz mid-tick without CAN refreshAll. */
+  private void drainMidTickOdometry() {
+    OdometrySample newest = sampleFeeder.drainMidTick(io, odometry);
+    if (newest != null) {
+      latestPose = odometry.getEstimatedPosition();
+      if (newest.moduleStates() != null) {
+        currentSpeeds = kinematics.toChassisSpeeds(newest.moduleStates());
+      }
+      if (Double.isFinite(newest.gyroOmegaRadPerSec())) {
+        ioInputs.gyroOmegaRadPerSec = newest.gyroOmegaRadPerSec();
+      }
+    }
   }
 
   /** Measures elapsed loop period in seconds, clamping to nominal loop time on spikes. */
@@ -219,12 +428,11 @@ final class ChassisLoopCoordinator {
     return (dt > 0.0 && dt < 0.5) ? dt : RobotConstants.kLoopTime;
   }
 
-  /** Updates pose estimator, measured speeds/accels, and dynamics sensor observers. */
+  /** Updates pose estimator (draining high-rate samples), measured speeds/accels, and observers. */
   private ChassisState updateOdometry(double dt) {
     double now = clockSeconds.getAsDouble();
     Translation2d imuAccel = ioInputs.linearAccelRobot;
-    odometry.updateWithTime(
-        now, ioInputs.yaw, ioInputs.modulePositions, imuAccel.getX(), imuAccel.getY());
+    lastOdometrySampleCount = sampleFeeder.feedPeriodic(odometry, ioInputs, now, imuAccel);
     latestPose = odometry.getEstimatedPosition();
     currentSpeeds = kinematics.toChassisSpeeds(ioInputs.moduleStates);
     currentAccels = new ChassisAccels(currentSpeeds, lastSpeeds, dt);
@@ -241,29 +449,33 @@ final class ChassisLoopCoordinator {
         imuAccel,
         dt,
         now);
+    updateEnergyBudget(dt, now);
     return new ChassisState(latestPose, currentSpeeds, currentAccels, dt, now);
   }
 
-  /** Applies active {@link SpeedModifier}s and off-center pivot conversion to loop intent. */
-  private ChassisSpeeds resolveIntent(ChassisState state) {
-    ChassisSpeeds target =
-        new ChassisSpeeds(
-            pendingSpeeds.vxMetersPerSecond,
-            pendingSpeeds.vyMetersPerSecond,
-            pendingSpeeds.omegaRadiansPerSecond);
-    for (int i = 0; i < pendingModifiers.size(); i++) {
-      pendingModifiers.get(i).apply(target, state);
+  /** Updates {@link EnergyBudget} thermal breaker model and feeds its ceiling into dynamics. */
+  private void updateEnergyBudget(double dt, double now) {
+    double driveSupplyA = 0.0;
+    for (int i = 0; i < 4; i++) {
+      driveSupplyA += Math.max(0.0, ioInputs.driveSupplyCurrentsA[i]);
     }
-    activeCenterOfRotation = pendingCenterOfRotation;
-    if (activeCenterOfRotation.getNorm() > 1e-6) {
-      target = ChassisFrameMath.toChassisCenterSpeeds(target, activeCenterOfRotation);
-    }
-    return target;
+    double combinedBudgetA =
+        energyBudget.update(
+            dynamics.getBatterySagBudgetA(),
+            driveSupplyA,
+            minDrivetrainBudgetAmps,
+            maxDrivetrainBudgetAmps,
+            dt,
+            now);
+    dynamics.setExternalCurrentBudgetCeilingAmps(combinedBudgetA);
   }
 
-  /** Clears self-expiring per-loop speeds, X-mode request, pivot override, and modifiers. */
+  /**
+   * Clears self-expiring per-loop speeds, forces, X-mode request, pivot override, and modifiers.
+   */
   private void clearLoopIntents() {
     pendingSpeeds = new ChassisSpeeds();
+    pendingForces = ChassisForces.ZERO;
     pendingXMode = false;
     pendingCenterOfRotation = kOrigin;
     pendingModifiers.clear();
@@ -271,8 +483,13 @@ final class ChassisLoopCoordinator {
 
   /** Resets the estimated grip back to profile default and clears persisted {@link Preferences}. */
   void resetEstimatedGrip() {
-    dynamics.resetEstimatedMu();
-    Preferences.remove(kPersistedGripKey);
+    controlLock.lock();
+    try {
+      dynamics.resetEstimatedMu();
+      Preferences.remove(kPersistedGripKey);
+    } finally {
+      controlLock.unlock();
+    }
   }
 
   /**
@@ -281,8 +498,13 @@ final class ChassisLoopCoordinator {
    * @param pose known field pose
    */
   void resetPose(Pose2d pose) {
-    odometry.resetPosition(ioInputs.yaw, ioInputs.modulePositions, pose);
-    latestPose = odometry.getEstimatedPosition();
+    controlLock.lock();
+    try {
+      odometry.resetPosition(ioInputs.yaw, ioInputs.modulePositions, pose);
+      latestPose = odometry.getEstimatedPosition();
+    } finally {
+      controlLock.unlock();
+    }
   }
 
   /**
@@ -291,8 +513,13 @@ final class ChassisLoopCoordinator {
    * @param angleDegrees field heading in degrees
    */
   void resetHeading(double angleDegrees) {
-    odometry.resetRotation(Rotation2d.fromDegrees(angleDegrees));
-    latestPose = odometry.getEstimatedPosition();
+    controlLock.lock();
+    try {
+      odometry.resetRotation(Rotation2d.fromDegrees(angleDegrees));
+      latestPose = odometry.getEstimatedPosition();
+    } finally {
+      controlLock.unlock();
+    }
   }
 
   /**
@@ -305,11 +532,20 @@ final class ChassisLoopCoordinator {
     if (!acceptingVisionMeasurements) {
       return false;
     }
-    boolean fused = odometry.addVisionMeasurement(measurement);
-    if (fused) {
-      latestPose = odometry.getEstimatedPosition();
+    InputRecorder rec = inputRecorder;
+    if (rec != null) {
+      rec.recordVision(measurement);
     }
-    return fused;
+    controlLock.lock();
+    try {
+      boolean fused = odometry.addVisionMeasurement(measurement);
+      if (fused) {
+        latestPose = odometry.getEstimatedPosition();
+      }
+      return fused;
+    } finally {
+      controlLock.unlock();
+    }
   }
 
   /**
@@ -319,18 +555,44 @@ final class ChassisLoopCoordinator {
    * @return interpolated pose if history exists
    */
   Optional<Pose2d> samplePoseAt(double timestampSeconds) {
-    return odometry.sampleAt(timestampSeconds);
+    controlLock.lock();
+    try {
+      return odometry.sampleAt(timestampSeconds);
+    } finally {
+      controlLock.unlock();
+    }
+  }
+
+  /** Installs or clears an active high-rate inner-loop controller callback. */
+  void setHighRateController(HighRateChassisController controller) {
+    activeHighRateController = controller;
+  }
+
+  /** Attaches or detaches an {@link InputRecorder} for deterministic offline log replay. */
+  void setInputRecorder(InputRecorder recorder) {
+    inputRecorder = recorder;
   }
 
   /**
-   * Records desired robot-relative speeds for this tick only.
+   * Records desired robot-relative speeds for this tick only (clearing any external force FF).
    *
    * @param speeds desired robot-relative velocities
    */
   void setTargetSpeeds(ChassisSpeeds speeds) {
+    setTargetSpeeds(speeds, ChassisForces.ZERO);
+  }
+
+  /**
+   * Records desired robot-relative speeds and optional force feedforward for this tick only.
+   *
+   * @param speeds desired robot-relative velocities
+   * @param forces optional robot-relative chassis or per-wheel forces (nullable)
+   */
+  void setTargetSpeeds(ChassisSpeeds speeds, ChassisForces forces) {
     pendingSpeeds =
         new ChassisSpeeds(
             speeds.vxMetersPerSecond, speeds.vyMetersPerSecond, speeds.omegaRadiansPerSecond);
+    pendingForces = forces != null ? forces : ChassisForces.ZERO;
   }
 
   /** Requests defensive X-mode wheel lock for this tick only. */

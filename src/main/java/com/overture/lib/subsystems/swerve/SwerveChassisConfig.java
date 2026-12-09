@@ -6,6 +6,8 @@ package com.overture.lib.subsystems.swerve;
 
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.overture.lib.energy.BreakerThermalMath;
+import com.overture.lib.energy.PowerDistributionCurrentSource;
 import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.sensors.CanCoderConfig;
 import com.overture.lib.sensors.OverPigeon;
@@ -14,8 +16,10 @@ import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.geometry.Translation3d;
 import edu.wpi.first.math.system.plant.DCMotor;
+import edu.wpi.first.wpilibj.PowerDistribution;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
 
 /**
@@ -36,6 +40,7 @@ public final class SwerveChassisConfig {
     private final double wheelDiameterMeters;
     private final double driveGearRatio;
     private final double turnGearRatio;
+    private final double couplingGearRatio;
     private final boolean useFOCDrive;
     private final boolean useFOCTurn;
     private final DriveControlMode driveControlMode;
@@ -54,6 +59,7 @@ public final class SwerveChassisConfig {
         double wheelDiameterMeters,
         double driveGearRatio,
         double turnGearRatio,
+        double couplingGearRatio,
         boolean useFOCDrive,
         boolean useFOCTurn,
         DriveControlMode driveControlMode,
@@ -69,6 +75,7 @@ public final class SwerveChassisConfig {
       this.wheelDiameterMeters = wheelDiameterMeters;
       this.driveGearRatio = driveGearRatio;
       this.turnGearRatio = turnGearRatio;
+      this.couplingGearRatio = couplingGearRatio;
       this.useFOCDrive = useFOCDrive;
       this.useFOCTurn = useFOCTurn;
       this.driveControlMode = driveControlMode;
@@ -140,6 +147,16 @@ public final class SwerveChassisConfig {
      */
     public double turnGearRatio() {
       return turnGearRatio;
+    }
+
+    /**
+     * Returns the mechanical drive-to-steer coupling gear ratio (drive rotor rotations per azimuth
+     * rotation; {@code 0.0} when uncoupled). Use this when inspecting module coupling parameters.
+     *
+     * @return drive-to-steer coupling ratio, in drive rotor rotations per azimuth rotation
+     */
+    public double couplingGearRatio() {
+      return couplingGearRatio;
     }
 
     /**
@@ -291,6 +308,22 @@ public final class SwerveChassisConfig {
   /** Drive Slot 1 viscous current (A per wheel rps) cancelled during active braking. */
   public final double brakeDragKVAmpsPerWheelRps;
 
+  /** Motor temperature warning alert threshold in degrees Celsius (default {@code 80.0 C}). */
+  public final double motorTempWarnC;
+
+  /**
+   * Main circuit breaker continuous rating used by {@code EnergyBudget} (default {@code 120 A}).
+   */
+  public final double mainBreakerRatingAmps;
+
+  /**
+   * Optional whole-robot total current supplier (e.g. from {@link PowerDistribution}), nullable.
+   */
+  public final DoubleSupplier totalCurrentSupplier;
+
+  /** Target inner swerve control loop frequency in Hz (default {@code 100.0 Hz}). */
+  public final double controlLoopHz;
+
   /** Resolves the chassis profile, CAN bus, four corners, and controllers from {@code b}. */
   private SwerveChassisConfig(Builder b) {
     this.profile = b.profileBuilder.build();
@@ -304,21 +337,13 @@ public final class SwerveChassisConfig {
 
     double derivedKV = this.profile.derivedKVVoltsPerWheelRps();
     double derivedTurnKV = this.profile.derivedTurnKVVoltsPerAzimuthRps();
-    double motorROhms = this.profile.driveMotorResistanceOhms();
-    double slot1Kp = MathUtil.clamp(0.45 * derivedKV / motorROhms, 12.0, 18.0);
-
-    this.frontLeft =
-        ModuleConfigResolver.resolve(
-            b, this.profile, this.canBus, b.frontLeftWiring, derivedKV, derivedTurnKV, slot1Kp);
-    this.frontRight =
-        ModuleConfigResolver.resolve(
-            b, this.profile, this.canBus, b.frontRightWiring, derivedKV, derivedTurnKV, slot1Kp);
-    this.backLeft =
-        ModuleConfigResolver.resolve(
-            b, this.profile, this.canBus, b.backLeftWiring, derivedKV, derivedTurnKV, slot1Kp);
-    this.backRight =
-        ModuleConfigResolver.resolve(
-            b, this.profile, this.canBus, b.backRightWiring, derivedKV, derivedTurnKV, slot1Kp);
+    double slot1Kp =
+        MathUtil.clamp(0.45 * derivedKV / this.profile.driveMotorResistanceOhms(), 12.0, 18.0);
+    ResolvedModuleConfig[] resolved = resolveCorners(b, derivedKV, derivedTurnKV, slot1Kp);
+    this.frontLeft = resolved[0];
+    this.frontRight = resolved[1];
+    this.backLeft = resolved[2];
+    this.backRight = resolved[3];
 
     this.brakeDragKSAmps = this.frontLeft.driveMotorConfigInternal().Slot1.kS;
     this.brakeDragKVAmpsPerWheelRps = this.frontLeft.driveMotorConfigInternal().Slot1.kV;
@@ -331,6 +356,25 @@ public final class SwerveChassisConfig {
     this.batteryVoltageFloorV = b.batteryVoltageFloorV;
     this.minDrivetrainBudgetAmps = b.minDrivetrainBudgetAmps;
     this.maxDrivetrainBudgetAmps = b.maxDrivetrainBudgetAmps;
+    this.motorTempWarnC = b.motorTempWarnC;
+    this.mainBreakerRatingAmps = b.mainBreakerRatingAmps;
+    this.totalCurrentSupplier = b.totalCurrentSupplier;
+    this.controlLoopHz = b.controlLoopHz;
+  }
+
+  /** Resolves all four swerve corner configurations using {@link ModuleConfigResolver}. */
+  private ResolvedModuleConfig[] resolveCorners(
+      Builder b, double derivedKV, double derivedTurnKV, double slot1Kp) {
+    return new ResolvedModuleConfig[] {
+      ModuleConfigResolver.resolve(
+          b, this.profile, this.canBus, b.frontLeftWiring, derivedKV, derivedTurnKV, slot1Kp),
+      ModuleConfigResolver.resolve(
+          b, this.profile, this.canBus, b.frontRightWiring, derivedKV, derivedTurnKV, slot1Kp),
+      ModuleConfigResolver.resolve(
+          b, this.profile, this.canBus, b.backLeftWiring, derivedKV, derivedTurnKV, slot1Kp),
+      ModuleConfigResolver.resolve(
+          b, this.profile, this.canBus, b.backRightWiring, derivedKV, derivedTurnKV, slot1Kp)
+    };
   }
 
   /**
@@ -390,6 +434,11 @@ public final class SwerveChassisConfig {
     double batteryVoltageFloorV = 9.4;
     double minDrivetrainBudgetAmps = 55.0;
     double maxDrivetrainBudgetAmps = 115.0;
+    double motorTempWarnC = 80.0;
+    double couplingGearRatio = 0.0;
+    double mainBreakerRatingAmps = BreakerThermalMath.kDefaultRatingAmps;
+    DoubleSupplier totalCurrentSupplier;
+    double controlLoopHz = HighRateControlLoop.kDefaultRateHz;
 
     /**
      * Sets the drivetrain CAN bus by name (e.g. {@code "OverCANivore"} or {@code "rio"}). Use this
@@ -793,6 +842,98 @@ public final class SwerveChassisConfig {
      */
     public Builder dodgeConfig(SwerveDodge.Config config) {
       this.dodgeConfig = Objects.requireNonNull(config, "config");
+      return this;
+    }
+
+    /**
+     * Sets the temperature threshold above which swerve drive and turn motors raise a Driver
+     * Station overheat warning alert. Use this to alert pit crew early during back-to-back playoff
+     * matches; defaults to {@code 80.0 C}.
+     *
+     * @param warnTempCelsius warning threshold in degrees Celsius (must be positive and finite)
+     * @return this builder for chaining
+     */
+    public Builder motorTempWarnC(double warnTempCelsius) {
+      if (!Double.isFinite(warnTempCelsius) || warnTempCelsius <= 0.0) {
+        throw new IllegalArgumentException("motorTempWarnC must be finite and > 0");
+      }
+      this.motorTempWarnC = warnTempCelsius;
+      return this;
+    }
+
+    /**
+     * Sets the mechanical drive-to-steer bevel coupling ratio (drive rotor rotations induced per
+     * full azimuth rotation, matching Phoenix Tuner X's {@code kCoupleRatio}). Use this on coaxial
+     * swerve modules (such as SDS MK4i/MK4n) so rapid steering does not inject phantom travel into
+     * odometry or false slip residuals; defaults to {@code 0.0} (uncoupled).
+     *
+     * @param ratio drive rotor rotations per azimuth rotation (finite; may be positive, negative,
+     *     or {@code 0.0})
+     * @return this builder for chaining
+     */
+    public Builder couplingGearRatio(double ratio) {
+      if (!Double.isFinite(ratio)) {
+        throw new IllegalArgumentException("couplingGearRatio must be finite");
+      }
+      this.couplingGearRatio = ratio;
+      return this;
+    }
+
+    /**
+     * Sets the continuous current rating of the main circuit breaker modeled by {@link
+     * com.overture.lib.energy.EnergyBudget}. Defaults to {@code 120.0 A}; use this only if testing
+     * a non-standard breaker rating.
+     *
+     * @param ratingAmps breaker rating in amps (must be positive and finite)
+     * @return this builder for chaining
+     */
+    public Builder mainBreakerRatingAmps(double ratingAmps) {
+      if (!Double.isFinite(ratingAmps) || ratingAmps <= 0.0) {
+        throw new IllegalArgumentException("mainBreakerRatingAmps must be finite and > 0");
+      }
+      this.mainBreakerRatingAmps = ratingAmps;
+      return this;
+    }
+
+    /**
+     * Connects a WPILib {@link PowerDistribution} (PDH or PDP) so {@link
+     * com.overture.lib.energy.EnergyBudget} measures whole-robot total current directly. Use this
+     * in {@code Chassis} setup when your robot constructs a {@code PowerDistribution} object.
+     *
+     * @param powerDistribution robot PDH or PDP instance
+     * @return this builder for chaining
+     */
+    public Builder powerDistribution(PowerDistribution powerDistribution) {
+      this.totalCurrentSupplier = new PowerDistributionCurrentSource(powerDistribution);
+      return this;
+    }
+
+    /**
+     * Connects a custom whole-robot total current supplier (in amps) to {@link
+     * com.overture.lib.energy.EnergyBudget}. Use this in tests or custom power setups instead of
+     * {@link #powerDistribution(PowerDistribution)}.
+     *
+     * @param supplier supplier returning total robot current draw in amps (or {@code NaN})
+     * @return this builder for chaining
+     */
+    public Builder totalCurrentSupplier(DoubleSupplier supplier) {
+      this.totalCurrentSupplier = Objects.requireNonNull(supplier, "supplier");
+      return this;
+    }
+
+    /**
+     * Sets the target frequency of the inner swerve control {@link edu.wpi.first.wpilibj.Notifier}
+     * loop (default {@code 100.0 Hz}, clamped to {@code [50.0, 250.0] Hz}). Setting {@code 50.0}
+     * runs control synchronously with the 50 Hz command scheduler only.
+     *
+     * @param hz target inner control loop frequency, in Hz
+     * @return this builder for chaining
+     */
+    public Builder controlLoopHz(double hz) {
+      if (!Double.isFinite(hz) || hz < 50.0 || hz > 250.0) {
+        throw new IllegalArgumentException("controlLoopHz must be finite and in [50, 250]");
+      }
+      this.controlLoopHz = hz;
       return this;
     }
 

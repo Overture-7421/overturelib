@@ -26,7 +26,7 @@ import edu.wpi.first.wpilibj.RobotBase;
  */
 final class PhoenixPigeonIO implements PigeonIO {
   private static final double kDefaultMotionSignalHz = 100.0;
-  private static final double kDefaultOdometrySignalHz = 200.0;
+  private static final double kDefaultOdometrySignalHz = 250.0;
 
   private final Pigeon2 device;
   private final CANBus canBus;
@@ -119,6 +119,8 @@ final class PhoenixPigeonIO implements PigeonIO {
     return new BaseStatusSignal[] {
       yawSignal,
       angularVelocityZWorldSignal,
+      rollSignal,
+      pitchSignal,
       accelerationXSignal,
       accelerationYSignal,
       accelerationZSignal,
@@ -128,11 +130,12 @@ final class PhoenixPigeonIO implements PigeonIO {
     };
   }
 
-  /** Applies default 200 Hz odometry and 100 Hz motion update rates on the Pigeon 2. */
+  /** Applies default 250 Hz odometry and 100 Hz motion/tilt update rates on the Pigeon 2. */
   private void configureSignalFrequencies() {
     BaseStatusSignal.setUpdateFrequencyForAll(
         kDefaultOdometrySignalHz, yawSignal, angularVelocityZWorldSignal);
     BaseStatusSignal.setUpdateFrequencyForAll(kDefaultMotionSignalHz, linearAccelSignals);
+    BaseStatusSignal.setUpdateFrequencyForAll(kDefaultMotionSignalHz, simTiltSignals);
   }
 
   @Override
@@ -192,6 +195,16 @@ final class PhoenixPigeonIO implements PigeonIO {
   @Override
   public double getPitchDegrees() {
     return pitchSignal.refresh().getValueAsDouble();
+  }
+
+  @Override
+  public double getCachedPitchDegrees() {
+    return pitchSignal.getValueAsDouble();
+  }
+
+  @Override
+  public double getCachedRollDegrees() {
+    return rollSignal.getValueAsDouble();
   }
 
   @Override
