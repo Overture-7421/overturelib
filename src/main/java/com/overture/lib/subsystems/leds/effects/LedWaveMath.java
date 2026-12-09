@@ -6,6 +6,7 @@ package com.overture.lib.subsystems.leds.effects;
 
 /** Package-private waveform math helpers for animated LED effects. */
 final class LedWaveMath {
+  /** Utility class; not instantiable. */
   private LedWaveMath() {}
 
   /**

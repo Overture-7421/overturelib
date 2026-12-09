@@ -11,6 +11,7 @@ package com.overture.lib.math;
 final class VisionGateMath {
   private static final double kUntrustedHeadingStdDevRadians = 30.0;
 
+  /** Utility class; not instantiable. */
   private VisionGateMath() {}
 
   /**

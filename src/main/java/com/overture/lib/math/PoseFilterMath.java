@@ -21,6 +21,7 @@ import org.wpilib.math.util.MathUtil;
 final class PoseFilterMath {
   private static final double kCameraBiasMinVariance = 1e-5;
 
+  /** Utility class; not instantiable. */
   private PoseFilterMath() {}
 
   /**

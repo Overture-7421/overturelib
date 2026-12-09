@@ -136,6 +136,7 @@ public final class SwerveDodge {
     WAIT_NEUTRAL
   }
 
+  /** Utility class; not instantiable. */
   private SwerveDodge() {}
 
   /**

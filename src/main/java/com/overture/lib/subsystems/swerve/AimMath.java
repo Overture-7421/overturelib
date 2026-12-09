@@ -28,6 +28,7 @@ final class AimMath {
     static final AimTarget INVALID = new AimTarget(false, Rotation2d.ZERO, 0.0, 0.0);
   }
 
+  /** Utility class; not instantiable. */
   private AimMath() {}
 
   /**

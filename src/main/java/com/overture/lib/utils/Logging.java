@@ -145,6 +145,7 @@ public final class Logging {
   private static volatile LogSink logSink = kPhoenixSink;
   private static volatile Destination defaultDestination = Destination.LOG_ONLY;
 
+  /** Utility class; not instantiable. */
   private Logging() {}
 
   /**
@@ -585,20 +586,17 @@ public final class Logging {
 
   /* ---------------------------------------------------------------- internals */
 
-  // Package private rather than private so the routing decision can be asserted directly. Testing
-  // it through the public methods would mean calling SignalLogger, which needs the Phoenix natives
-  // on java.library.path, and those are not worth pulling into the test runtime for two branches.
+  /** Returns {@code true} when {@code destination} routes values into the signal log sink. */
   static boolean writesToLog(Destination destination) {
     return destination != Destination.DASHBOARD_ONLY;
   }
 
+  /** Returns {@code true} when {@code destination} publishes values to NetworkTables. */
   static boolean writesToDashboard(Destination destination) {
     return destination != Destination.LOG_ONLY;
   }
 
-  // The topic getters below take the path exactly as given, unlike getTable, which prepends a
-  // leading slash for you. Paths here are documented to start with one, so the topics land where
-  // the name says rather than beside the root.
+  /** Returns the cached NetworkTables struct publisher for {@code path}. */
   @SuppressWarnings("unchecked")
   private static <T> StructPublisher<T> structPublisher(String path, Struct<T> struct) {
     return (StructPublisher<T>)
@@ -606,6 +604,7 @@ public final class Logging {
             path, key -> ntInstance.getStructTopic(key, struct).publish());
   }
 
+  /** Returns the cached NetworkTables struct-array publisher for {@code path}. */
   @SuppressWarnings("unchecked")
   private static <T> StructArrayPublisher<T> structArrayPublisher(String path, Struct<T> struct) {
     return (StructArrayPublisher<T>)
@@ -613,15 +612,18 @@ public final class Logging {
             path, key -> ntInstance.getStructArrayTopic(key, struct).publish());
   }
 
+  /** Returns the cached NetworkTables double publisher for {@code path}. */
   private static DoublePublisher doublePublisher(String path) {
     return doublePublishers.computeIfAbsent(path, key -> ntInstance.getDoubleTopic(key).publish());
   }
 
+  /** Returns the cached NetworkTables boolean publisher for {@code path}. */
   private static BooleanPublisher booleanPublisher(String path) {
     return booleanPublishers.computeIfAbsent(
         path, key -> ntInstance.getBooleanTopic(key).publish());
   }
 
+  /** Returns the cached NetworkTables string publisher for {@code path}. */
   private static StringPublisher stringPublisher(String path) {
     return stringPublishers.computeIfAbsent(path, key -> ntInstance.getStringTopic(key).publish());
   }

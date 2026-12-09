@@ -19,6 +19,7 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
   private final OverPigeon pigeon;
   private final BaseStatusSignal[][] signalGroups;
 
+  /** Constructs hardware swerve modules, Pigeon 2, and batched CAN signal refresh groups. */
   PhoenixDrivetrainIO(SwerveChassisConfig config) {
     this.pigeon =
         config.pigeon != null ? config.pigeon : new OverPigeon(config.pigeonId, config.canBus);
@@ -32,6 +33,7 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
     this.signalGroups = buildSignalGroups(this.modules, this.pigeon);
   }
 
+  /** Groups signals into one batched refresh array when all devices share a single CAN bus. */
   private static BaseStatusSignal[][] buildSignalGroups(SwerveModule[] mods, OverPigeon pigeon) {
     boolean oneBus = true;
     for (int i = 1; i < mods.length; i++) {

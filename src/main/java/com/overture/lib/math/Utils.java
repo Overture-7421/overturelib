@@ -6,6 +6,7 @@ package com.overture.lib.math;
 
 /** Small math helpers shared across the library. */
 public final class Utils {
+  /** Utility class; not instantiable. */
   private Utils() {}
 
   /**

@@ -136,6 +136,7 @@ public final class HeadingController {
     this.toleranceRadians = Math.max(0.0, toleranceRadians);
   }
 
+  /** Copy constructor used by {@link #fromProfile(ChassisProfile)} to clone internal state. */
   private HeadingController(HeadingController other) {
     this(
         other.profile,
@@ -151,6 +152,7 @@ public final class HeadingController {
         other.toleranceRadians);
   }
 
+  /** Internal full-parameter constructor shared by profile-derived and manual factories. */
   private HeadingController(
       ChassisProfile profile,
       double avgModuleRadiusM,
@@ -270,6 +272,7 @@ public final class HeadingController {
     return calculate(currentHeading, measuredOmegaRadPerSec, targetHeading, 0.0);
   }
 
+  /** Evaluates deadband, lead-predicted PTOS feedback, and rate/accel feedforward (rad/s). */
   private double calculateInternal(
       Rotation2d currentHeading,
       double measuredOmegaRadPerSec,

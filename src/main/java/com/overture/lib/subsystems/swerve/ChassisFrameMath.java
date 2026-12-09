@@ -13,6 +13,7 @@ import org.wpilib.math.kinematics.ChassisVelocities;
  * Package-private pure kinematics and rigid-body frame-transform helpers for {@link SwerveChassis}.
  */
 final class ChassisFrameMath {
+  /** Utility class; not instantiable. */
   private ChassisFrameMath() {}
 
   /**

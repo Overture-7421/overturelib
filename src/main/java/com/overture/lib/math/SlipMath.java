@@ -13,6 +13,7 @@ final class SlipMath {
   private static final double kKinematicExcessWeight = 6.0;
   private static final double kOmegaExcessWeight = 3.0;
 
+  /** Utility class; not instantiable. */
   private SlipMath() {}
 
   /**

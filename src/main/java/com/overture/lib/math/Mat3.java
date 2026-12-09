@@ -17,6 +17,7 @@ final class Mat3 {
   private static final double kMinVariance = 1e-9;
   private static final double kSingularDeterminantThreshold = 1e-18;
 
+  /** Utility class; not instantiable. */
   private Mat3() {}
 
   /** Fills all 9 entries of {@code m} with {@code 0.0}. */

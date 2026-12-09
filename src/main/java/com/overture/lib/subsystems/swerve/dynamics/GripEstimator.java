@@ -154,6 +154,7 @@ public final class GripEstimator {
     return transSpeeds;
   }
 
+  /** Returns the average of the two middle elements of a 4-element array. */
   private static double medianOfFour(double[] values) {
     double[] sorted = values.clone();
     Arrays.sort(sorted);
@@ -287,6 +288,7 @@ public final class GripEstimator {
     }
   }
 
+  /** Accumulates distance-weighted grip samples for cross-match persistence on disable. */
   private void recordSessionGripSample(double medianSpeed, double dt) {
     if (medianSpeed > kMinWheelSpeedMps) {
       double distStep = medianSpeed * dt;

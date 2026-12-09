@@ -8,6 +8,7 @@ import org.wpilib.math.kinematics.ChassisVelocities;
 
 /** Package-private pure kinematics magnitude helpers for vision yaw-watchdog gating. */
 final class VisionSpeedMath {
+  /** Utility class; not instantiable. */
   private VisionSpeedMath() {}
 
   /**

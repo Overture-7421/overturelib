@@ -78,6 +78,7 @@ public class ChassisAccels {
         clamp((currentSpeed.omega - lastSpeed.omega) / periodSeconds, kMaxAngularAccel);
   }
 
+  /** Symmetrically clamps {@code accel} to {@code [-limit, +limit]}. */
   private static double clamp(double accel, double limit) {
     if (Math.abs(accel) > limit) {
       return Math.copySign(limit, accel);

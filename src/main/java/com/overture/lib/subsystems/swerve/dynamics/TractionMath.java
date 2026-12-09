@@ -15,6 +15,7 @@ final class TractionMath {
   private static final double kYawReserveMinFraction = 0.35;
   private static final double kYawReserveMaxFraction = 0.98;
 
+  /** Utility class; not instantiable. */
   private TractionMath() {}
 
   /**

@@ -17,6 +17,7 @@ final class WheelForceMath {
   private static final double kMinWheelSpeedSqForAzimuthFf = 0.0025;
   private static final double kAzimuthFfDamping = 0.01;
 
+  /** Utility class; not instantiable. */
   private WheelForceMath() {}
 
   /**

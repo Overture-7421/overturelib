@@ -218,14 +218,17 @@ public final class SwerveChassisConfig {
       return new CanCoderConfig(encoderConfig);
     }
 
+    /** Package-private direct accessor for the resolved drive TalonFX configuration. */
     TalonFXConfiguration driveMotorConfigInternal() {
       return driveMotorConfig;
     }
 
+    /** Package-private direct accessor for the resolved steer TalonFX configuration. */
     TalonFXConfiguration turnMotorConfigInternal() {
       return turnMotorConfig;
     }
 
+    /** Package-private direct accessor for the resolved CANcoder configuration. */
     CanCoderConfig encoderConfigInternal() {
       return encoderConfig;
     }
@@ -287,6 +290,7 @@ public final class SwerveChassisConfig {
   /** Drive Slot 1 viscous current (A per wheel rps) cancelled during active braking. */
   public final double brakeDragKVAmpsPerWheelRps;
 
+  /** Resolves the chassis profile, CAN bus, four corners, and controllers from {@code b}. */
   private SwerveChassisConfig(Builder b) {
     this.profile = b.profileBuilder.build();
     this.canBusName = b.canBusName != null ? b.canBusName : "";

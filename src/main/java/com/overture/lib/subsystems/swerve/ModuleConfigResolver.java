@@ -29,6 +29,7 @@ final class ModuleConfigResolver {
   private static final double kTurnLowerCurrentLimitAmps = 40.0;
   private static final double kTurnLowerCurrentTimeSec = 0.2;
 
+  /** Utility class; not instantiable. */
   private ModuleConfigResolver() {}
 
   /**

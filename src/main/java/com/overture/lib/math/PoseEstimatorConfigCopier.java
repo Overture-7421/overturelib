@@ -6,6 +6,7 @@ package com.overture.lib.math;
 
 /** Package-private value-copier and range-clamper for {@link SlipAwarePoseEstimator.Config}. */
 final class PoseEstimatorConfigCopier {
+  /** Utility class; not instantiable. */
   private PoseEstimatorConfigCopier() {}
 
   /**

@@ -9,6 +9,7 @@ package com.overture.lib.subsystems.swerve;
  * HeadingController}.
  */
 final class HeadingControlMath {
+  /** Utility class; not instantiable. */
   private HeadingControlMath() {}
 
   /**

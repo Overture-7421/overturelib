@@ -11,6 +11,7 @@ import org.wpilib.math.geometry.Pose2d;
 
 /** Assorted helpers used across robot code. */
 public final class UtilityFunctions {
+  /** Utility class; not instantiable. */
   private UtilityFunctions() {}
 
   /**

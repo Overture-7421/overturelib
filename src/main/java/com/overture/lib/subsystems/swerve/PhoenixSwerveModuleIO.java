@@ -44,6 +44,7 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   private final VoltageOut driveVoltageOut = new VoltageOut(0);
   private final VoltageOut turnVoltageOut = new VoltageOut(0);
 
+  /** Instantiates drive/turn TalonFX motors, fused CANcoder, and 200/100 Hz status signals. */
   PhoenixSwerveModuleIO(ResolvedModuleConfig config) {
     this.driveMotor =
         new OverTalonFX(config.driveMotorConfigInternal(), config.driveMotorId(), config.canBus());

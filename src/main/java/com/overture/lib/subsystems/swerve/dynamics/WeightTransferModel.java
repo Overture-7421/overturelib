@@ -23,6 +23,7 @@ import org.wpilib.math.geometry.Translation3d;
  * grounded wheels renormalized to support the full robot weight.
  */
 public final class WeightTransferModel {
+  /** Utility class; not instantiable. */
   private WeightTransferModel() {}
 
   /**
@@ -145,6 +146,7 @@ public final class WeightTransferModel {
     return equalShare > 1e-6 ? minLoad / equalShare : 1.0;
   }
 
+  /** Solves a 3x3 linear system {@code A * x = b} by Cramer's rule, returning null if singular. */
   private static double[] solve3x3(
       double a00,
       double a01,

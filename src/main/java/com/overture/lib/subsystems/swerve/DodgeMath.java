@@ -11,6 +11,7 @@ import org.wpilib.math.geometry.Translation2d;
  * SwerveDodge}.
  */
 final class DodgeMath {
+  /** Utility class; not instantiable. */
   private DodgeMath() {}
 
   /**

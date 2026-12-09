@@ -35,13 +35,18 @@ final class PhotonVisionCamera implements VisionCamera {
       boolean isTrigSolve,
       List<TargetObservation> allTargets) {}
 
+  /** Hardware/test seam for polling unread frames from one PhotonVision camera. */
   interface Source {
+    /** Updates the camera's 3D robot-to-camera mounting transform. */
     void setRobotToCameraTransform(Transform3d robotToCamera);
 
+    /** Feeds current gyro heading into the pose estimator's heading buffer for trig solves. */
     void addHeadingData(double timestampSeconds, Rotation2d heading);
 
+    /** Clears and re-seeds the heading history buffer after a chassis heading reset. */
     void resetHeadingData(double timestampSeconds, Rotation2d heading);
 
+    /** Drains and solves all unread PhotonVision frames using {@code singleTagStrategy}. */
     List<SolvedFrame> pollUnreadFrames(SingleTagStrategy singleTagStrategy);
   }
 
@@ -66,6 +71,7 @@ final class PhotonVisionCamera implements VisionCamera {
     return new PhotonVisionCamera(cfg.getName(), tagLayout, strategy, initialRobotToCamera, source);
   }
 
+  /** Constructs a PhotonVision camera adapter backed by real hardware or a test {@link Source}. */
   PhotonVisionCamera(
       String cameraName,
       Field tagLayout,
@@ -182,6 +188,7 @@ final class PhotonVisionCamera implements VisionCamera {
     private final PhotonCamera camera;
     private final PhotonPoseEstimator poseEstimator;
 
+    /** Constructs a PhotonLib hardware source wrapping {@link PhotonCamera} and pose estimator. */
     HardwarePhotonSource(String cameraName, Field tagLayout, Transform3d initialRobotToCamera) {
       this.camera = new PhotonCamera(cameraName);
       this.poseEstimator = new PhotonPoseEstimator(tagLayout, initialRobotToCamera);

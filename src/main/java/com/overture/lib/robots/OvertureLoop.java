@@ -26,6 +26,7 @@ import org.wpilib.tunable.TunableRegistry;
 public final class OvertureLoop {
   private static final List<Runnable> postFlushHooks = new CopyOnWriteArrayList<>();
 
+  /** Utility class; not instantiable. */
   private OvertureLoop() {}
 
   /**

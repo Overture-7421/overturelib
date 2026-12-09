@@ -26,6 +26,7 @@ final class ChassisCommands {
     "frontLeft", "frontRight", "backLeft", "backRight"
   };
 
+  /** Utility class; not instantiable. */
   private ChassisCommands() {}
 
   /**

@@ -26,6 +26,7 @@ public enum LimelightModel {
 
   private final double yawLatencySeconds;
 
+  /** Creates a model entry with its nominal MegaTag2 yaw transport latency in seconds. */
   LimelightModel(double yawLatencySeconds) {
     this.yawLatencySeconds = yawLatencySeconds;
   }

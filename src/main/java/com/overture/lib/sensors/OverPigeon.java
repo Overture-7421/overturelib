@@ -85,6 +85,7 @@ public class OverPigeon implements AutoCloseable {
     configure(config);
   }
 
+  /** Package-private constructor injecting a {@link PigeonIO} seam for unit tests. */
   OverPigeon(int deviceId, CANBus canbus, PigeonIO io) {
     this.io = Objects.requireNonNull(io, "io");
     String busLabel =

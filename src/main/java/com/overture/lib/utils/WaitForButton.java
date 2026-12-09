@@ -12,6 +12,7 @@ import org.wpilib.command2.button.CommandGenericHID;
 
 /** Commands that block until a raw button is pressed. */
 public final class WaitForButton {
+  /** Utility class; not instantiable. */
   private WaitForButton() {}
 
   /**

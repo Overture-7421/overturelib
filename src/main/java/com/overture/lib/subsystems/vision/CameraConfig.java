@@ -22,12 +22,14 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
   private Double trustScale;
   private boolean enabled = true;
 
+  /** Constructs a base camera config with a fixed robot-to-camera transform. */
   private CameraConfig(String name, Transform3d robotToCamera) {
     Objects.requireNonNull(robotToCamera, "robotToCamera");
     this.name = validateName(name);
     this.robotToCameraSupplier = () -> robotToCamera;
   }
 
+  /** Constructs a base camera config with a dynamically supplied robot-to-camera transform. */
   private CameraConfig(String name, Supplier<Transform3d> robotToCameraSupplier) {
     this.name = validateName(name);
     this.robotToCameraSupplier =
@@ -36,6 +38,7 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
         robotToCameraSupplier.get(), "robotToCameraSupplier returned null initial transform");
   }
 
+  /** Copy constructor shared by typed {@link Limelight} and {@link Photon} subclasses. */
   private CameraConfig(CameraConfig other) {
     Objects.requireNonNull(other, "other");
     this.name = other.name;
@@ -96,6 +99,7 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     return new Photon(name, robotToCameraSupplier);
   }
 
+  /** Trims and validates that a camera name is non-null and non-blank. */
   private static String validateName(String name) {
     Objects.requireNonNull(name, "name");
     String trimmed = name.trim();
@@ -180,14 +184,17 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
     private Integer yawCorrectionMinStreak;
     private Double yawCorrectionMaxSpeedMetersPerSecond;
 
+    /** Constructs a Limelight config with a fixed robot-to-camera transform. */
     private Limelight(String name, Transform3d robotToCamera) {
       super(name, robotToCamera);
     }
 
+    /** Constructs a Limelight config with a dynamic robot-to-camera transform supplier. */
     private Limelight(String name, Supplier<Transform3d> robotToCameraSupplier) {
       super(name, robotToCameraSupplier);
     }
 
+    /** Copy constructor duplicating all Limelight overrides. */
     private Limelight(Limelight other) {
       super(other);
       this.mode = other.mode;
@@ -391,14 +398,17 @@ public abstract sealed class CameraConfig permits CameraConfig.Limelight, Camera
   public static final class Photon extends CameraConfig {
     private SingleTagStrategy singleTagStrategy;
 
+    /** Constructs a PhotonVision config with a fixed robot-to-camera transform. */
     private Photon(String name, Transform3d robotToCamera) {
       super(name, robotToCamera);
     }
 
+    /** Constructs a PhotonVision config with a dynamic robot-to-camera transform supplier. */
     private Photon(String name, Supplier<Transform3d> robotToCameraSupplier) {
       super(name, robotToCameraSupplier);
     }
 
+    /** Copy constructor duplicating all PhotonVision overrides. */
     private Photon(Photon other) {
       super(other);
       this.singleTagStrategy = other.singleTagStrategy;

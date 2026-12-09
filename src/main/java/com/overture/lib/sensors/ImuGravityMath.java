@@ -8,6 +8,7 @@ import org.wpilib.math.geometry.Translation3d;
 
 /** Package-private pure 3D gravity-projection math helpers for {@link OverPigeon}. */
 final class ImuGravityMath {
+  /** Utility class; not instantiable. */
   private ImuGravityMath() {}
 
   /**

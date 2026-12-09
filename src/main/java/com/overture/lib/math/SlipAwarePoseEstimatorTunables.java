@@ -23,6 +23,7 @@ final class SlipAwarePoseEstimatorTunables {
   private static final TunableConfig kActionCfg =
       TunableConfig.of(TunableOption.ROBUST, TunableOption.ALWAYS_GET);
 
+  /** Utility class; not instantiable. */
   private SlipAwarePoseEstimatorTunables() {}
 
   /**

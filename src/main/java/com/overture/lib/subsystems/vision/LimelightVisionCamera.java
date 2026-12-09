@@ -37,7 +37,9 @@ final class LimelightVisionCamera implements VisionCamera {
   record WatchdogConfig(
       double thresholdDegrees, int minTags, int minStreak, double maxSpeedMetersPerSecond) {}
 
+  /** Hardware/test seam for reading and configuring one Limelight camera. */
   interface Source {
+    /** Pushes the 6-DOF camera mount pose in Limelight robot space (meters, degrees). */
     void setCameraPoseRobotSpace(
         double forward,
         double sideRight,
@@ -46,16 +48,22 @@ final class LimelightVisionCamera implements VisionCamera {
         double pitchDeg,
         double yawDeg);
 
+    /** Sets the Limelight 4 onboard IMU mode (e.g. 1 while disabled, 4 while enabled). */
     void setImuMode(int mode);
 
+    /** Sets the Limelight 4 IMU-assist complementary filter alpha gain. */
     void setImuAssistAlpha(double alpha);
 
+    /** Sets thermal frame throttling (frames skipped between captures). */
     void setThrottle(int throttle);
 
+    /** Sends the robot's current field yaw (degrees) for MegaTag2 solves. */
     void setRobotOrientation(double yawDegrees);
 
+    /** Reads the latest MegaTag1 pose estimate frame, or null when unavailable. */
     LimelightFrame getMegaTag1();
 
+    /** Reads the latest MegaTag2 pose estimate frame, or null when unavailable. */
     LimelightFrame getMegaTag2();
   }
 
@@ -124,6 +132,9 @@ final class LimelightVisionCamera implements VisionCamera {
     return new WatchdogConfig(thresholdDeg, minTags, minStreak, maxSpeed);
   }
 
+  /**
+   * Constructs a Limelight vision camera adapter and pushes its initial mount pose and IMU mode.
+   */
   LimelightVisionCamera(
       String cameraName,
       Field tagLayout,
@@ -263,6 +274,9 @@ final class LimelightVisionCamera implements VisionCamera {
     return Optional.empty();
   }
 
+  /**
+   * Converts a raw Limelight pose frame and fiducial array into a normalized {@link Observation}.
+   */
   private Observation toObservation(LimelightFrame frame, boolean headingTrusted, double yawLag) {
     RawTagObservation[] fids = frame.fiducials();
     double sumX = 0.0;
@@ -304,6 +318,9 @@ final class LimelightVisionCamera implements VisionCamera {
         yawLag);
   }
 
+  /**
+   * Pushes {@code robotToCamera} to Limelight robot space and caches it to avoid redundant writes.
+   */
   private void pushCameraPose(Transform3d robotToCamera) {
     double[] llPose = toLimelightRobotSpacePose(robotToCamera);
     source.setCameraPoseRobotSpace(
@@ -314,6 +331,7 @@ final class LimelightVisionCamera implements VisionCamera {
   private static final class HardwareLimelightSource implements Source {
     private final String cameraName;
 
+    /** Constructs a NetworkTables-backed Limelight hardware source for {@code cameraName}. */
     HardwareLimelightSource(String cameraName) {
       this.cameraName = cameraName;
     }
@@ -360,6 +378,7 @@ final class LimelightVisionCamera implements VisionCamera {
       return convert(LimelightHelpers.getBotPoseEstimate_wpiBlue_MegaTag2(cameraName));
     }
 
+    /** Converts a {@link LimelightHelpers.PoseEstimate} into an internal {@link LimelightFrame}. */
     private static LimelightFrame convert(LimelightHelpers.PoseEstimate est) {
       if (est == null || est.pose == null) {
         return null;

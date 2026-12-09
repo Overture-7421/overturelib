@@ -117,22 +117,33 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     }
   }
 
+  /** Package-private seam connecting {@link OverVision} to {@link SwerveChassis} or test fakes. */
   interface ChassisBridge {
+    /** Returns the latest estimated field pose of the robot. */
     Pose2d getEstimatedPose();
 
+    /** Samples the historical robot pose at {@code timestampSeconds}. */
     Optional<Pose2d> getEstimatedPoseAt(double timestampSeconds);
 
+    /** Returns the latest measured robot-relative chassis velocities. */
     ChassisVelocities getCurrentSpeeds();
 
+    /** Resets the chassis estimated heading to {@code angleDegrees}. */
     void resetHeading(double angleDegrees);
 
+    /** Fuses a timestamped {@link VisionMeasurement} into the pose estimator. */
     boolean addVisionMeasurement(VisionMeasurement measurement);
 
+    /** Returns the online-learned mounting offset for camera index {@code cameraId}. */
     SlipAwarePoseEstimator.CameraOffset getLearnedCameraOffset(int cameraId);
   }
 
+  /** Factory creating vendor {@link VisionCamera} adapters from typed {@link CameraConfig}s. */
   @FunctionalInterface
   interface CameraFactory {
+    /**
+     * Creates one camera adapter for {@code config} initialized at {@code initialRobotToCamera}.
+     */
     VisionCamera create(
         CameraConfig config, Defaults defaults, Field tagLayout, Transform3d initialRobotToCamera);
   }
@@ -168,6 +179,7 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     double trustScale;
     boolean enabled;
 
+    /** Creates a runtime slot binding camera index, log paths, trust scale, and adapter. */
     CameraSlot(int cameraId, CameraConfig cfg, Defaults defaults, VisionCamera camera) {
       this.cameraId = cameraId;
       this.name = cfg.getName();
@@ -231,6 +243,7 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
         Timer::getTimestamp);
   }
 
+  /** Package-private constructor injecting chassis bridge, camera factory, and clock for tests. */
   OverVision(
       Field tagLayout,
       ChassisBridge chassis,
@@ -275,6 +288,7 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     Tunables.publish("/Vision", this);
   }
 
+  /** Adapts a {@link SwerveChassis} to the narrow {@link ChassisBridge} seam. */
   private static ChassisBridge wrapChassis(SwerveChassis swerveChassis) {
     return new ChassisBridge() {
       @Override
@@ -309,10 +323,12 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     };
   }
 
+  /** Clamps camera trust scale to {@code [0.1, 10.0]}, defaulting to {@code 1.0} if non-finite. */
   private static double clampTrustScale(double trustScale) {
     return Double.isFinite(trustScale) ? Math.clamp(trustScale, 0.1, 10.0) : 1.0;
   }
 
+  /** Projects a 3D robot-to-camera mount transform onto the planar X/Y/yaw transform. */
   private static Transform2d toPlanarTransform(Transform3d transform3d) {
     return new Transform2d(
         transform3d.getX(), transform3d.getY(), transform3d.getRotation().toRotation2d());
@@ -411,6 +427,9 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     return cameraSlots.size();
   }
 
+  /**
+   * Looks up a registered {@link CameraSlot} by name or throws {@link IllegalArgumentException}.
+   */
   private CameraSlot requireCamera(String cameraName) {
     Objects.requireNonNull(cameraName, "cameraName");
     CameraSlot slot = slotsByName.get(cameraName);
@@ -511,6 +530,7 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
     }
   }
 
+  /** Resets gyro heading history buffers on all cameras after a yaw watchdog snap. */
   private void resetCameraHeadingBuffers(double timestampSeconds, Rotation2d heading) {
     for (int i = 0; i < cameraSlots.size(); i++) {
       cameraSlots.get(i).camera.resetHeadingData(timestampSeconds, heading);

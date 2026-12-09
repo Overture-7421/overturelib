@@ -6,6 +6,7 @@ package com.overture.lib.gamepads;
 
 /** Package-private pure 2D stick geometry helpers for {@link OverXboxController}. */
 final class GamepadMath {
+  /** Utility class; not instantiable. */
   private GamepadMath() {}
 
   /**

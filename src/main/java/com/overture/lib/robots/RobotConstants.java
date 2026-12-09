@@ -6,6 +6,7 @@ package com.overture.lib.robots;
 
 /** Timing constants shared across the library. */
 public final class RobotConstants {
+  /** Utility class; not instantiable. */
   private RobotConstants() {}
 
   /**

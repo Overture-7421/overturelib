@@ -6,6 +6,7 @@ package com.overture.lib.math;
 
 /** Package-private pure joystick axis-shaping math helpers for {@link Utils}. */
 final class AxisMath {
+  /** Utility class; not instantiable. */
   private AxisMath() {}
 
   /**

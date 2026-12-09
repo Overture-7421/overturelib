@@ -154,10 +154,32 @@ tasks.withType(JavaCompile) {
 }
 
 javadoc {
+    exclude '**/LimelightHelpers.java'
     options {
-        links "https://docs.oracle.com/en/java/javase/$javaVersion/docs/api/", 'https://github.wpilib.org/allwpilib/docs/release/java/'
+        memberLevel = JavadocMemberLevel.PROTECTED
+        addBooleanOption('Xdoclint:all', true)
+        addBooleanOption('Xwerror', true)
+        addStringOption('Xmaxwarns', '1000')
     }
 }
+
+tasks.register('javadocPrivateCheck', Javadoc) {
+    description = 'Validates private/package-private Javadoc syntax and references.'
+    group = 'verification'
+    dependsOn classes
+    source = sourceSets.main.allJava
+    exclude '**/LimelightHelpers.java'
+    classpath = sourceSets.main.compileClasspath + sourceSets.main.output
+    destinationDir = layout.buildDirectory.dir('docs/javadoc-private').get().asFile
+    options {
+        memberLevel = JavadocMemberLevel.PRIVATE
+        addBooleanOption('Xdoclint:all,-missing', true)
+        addBooleanOption('Xwerror', true)
+        addStringOption('Xmaxwarns', '1000')
+    }
+}
+
+check.dependsOn javadoc, javadocPrivateCheck
 
 spotless {
     groovyGradle {
