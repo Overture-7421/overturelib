@@ -863,8 +863,10 @@ public final class SwerveChassisConfig {
     /**
      * Sets the mechanical drive-to-steer bevel coupling ratio (drive rotor rotations induced per
      * full azimuth rotation, matching Phoenix Tuner X's {@code kCoupleRatio}). Use this on coaxial
-     * swerve modules (such as SDS MK4i/MK4n) so rapid steering does not inject phantom travel into
-     * odometry or false slip residuals; defaults to {@code 0.0} (uncoupled).
+     * swerve modules (such as SDS MK4i/MK4n/MK5n) so rapid steering is compensated both in sensing
+     * (removing phantom travel from odometry and slip residuals) and in closed-loop drive velocity
+     * commands (preventing bevel-coupled wheel shimmy and steering drag); defaults to {@code 0.0}
+     * (uncoupled).
      *
      * @param ratio drive rotor rotations per azimuth rotation (finite; may be positive, negative,
      *     or {@code 0.0})

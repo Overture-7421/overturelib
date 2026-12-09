@@ -24,6 +24,7 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * SwerveModuleIO}.
  */
 final class SwerveModule {
+  private static final double kIdleDriveSpeedMps = 0.03;
   private static final TurnCommand kTurnZeroVolts = new TurnCommand.ZeroVolts();
   private static final DriveCommand kDriveIdleBrake = new DriveCommand.IdleBrake();
 
@@ -47,6 +48,7 @@ final class SwerveModule {
 
   private final SwerveModuleVelocity latestState = new SwerveModuleVelocity();
   private final SwerveModulePosition latestPosition = new SwerveModulePosition();
+  private volatile double latestTurnVelocityRps;
 
   /** Constructs a swerve module backed by an injected {@link SwerveModuleIO} seam. */
   SwerveModule(ResolvedModuleConfig config, SwerveModuleIO io) {
@@ -88,7 +90,7 @@ final class SwerveModule {
 
     double effFfAmps = signedScale * command.feedforwardStatorAmps();
     boolean idleDriveAtRest =
-        Math.abs(cmd.velocity) < 0.03
+        Math.abs(cmd.velocity) < kIdleDriveSpeedMps
             && Math.abs(measuredState.velocity) < 0.06
             && Math.abs(effFfAmps) < 2.0;
 
@@ -127,17 +129,25 @@ final class SwerveModule {
 
   /** Selects standstill brake, TorqueCurrentFOC, or VoltageVelocity drive actuator command. */
   private DriveCommand resolveDriveCommand(ConditionedCommand cond, boolean forceAngleAndBrake) {
-    if (cond.idleDriveAtRest()) {
+    double targetWheelRps = cond.targetState().velocity / wheelCircumferenceMeters;
+    double coupledWheelRps =
+        DriveSteerCouplingMath.coupledWheelRps(
+            targetWheelRps,
+            latestTurnVelocityRps,
+            config.couplingGearRatio(),
+            config.driveGearRatio());
+    if (cond.idleDriveAtRest()
+        && Math.abs(coupledWheelRps * wheelCircumferenceMeters) < kIdleDriveSpeedMps) {
       return kDriveIdleBrake;
     }
-    double wheelRps = cond.targetState().velocity / wheelCircumferenceMeters;
     if (useTorqueCurrentControl) {
-      return new DriveCommand.VelocityTorqueCurrent(wheelRps, cond.effectiveFeedforwardAmps());
+      return new DriveCommand.VelocityTorqueCurrent(
+          coupledWheelRps, cond.effectiveFeedforwardAmps());
     }
     double wheelAccelRps2 =
         hasDriveSlot0KA ? cond.effectiveFeedforwardAccelMps2() / wheelCircumferenceMeters : 0.0;
     return new DriveCommand.VelocityVoltage(
-        wheelRps,
+        coupledWheelRps,
         wheelAccelRps2,
         cond.effectiveFeedforwardVolts(),
         config.useFOCDrive(),
@@ -201,10 +211,25 @@ final class SwerveModule {
   }
 
   /**
+   * Updates the cached measured steer angular velocity from the high-rate odometry thread so 100 Hz
+   * mid-tick drive commands apply fresh steer-coupling compensation.
+   *
+   * @param turnVelocityRps measured steer azimuth angular velocity, in rotations per second
+   */
+  void updateMeasuredTurnVelocityRps(double turnVelocityRps) {
+    if (Double.isFinite(turnVelocityRps)) {
+      latestTurnVelocityRps = turnVelocityRps;
+    }
+  }
+
+  /**
    * Reads raw motor/encoder rotations from {@link SwerveModuleIO} and converts to meters and m/s.
    */
   void readInputs() {
     io.readInputs(inputs);
+    if (Double.isFinite(inputs.turnVelocityRps)) {
+      latestTurnVelocityRps = inputs.turnVelocityRps;
+    }
     Rotation2d angle = Rotation2d.fromRotations(inputs.turnAngleRotations);
     double wheelPosRot =
         DriveSteerCouplingMath.uncoupledWheelRotations(
