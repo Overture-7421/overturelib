@@ -29,38 +29,11 @@ public final class DrivetrainDynamics {
     Rotation2d.fromDegrees(45)
   };
 
-  // Stall protection: cap supply current if commanding fast travel while pinned against a wall.
-  private static final double kStallCommandSpeedThresholdMps = 1.0;
-  private static final double kStallMeasuredSpeedThresholdMps = 0.25;
-  private static final double kStallDurationTriggerSeconds = 0.25;
-  private static final double kStallSupplyBudgetCapAmps = 55.0;
-
   // Sensor filtering & grip update gating.
   private static final double kCollisionThresholdGs = 1.5;
   private static final double kCollisionHoldSeconds = 0.25;
   private static final double kAccelFilterTimeConstantSeconds = 0.02;
   private static final double kMinGripUpdateBatteryVolts = 8.0;
-
-  // Setpoint anti-windup (re-anchoring): caps how far the internal setpoint can outrun measured
-  // wheel velocity so braking and reversals stay immediate without fighting accumulated error.
-  private static final double kCollisionReanchorBlend = 0.65;
-  private static final double kPivotDriftTriggerMps = 1.2;
-  private static final double kPivotDriftBlendGain = 0.35;
-  private static final double kPivotDriftMaxBlend = 0.40;
-  private static final double kStopGoalThresholdMps = 0.06;
-  private static final double kStopLeadCapMps = 0.14;
-  private static final double kForwardLeadCapMps = 0.55;
-  private static final double kCrossTrackDecay = 0.55;
-  private static final double kCrossTrackCapMps = 0.25;
-  private static final double kStopOmegaThresholdRadPerSec = 0.08;
-  private static final double kStopOmegaLeadCapRadPerSec = 0.22;
-  private static final double kOmegaLeadCapRadPerSec = 0.90;
-
-  // Per-wheel feedforward clamping.
-  private static final double kBrakingDragCancelMinPowerW = 5.0;
-  private static final double kMinWheelGripLimitAmps = 12.0;
-  private static final double kMinSupplyBudgetScale = 0.15;
-  private static final double kMaxFeedforwardVolts = 4.0;
 
   /**
    * Ready-to-send closed-loop command for a single swerve module.
@@ -100,20 +73,20 @@ public final class DrivetrainDynamics {
       boolean colliding,
       double estimatedSupplyCurrentA) {}
 
-  private final ChassisProfile profile;
-  private final SwerveDriveKinematics kinematics;
   private final SwerveSetpointGenerator setpointGenerator;
   private final GripEstimator gripEstimator;
   private final BatteryBudget batteryBudget;
   private final CollisionDetector collisionDetector =
       new CollisionDetector(kCollisionThresholdGs, kCollisionHoldSeconds);
+  private final StallGuard stallGuard = new StallGuard();
+  private final SetpointReanchor reanchor;
+  private final ModuleCommandResolver commandResolver;
   private final double brakeDragKSAmps;
   private final double brakeDragKVAmpsPerWheelRps;
 
   private SwerveSetpoint currentSetpoint;
   private double filteredAccelX = 0.0;
   private double filteredAccelY = 0.0;
-  private double stallDurationSeconds = 0.0;
 
   /**
    * Constructs a {@code DrivetrainDynamics} pipeline. Created internally by {@code SwerveChassis};
@@ -139,16 +112,21 @@ public final class DrivetrainDynamics {
       double brakeDragKSAmps,
       double brakeDragKVAmpsPerWheelRps,
       Rotation2d[] initialModuleAngles) {
-    this.profile = Objects.requireNonNull(profile, "profile");
-    this.kinematics = Objects.requireNonNull(kinematics, "kinematics");
-    this.setpointGenerator = new SwerveSetpointGenerator(profile, kinematics);
-    this.gripEstimator = new GripEstimator(profile);
+    ChassisProfile checkedProfile = Objects.requireNonNull(profile, "profile");
+    SwerveDriveKinematics checkedKinematics = Objects.requireNonNull(kinematics, "kinematics");
+    this.setpointGenerator = new SwerveSetpointGenerator(checkedProfile, checkedKinematics);
+    this.gripEstimator = new GripEstimator(checkedProfile);
     this.batteryBudget = new BatteryBudget(batteryVoltageFloorV, minBudgetA, maxBudgetA);
+    this.reanchor = new SetpointReanchor(checkedKinematics);
     this.brakeDragKSAmps = Math.max(0.0, brakeDragKSAmps);
     this.brakeDragKVAmpsPerWheelRps = Math.max(0.0, brakeDragKVAmpsPerWheelRps);
+    this.commandResolver =
+        new ModuleCommandResolver(
+            checkedProfile, this.brakeDragKSAmps, this.brakeDragKVAmpsPerWheelRps);
     this.currentSetpoint =
         SwerveSetpoint.stationary(
-            Objects.requireNonNull(initialModuleAngles, "initialModuleAngles"), profile.massKg());
+            Objects.requireNonNull(initialModuleAngles, "initialModuleAngles"),
+            checkedProfile.massKg());
   }
 
   /**
@@ -179,11 +157,33 @@ public final class DrivetrainDynamics {
       Translation2d imuLinearAccelRobot,
       double dtSeconds,
       double timestampSeconds) {
+    double accelMag =
+        updateAccelerationAndCollisions(
+            measuredSpeeds, measuredAccels, imuLinearAccelRobot, dtSeconds, timestampSeconds);
+    if (!collisionDetector.isColliding(timestampSeconds)
+        && batteryVoltageV >= kMinGripUpdateBatteryVolts) {
+      gripEstimator.update(
+          measuredStates,
+          driveStatorCurrentsA,
+          currentSetpoint.wheelNormalLoadsN,
+          gyroOmegaRadPerSec,
+          accelMag,
+          dtSeconds);
+    }
+    updateBatteryBudget(batteryVoltageV, driveSupplyCurrentsA);
+  }
+
+  /** Updates collision detection and filtered robot-frame acceleration; returns IMU accel norm. */
+  private double updateAccelerationAndCollisions(
+      ChassisVelocities measuredSpeeds,
+      ChassisAccels measuredAccels,
+      Translation2d imuLinearAccelRobot,
+      double dtSeconds,
+      double timestampSeconds) {
     double ax = imuLinearAccelRobot != null ? imuLinearAccelRobot.getX() : Double.NaN;
     double ay = imuLinearAccelRobot != null ? imuLinearAccelRobot.getY() : Double.NaN;
     double accelMag =
-        (Double.isFinite(ax) && Double.isFinite(ay)) ? Math.hypot(ax, ay) : Double.NaN;
-
+        (Double.isFinite(ax) && Double.isFinite(ay)) ? TractionMath.norm(ax, ay) : Double.NaN;
     if (Double.isFinite(accelMag)) {
       collisionDetector.update(accelMag / ChassisProfile.kGravityMps2, timestampSeconds);
     }
@@ -200,24 +200,16 @@ public final class DrivetrainDynamics {
         Math.clamp(dtSeconds / (kAccelFilterTimeConstantSeconds + dtSeconds), 0.25, 0.75);
     filteredAccelX += accelAlpha * (rawAx - filteredAccelX);
     filteredAccelY += accelAlpha * (rawAy - filteredAccelY);
-    double effectiveAccelMag =
-        Double.isFinite(accelMag) ? accelMag : Math.hypot(filteredAccelX, filteredAccelY);
 
     if (!Double.isFinite(accelMag)) {
-      collisionDetector.update(effectiveAccelMag / ChassisProfile.kGravityMps2, timestampSeconds);
+      double estMag = TractionMath.norm(filteredAccelX, filteredAccelY);
+      collisionDetector.update(estMag / ChassisProfile.kGravityMps2, timestampSeconds);
     }
+    return accelMag;
+  }
 
-    if (!collisionDetector.isColliding(timestampSeconds)
-        && batteryVoltageV >= kMinGripUpdateBatteryVolts) {
-      gripEstimator.update(
-          measuredStates,
-          driveStatorCurrentsA,
-          currentSetpoint.wheelNormalLoadsN,
-          gyroOmegaRadPerSec,
-          accelMag,
-          dtSeconds);
-    }
-
+  /** Sums positive per-module supply currents and updates the online battery budgeter. */
+  private void updateBatteryBudget(double batteryVoltageV, double[] driveSupplyCurrentsA) {
     double totalDriveSupplyA = 0.0;
     for (int i = 0; i < 4; i++) {
       totalDriveSupplyA += Math.max(0.0, driveSupplyCurrentsA[i]);
@@ -247,55 +239,54 @@ public final class DrivetrainDynamics {
       double batteryVoltageV,
       double dtSeconds,
       double timestampSeconds) {
-    Translation2d cor = centerOfRotation != null ? centerOfRotation : Translation2d.ZERO;
     boolean colliding = collisionDetector.isColliding(timestampSeconds);
-
     if (xMode) {
-      stallDurationSeconds = 0.0;
-      SwerveModuleVelocity[] xStates = new SwerveModuleVelocity[4];
-      ModuleCommand[] cmds = new ModuleCommand[4];
-      for (int i = 0; i < 4; i++) {
-        xStates[i] = new SwerveModuleVelocity(0.0, kXModeAngles[i]);
-        cmds[i] = new ModuleCommand(xStates[i], 0.0, 0.0, 0.0, 0.0);
-      }
-      currentSetpoint =
-          new SwerveSetpoint(
-              new ChassisVelocities(),
-              xStates,
-              new double[4],
-              new double[4],
-              currentSetpoint.wheelNormalLoadsN,
-              0.0);
-      return new StepResult(
-          currentSetpoint.chassisSpeeds,
-          cmds,
-          gripEstimator.getEstimatedMu(),
-          batteryBudget.getEstimatedResistanceOhm(),
-          batteryBudget.getCurrentBudgetA(),
-          colliding,
-          0.0);
+      return buildXModeStep(colliding);
     }
 
+    Translation2d cor = centerOfRotation != null ? centerOfRotation : Translation2d.ZERO;
     double mu = gripEstimator.getEstimatedMu();
     double[] gripScale = gripEstimator.getWheelGripScale();
     double effectiveBudgetA =
-        computeEffectiveSupplyBudgetA(desiredSpeeds, measuredSpeeds, dtSeconds);
+        stallGuard.applyBudgetCap(
+            batteryBudget.getCurrentBudgetA(), desiredSpeeds, measuredSpeeds, dtSeconds);
+    return stepNormalMotion(
+        desiredSpeeds,
+        measuredSpeeds,
+        cor,
+        colliding,
+        batteryVoltageV,
+        dtSeconds,
+        mu,
+        gripScale,
+        effectiveBudgetA);
+  }
 
-    SwerveSetpoint seedSetpoint = reanchorSetpoint(desiredSpeeds, measuredSpeeds, cor, colliding);
+  /** Re-anchors, generates the feasible setpoint, and resolves module feedforward commands. */
+  private StepResult stepNormalMotion(
+      ChassisVelocities desiredSpeeds,
+      ChassisVelocities measuredSpeeds,
+      Translation2d cor,
+      boolean colliding,
+      double batteryVoltageV,
+      double dtSeconds,
+      double mu,
+      double[] gripScale,
+      double effectiveBudgetA) {
+    SwerveSetpoint seed =
+        reanchor.reanchor(currentSetpoint, desiredSpeeds, measuredSpeeds, cor, colliding);
     currentSetpoint =
         setpointGenerator.generate(
-            seedSetpoint,
-            desiredSpeeds,
-            dtSeconds,
+            seed, desiredSpeeds, dtSeconds, batteryVoltageV, mu, effectiveBudgetA, gripScale, cor);
+    ModuleCommand[] commands =
+        commandResolver.resolve(
+            currentSetpoint,
+            filteredAccelX,
+            filteredAccelY,
             batteryVoltageV,
             mu,
-            effectiveBudgetA,
             gripScale,
-            cor);
-
-    ModuleCommand[] commands =
-        resolveModuleCommands(currentSetpoint, batteryVoltageV, mu, gripScale, effectiveBudgetA);
-
+            effectiveBudgetA);
     return new StepResult(
         currentSetpoint.chassisSpeeds,
         commands,
@@ -306,227 +297,31 @@ public final class DrivetrainDynamics {
         currentSetpoint.estimatedDrivetrainSupplyCurrentA);
   }
 
-  private double computeEffectiveSupplyBudgetA(
-      ChassisVelocities desiredSpeeds, ChassisVelocities measuredSpeeds, double dtSeconds) {
-    double budgetA = batteryBudget.getCurrentBudgetA();
-    double measSpeed = Math.hypot(measuredSpeeds.vx, measuredSpeeds.vy);
-    double desSpeed = Math.hypot(desiredSpeeds.vx, desiredSpeeds.vy);
-    if (desSpeed > kStallCommandSpeedThresholdMps && measSpeed < kStallMeasuredSpeedThresholdMps) {
-      stallDurationSeconds += dtSeconds;
-    } else {
-      stallDurationSeconds = 0.0;
-    }
-    if (stallDurationSeconds >= kStallDurationTriggerSeconds) {
-      budgetA = Math.min(budgetA, kStallSupplyBudgetCapAmps);
-    }
-    return budgetA;
-  }
-
-  private SwerveSetpoint reanchorSetpoint(
-      ChassisVelocities desired,
-      ChassisVelocities measuredSpeeds,
-      Translation2d centerOfRotation,
-      boolean colliding) {
-    ChassisVelocities sp = currentSetpoint.chassisSpeeds;
-    if (centerOfRotation.getNorm() > 1e-4) {
-      return reanchorLockedPivot(sp, measuredSpeeds, centerOfRotation, colliding);
-    }
-    if (colliding) {
-      return reanchorOnCollision(sp, measuredSpeeds);
-    }
-
-    Translation2d clampedLinear = clampLinearVelocityLead(sp, desired, measuredSpeeds);
-    double anchoredOm = clampAngularVelocityLead(sp.omega, desired.omega, measuredSpeeds.omega);
-    if (Math.hypot(clampedLinear.getX() - sp.vx, clampedLinear.getY() - sp.vy) < 1e-3
-        && Math.abs(anchoredOm - sp.omega) < 1e-3) {
-      return currentSetpoint;
-    }
-    return rebuildAnchoredSetpoint(
-        new ChassisVelocities(clampedLinear.getX(), clampedLinear.getY(), anchoredOm));
-  }
-
-  private SwerveSetpoint reanchorLockedPivot(
-      ChassisVelocities sp,
-      ChassisVelocities measuredSpeeds,
-      Translation2d centerOfRotation,
-      boolean colliding) {
-    double vErr = Math.hypot(sp.vx - measuredSpeeds.vx, sp.vy - measuredSpeeds.vy);
-    if (!colliding && vErr <= kPivotDriftTriggerMps) {
-      return currentSetpoint;
-    }
-    ChassisVelocities spPivot = toPointSpeeds(sp, centerOfRotation);
-    ChassisVelocities measPivot = toPointSpeeds(measuredSpeeds, centerOfRotation);
-    double blend =
-        colliding
-            ? kCollisionReanchorBlend
-            : Math.min(kPivotDriftMaxBlend, (vErr - kPivotDriftTriggerMps) * kPivotDriftBlendGain);
-    ChassisVelocities anchoredPivot =
-        new ChassisVelocities(
-            spPivot.vx + blend * (measPivot.vx - spPivot.vx),
-            spPivot.vy + blend * (measPivot.vy - spPivot.vy),
-            spPivot.omega + blend * (measPivot.omega - spPivot.omega));
-    return rebuildAnchoredSetpoint(toChassisCenterSpeeds(anchoredPivot, centerOfRotation));
-  }
-
-  private SwerveSetpoint reanchorOnCollision(ChassisVelocities sp, ChassisVelocities measured) {
-    return rebuildAnchoredSetpoint(
-        new ChassisVelocities(
-            sp.vx + kCollisionReanchorBlend * (measured.vx - sp.vx),
-            sp.vy + kCollisionReanchorBlend * (measured.vy - sp.vy),
-            sp.omega + kCollisionReanchorBlend * (measured.omega - sp.omega)));
-  }
-
-  /**
-   * Projects setpoint-minus-measured velocity onto the goal direction and perpendicular cross-track
-   * axis so forward lead stays bounded while reversals and braking drop immediately.
-   */
-  private static Translation2d clampLinearVelocityLead(
-      ChassisVelocities sp, ChassisVelocities desired, ChassisVelocities measured) {
-    double errX = sp.vx - measured.vx;
-    double errY = sp.vy - measured.vy;
-    double goalX = desired.vx - measured.vx;
-    double goalY = desired.vy - measured.vy;
-    double goalMag = Math.hypot(goalX, goalY);
-
-    double newErrX;
-    double newErrY;
-    if (goalMag < kStopGoalThresholdMps) {
-      double errMag = Math.hypot(errX, errY);
-      double scale = errMag > kStopLeadCapMps ? kStopLeadCapMps / errMag : 1.0;
-      newErrX = errX * scale;
-      newErrY = errY * scale;
-    } else {
-      double gx = goalX / goalMag;
-      double gy = goalY / goalMag;
-      double px = -gy;
-      double py = gx;
-      double along = errX * gx + errY * gy;
-      double perp = errX * px + errY * py;
-      double clampedAlong = Math.clamp(along, 0.0, Math.min(goalMag, kForwardLeadCapMps));
-      double clampedPerp =
-          Math.clamp(perp * kCrossTrackDecay, -kCrossTrackCapMps, kCrossTrackCapMps);
-      newErrX = clampedAlong * gx + clampedPerp * px;
-      newErrY = clampedAlong * gy + clampedPerp * py;
-    }
-    return new Translation2d(measured.vx + newErrX, measured.vy + newErrY);
-  }
-
-  private static double clampAngularVelocityLead(
-      double spOmega, double desiredOmega, double measuredOmega) {
-    double errOm = spOmega - measuredOmega;
-    double goalOm = desiredOmega - measuredOmega;
-    double newErrOm;
-    if (Math.abs(goalOm) < kStopOmegaThresholdRadPerSec) {
-      newErrOm = Math.clamp(errOm, -kStopOmegaLeadCapRadPerSec, kStopOmegaLeadCapRadPerSec);
-    } else if (errOm * goalOm < 0.0) {
-      newErrOm = 0.0;
-    } else {
-      double maxOmLead = Math.min(Math.abs(goalOm), kOmegaLeadCapRadPerSec);
-      newErrOm = Math.clamp(errOm, -maxOmLead, maxOmLead);
-    }
-    return measuredOmega + newErrOm;
-  }
-
-  private SwerveSetpoint rebuildAnchoredSetpoint(ChassisVelocities anchored) {
-    SwerveModuleVelocity[] anchoredMods = kinematics.toSwerveModuleVelocities(anchored);
+  /** Builds a zero-speed 45-degree X-mode wheel-lock step and resets the stall timer. */
+  private StepResult buildXModeStep(boolean colliding) {
+    stallGuard.reset();
+    SwerveModuleVelocity[] xStates = new SwerveModuleVelocity[4];
+    ModuleCommand[] cmds = new ModuleCommand[4];
     for (int i = 0; i < 4; i++) {
-      if (Math.abs(anchoredMods[i].velocity) < 1e-3) {
-        anchoredMods[i] = new SwerveModuleVelocity(0.0, currentSetpoint.moduleStates[i].angle);
-      } else {
-        anchoredMods[i] = anchoredMods[i].optimize(currentSetpoint.moduleStates[i].angle);
-      }
+      xStates[i] = new SwerveModuleVelocity(0.0, kXModeAngles[i]);
+      cmds[i] = new ModuleCommand(xStates[i], 0.0, 0.0, 0.0, 0.0);
     }
-    return new SwerveSetpoint(
-        anchored,
-        anchoredMods,
-        currentSetpoint.wheelFeedforwardNewtons,
-        currentSetpoint.wheelFeedforwardAccelMps2,
-        currentSetpoint.wheelNormalLoadsN,
-        currentSetpoint.estimatedDrivetrainSupplyCurrentA,
-        currentSetpoint.azimuthVelocitiesRadPerSec);
-  }
-
-  private ModuleCommand[] resolveModuleCommands(
-      SwerveSetpoint setpoint,
-      double batteryVoltageV,
-      double mu,
-      double[] gripTrim,
-      double effectiveBudgetA) {
-    double ampsPerNewton = profile.statorAmpsPerNewton();
-    double newtonsPerAmp = profile.newtonsPerStatorAmp();
-    double motorROhms = profile.driveMotorResistanceOhms();
-    double wheelCirc = Math.PI * 2.0 * profile.wheelRadiusMeters();
-    double battV = Math.clamp(batteryVoltageV, 6.0, 14.0);
-    double statorCeilingA = profile.statorCurrentLimitAmps();
-
-    double[] liveLoadsN =
-        WeightTransferModel.computeNormalLoads(
-            profile, profile.currentCenterOfMass(), filteredAccelX, filteredAccelY);
-
-    double[] ffAmps = new double[4];
-    double totalPosSupplyA = 0.0;
-    for (int i = 0; i < 4; i++) {
-      double rawAmps = setpoint.wheelFeedforwardNewtons[i] * ampsPerNewton;
-      double wheelVel = setpoint.moduleStates[i].velocity;
-      if (rawAmps * wheelVel < -kBrakingDragCancelMinPowerW) {
-        double wheelRpsAbs = Math.abs(wheelVel) / wheelCirc;
-        rawAmps -=
-            Math.copySign(brakeDragKSAmps + brakeDragKVAmpsPerWheelRps * wheelRpsAbs, wheelVel);
-      }
-      double trim = gripTrim != null ? gripTrim[i] : 1.0;
-      double gripLimitN = SwerveSetpointGenerator.kTractionMargin * mu * liveLoadsN[i] * trim;
-      double gripLimitA =
-          Math.clamp(gripLimitN * ampsPerNewton, kMinWheelGripLimitAmps, statorCeilingA);
-      ffAmps[i] = Math.clamp(rawAmps, -gripLimitA, gripLimitA);
-
-      if (ffAmps[i] * wheelVel > 0.0) {
-        totalPosSupplyA +=
-            profile.estimateSupplyCurrentAmps(ffAmps[i] * newtonsPerAmp, wheelVel, battV);
-      }
-    }
-
-    double supplyScale =
-        (Double.isFinite(effectiveBudgetA) && totalPosSupplyA > effectiveBudgetA + 1e-3)
-            ? Math.clamp(effectiveBudgetA / totalPosSupplyA, kMinSupplyBudgetScale, 1.0)
-            : 1.0;
-
-    ModuleCommand[] commands = new ModuleCommand[4];
-    for (int i = 0; i < 4; i++) {
-      double wheelVel = setpoint.moduleStates[i].velocity;
-      double amps = ffAmps[i];
-      if (supplyScale < 1.0 && amps * wheelVel > 0.0) {
-        amps *= supplyScale;
-      }
-      double volts = Math.clamp(amps * motorROhms, -kMaxFeedforwardVolts, kMaxFeedforwardVolts);
-      commands[i] =
-          new ModuleCommand(
-              setpoint.moduleStates[i],
-              setpoint.azimuthVelocitiesRadPerSec[i],
-              setpoint.wheelFeedforwardAccelMps2[i],
-              amps,
-              volts);
-    }
-    return commands;
-  }
-
-  private static ChassisVelocities toChassisCenterSpeeds(
-      ChassisVelocities pointSpeeds, Translation2d centerOfRotationMeters) {
-    double px = centerOfRotationMeters.getX();
-    double py = centerOfRotationMeters.getY();
-    return new ChassisVelocities(
-        pointSpeeds.vx + pointSpeeds.omega * py,
-        pointSpeeds.vy - pointSpeeds.omega * px,
-        pointSpeeds.omega);
-  }
-
-  private static ChassisVelocities toPointSpeeds(
-      ChassisVelocities centerSpeeds, Translation2d pointInRobotMeters) {
-    double px = pointInRobotMeters.getX();
-    double py = pointInRobotMeters.getY();
-    return new ChassisVelocities(
-        centerSpeeds.vx - centerSpeeds.omega * py,
-        centerSpeeds.vy + centerSpeeds.omega * px,
-        centerSpeeds.omega);
+    currentSetpoint =
+        new SwerveSetpoint(
+            new ChassisVelocities(),
+            xStates,
+            new double[4],
+            new double[4],
+            currentSetpoint.wheelNormalLoadsN,
+            0.0);
+    return new StepResult(
+        currentSetpoint.chassisSpeeds,
+        cmds,
+        gripEstimator.getEstimatedMu(),
+        batteryBudget.getEstimatedResistanceOhm(),
+        batteryBudget.getCurrentBudgetA(),
+        colliding,
+        0.0);
   }
 
   /**
