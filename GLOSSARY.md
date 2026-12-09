@@ -48,6 +48,42 @@ _Avoid_: CoF variable, traction constant
 The live estimate of battery internal resistance and available drivetrain current headroom used to prevent brownouts without throttling braking.
 _Avoid_: Current cap, power limiter
 
+**Odometry Sampler**:
+The background 200/250 Hz sampling pipeline (`OdometrySampler` + `OdometryQueue`) that captures latency-compensated wheel and gyro snapshots for chronological pose integration.
+_Avoid_: Background thread, polling task
+
+**High-Rate Control Loop**:
+The 100 Hz `Notifier` inner swerve loop (`HighRateControlLoop`) that evaluates active `SpeedModifier`s, `DriveToPoseCommand`, and `HighRateChassisController` callbacks against fresh high-rate odometry.
+_Avoid_: Fast loop, async drive loop
+
+**Breaker Model**:
+The Miner's-rule thermal integrator (`BreakerModel`) estimating main 120 A circuit-breaker heat accumulation and cooldown from whole-robot current draw.
+_Avoid_: Fuse timer, overload counter
+
+**Energy Budget**:
+The whole-robot power coordinator (`EnergyBudget`) combining fast **Battery Budget** sag limits with **Breaker Model** thermal ceilings to allocate priority-tiered hardware current limits across subsystems.
+_Avoid_: Power manager, finance manager
+
+**Coast Policy**:
+The disabled-mode neutral state machine (`CoastPolicy`) that switches resting swerve motors to Coast after 0.5 s for pit pushing while enforcing Brake immediately on enable.
+_Avoid_: Neutral toggle, brake switcher
+
+**Drive-To-Pose**:
+The profiled holonomic point-to-point pose controller (`DriveToPoseCommand`) combining PTOS line-of-sight braking, physics-derived heading control, and force feedforward.
+_Avoid_: Auto-align command, PID drive
+
+**Corridor Assist**:
+The non-requiring driver assist (`CorridorAssistCommand`) that centers the chassis along a year-agnostic `FieldCorridor`, snaps heading along the passage axis, and caps passage speed.
+_Avoid_: Trench assist, tunnel mode
+
+**Shot Solver**:
+The year-agnostic shoot-on-the-move solver (`ShotSolver`) computing virtual targets, bearing rate/acceleration feedforwards, and physical predicted-miss distance for moving shots.
+_Avoid_: Shooter calculator, turret math
+
+**Input Replay**:
+The deterministic recording and offline replay pipeline (`InputRecorder` + `ReplayDrivetrainIO`) reproducing match pose-estimation behavior in JUnit from logged sensor snapshots.
+_Avoid_: Log simulator, playback runner
+
 ### Localization & Vision
 
 **Slip-Aware Pose Estimator**:

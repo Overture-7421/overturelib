@@ -1,0 +1,210 @@
+# OvertureLib Student Cookbook
+
+Short copy-paste recipes (3-8 lines each) for common robot behaviors, plus the exact telemetry keys to watch in AdvantageScope / Phoenix Tuner.
+
+---
+
+## 1. Hold Heading While Driving (`maintainHeading`)
+
+Automatically latches the robot's heading once the driver lets go of the right stick and rotation settles below 10 deg/s for 0.25 s. Resists defender pushes and automatically yields whenever the driver turns or an aiming command takes over.
+
+```java
+// In RobotContainer.configureBindings():
+RobotModeTriggers.teleop().whileTrue(
+    chassis.maintainHeading(() -> driver.getRightX()));
+```
+
+**Watch in logs:** `/Swerve/MaintainHeading/Holding`, `/Swerve/MaintainHeading/LatchedHeadingDeg`.
+
+---
+
+## 2. Drive Smoothly to a Field Pose (`driveToPose`)
+
+Zero-tuning point-to-point holonomic pose controller using your robot's `ChassisProfile` limits. Holds the pose while a button is held, or chains `.untilAtGoal()` in autonomous.
+
+```java
+// Teleop button hold:
+driver.a().whileTrue(chassis.driveToPose(() -> AllianceFlip.flipIfRed(scoringPose)));
+
+// Autonomous sequence with staged mechanism trigger:
+DriveToPoseCommand align = chassis.driveToPose(() -> scoringPose);
+Command scoreStep = align.untilAtGoal();
+// Trigger elevator/arm early once within 0.40 m and 15 deg:
+Trigger readyToPreRaise = new Trigger(() -> align.withinTolerance(0.40, Rotation2d.fromDegrees(15)));
+```
+
+**Watch in logs:** `/Swerve/DriveToPose/TargetPose`, `/Swerve/DriveToPose/DistanceMeters`, `/Swerve/DriveToPose/AtGoal`.
+
+---
+
+## 3. Shoot on the Move (`ShotSolver` + `aimAtMovingTarget`)
+
+Compensates for robot velocity, off-center/rear shooter swing (`omega x r`), and release latency in one object, replacing fixed speed gates with a physical predicted-miss radius check.
+
+```java
+ShotSolver hubSolver = new ShotSolver(
+    distanceToFlightTimeTable,
+    new Translation2d(-0.30, 0.0), // rear-mounted shooter offset (robot frame)
+    Rotation2d.PI,                 // rear face aims at target
+    0.03);                         // 30 ms feeder/release latency
+
+AimAtMovingTargetCommand aim = chassis.aimAtMovingTarget(
+    hubSolver, () -> AllianceFlip.flipIfRed(hubTargetMeters), 0.70);
+
+// In your shooter/indexer command:
+ShotSolution sol = aim.getLatestSolution();
+double rangeMeters = sol.virtualDistanceMeters();
+boolean readyToFeed = aim.isWithinMissRadius(0.25);
+```
+
+**Watch in logs:** `/Swerve/ShotSolver/VirtualTarget`, `/Swerve/ShotSolver/VirtualDistanceMeters`, `/Swerve/ShotSolver/PredictedMissMeters`.
+
+---
+
+## 4. Drive Cleanly Through Narrow Corridors (`corridorAssist`)
+
+Centers the robot on a narrow passage (trench, bridge, or lane), snaps heading to the nearest passage axis (forwards or backwards), and caps speed inside the corridor while leaving driver forward/reverse control active.
+
+```java
+FieldCorridor blueLeftLane = FieldCorridor.between(
+    new Translation2d(4.0, 1.0), new Translation2d(6.0, 1.0),
+    0.55,  // half-width (m)
+    0.45,  // approach capture margin (m)
+    2.5);  // max speed inside corridor (m/s)
+List<FieldCorridor> lanes = List.of(
+    blueLeftLane,
+    blueLeftLane.mirroredAcrossWidth(fieldWidthMeters),
+    blueLeftLane.rotated180(fieldLengthMeters, fieldWidthMeters));
+
+RobotModeTriggers.teleop().whileTrue(chassis.corridorAssist(lanes));
+```
+
+**Watch in logs:** `/Swerve/CorridorAssist/Active`, `/Swerve/CorridorAssist/LateralErrorMeters`.
+
+---
+
+## 5. Run a 100 Hz Custom Trajectory / Pose Controller (`followHighRate`)
+
+`SwerveChassis` already runs `DrivetrainDynamics`, `DriveToPoseCommand`, and all `SpeedModifier`s at **100 Hz** on a `Notifier` against 200/250 Hz odometry. Plug in a custom path/trajectory follower with wheel-force feedforward in one call:
+
+```java
+Command follow = chassis.followHighRate(state -> {
+  ChassisVelocities speeds = myFollower.calculateSpeeds(state.pose(), state.timestampSeconds());
+  ChassisForces forces = ChassisForces.fromPerWheelRobotRelative(fxNewtons, fyNewtons);
+  return HighRateChassisController.ControlOutput.of(speeds, forces);
+});
+```
+
+**Watch in logs:** `/Swerve/LoopTime/ControlStepsPerLoop` (~2 per 20 ms tick), `/Swerve/Chassis/PoseEstimator/OdometrySamplesPerLoop` (~4-5).
+
+---
+
+## 6. Whole-Robot Energy Budget & Main-Breaker Protection (`EnergyBudget`)
+
+Protects the 120 A main breaker during sustained all-mechanism stress by tracking thermal damage across PDH + mechanisms and throttling lower-priority subsystems first.
+
+```java
+// In Chassis config builder:
+SwerveChassisConfig.builder()
+    .powerDistribution(pdh)
+    .mainBreakerRatingAmps(120.0)
+    // ...
+
+// Register mechanism consumers in RobotContainer (lower number = higher priority):
+chassis.getEnergyBudget().registerConsumer(
+    "Intake", EnergyBudget.kPriorityAuxiliary, 15.0, 60.0, intake::setSupplyLimitAmps);
+chassis.getEnergyBudget().registerConsumer(
+    "Shooter", EnergyBudget.kPriorityCritical, 40.0, 120.0, shooter::setSupplyLimitAmps);
+```
+
+**Watch in logs:** `/Energy/BreakerHeat`, `/Energy/TotalCurrentA`, `/Energy/DriveCeilingA`.
+
+---
+
+## 7. Disabled Auto-Coast & Pit-Mode Toggle (`setCoastRequest`)
+
+By default (`CoastRequest.AUTOMATIC`), swerve motors switch to Coast 0.5 s after coming to rest while disabled (easy to push in pits) and snap immediately back to Brake on enable.
+
+```java
+// Keep Brake locked on steep ramps/benches when needed:
+chassis.setCoastRequest(CoastRequest.ALWAYS_BRAKE);
+// Or restore automatic pit coasting:
+chassis.setCoastRequest(CoastRequest.AUTOMATIC);
+```
+
+**Watch in logs:** `/Swerve/Chassis/Coasting`.
+
+---
+
+## 8. Wheel-Radius Characterization & Steer SysId
+
+Measure worn tire radius in 10 seconds on competition carpet without taking modules apart:
+
+```java
+// Bind in test mode; hold for 2-3 full rotations on carpet:
+driver.start().whileTrue(chassis.wheelRadiusCharacterization());
+// Steer SysId:
+driver.x().whileTrue(chassis.steerSysIdQuasistatic(SysIdRoutine.Direction.kForward));
+driver.y().whileTrue(chassis.steerSysIdDynamic(SysIdRoutine.Direction.kForward));
+```
+
+**Watch in logs:** `/Swerve/Characterization/WheelDiameterInches`, `/Swerve/Characterization/WheelRadiusMeters`.
+
+---
+
+## 9. Starting-Line Auto Alignment Alert (`startPoseAlert`)
+
+Alerts field crew while disabled if the robot's vision-fused pose disagrees with the selected autonomous routine's starting pose.
+
+```java
+StartPoseAlert startAlert = chassis.startPoseAlert(
+    this::getSelectedAutoStartPose, 0.25, Rotation2d.fromDegrees(10.0));
+// Optional LED feedback:
+boolean offMark = startAlert.isMismatchActive();
+```
+
+**Watch in logs:** `/Swerve/StartPoseAlert/Mismatch`, `/Swerve/StartPoseAlert/PositionErrorMeters`.
+
+---
+
+## 10. Vision Target Status & Alliance Pipelines (`OverVision`)
+
+Eliminate direct `LimelightHelpers` calls from robot code:
+
+```java
+CameraConfig.Limelight front = CameraConfig.limelight("limelight-front", robotToFront)
+    .withModel(LimelightModel.LL4)
+    .withAlliancePipelines(0, 1); // Blue pipeline 0, Red pipeline 1
+
+// LEDs or readiness trigger:
+boolean seesTag = vision.hasAnyTarget();
+int tags = vision.getCameraTagCount("limelight-front");
+```
+
+**Watch in logs:** `/Vision/HasAnyTarget`.
+
+---
+
+## 11. Record and Replay a Match Trace Offline (`InputRecorder`)
+
+Capture per-loop drivetrain and vision inputs on the robot, save on disable, and reproduce the exact fused pose sequence to `< 1e-6 m` inside JUnit:
+
+```java
+// Record on robot or sim:
+InputRecorder recorder = new InputRecorder();
+chassis.setInputRecorder(recorder);
+// On disable:
+recorder.save(Path.of("/U/logs/match_replay.csv"));
+
+// Offline in JUnit:
+List<InputFrame> frames = InputRecorder.load(Path.of("match_replay.csv"));
+List<Pose2d> poses = SwerveChassis.replay(chassisConfig, frames);
+```
+
+---
+
+## 12. Loop Timing & Motor Thermal Alerts (`LoopTimer`)
+
+`OvertureLoop` and `SwerveChassis` automatically time each stage using monotonic wall time and alert on overruns (> 20 ms) or hot drive/turn motors (> 80 C default, tunable via `motorTempWarnC(...)`).
+
+**Watch in logs:** `/Swerve/LoopTime/Total`, `/Swerve/LoopTime/Sensors`, `/Swerve/LoopTime/Odometry`, `/Swerve/LoopTime/Dynamics`, `/Swerve/Modules/<n>/DriveTempC`.
