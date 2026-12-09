@@ -630,6 +630,50 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   }
 
   /**
+   * Returns a profiled point-to-point command driving smoothly to {@code targetPose} using
+   * zero-tuning constraints derived from this chassis's {@link ChassisProfile}. Bind with {@code
+   * whileTrue(...)} for auto-align or chain {@code .untilAtGoal()} in autonomous sequences.
+   *
+   * @param targetPose supplier returning the desired field-relative goal pose
+   * @return profiled point-to-point pose controller command
+   */
+  public DriveToPoseCommand driveToPose(Supplier<Pose2d> targetPose) {
+    return new DriveToPoseCommand(this, targetPose);
+  }
+
+  /**
+   * Returns a profiled point-to-point command driving smoothly to {@code targetPose} under custom
+   * {@link DriveToPoseCommand.Constraints}. Use this when you need tighter tolerances or a lower
+   * approach speed than the profile default.
+   *
+   * @param targetPose supplier returning the desired field-relative goal pose
+   * @param constraints motion speed, acceleration, gain, and tolerance limits
+   * @return profiled point-to-point pose controller command
+   */
+  public DriveToPoseCommand driveToPose(
+      Supplier<Pose2d> targetPose, DriveToPoseCommand.Constraints constraints) {
+    return new DriveToPoseCommand(this, targetPose, ChassisVelocities::new, constraints);
+  }
+
+  /**
+   * Returns a profiled point-to-point command driving to a stationary or moving {@code targetPose}
+   * with field-relative velocity feedforward. Use this when handing off smoothly from a trajectory
+   * or tracking a moving reference pose.
+   *
+   * @param targetPose supplier returning the desired field-relative goal pose
+   * @param targetVelocityFf supplier returning field-relative target velocity feedforward (m/s,
+   *     rad/s)
+   * @param constraints motion speed, acceleration, gain, and tolerance limits
+   * @return profiled point-to-point pose controller command
+   */
+  public DriveToPoseCommand driveToPose(
+      Supplier<Pose2d> targetPose,
+      Supplier<ChassisVelocities> targetVelocityFf,
+      DriveToPoseCommand.Constraints constraints) {
+    return new DriveToPoseCommand(this, targetPose, targetVelocityFf, constraints);
+  }
+
+  /**
    * Returns a non-requiring command that locks chassis heading to {@code targetHeading} using the
    * physics-derived {@link HeadingController} while leaving driver translation active. Bind with
    * {@code whileTrue(...)} to snap to a field angle (such as a feeder station, intake wall, or
