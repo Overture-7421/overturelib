@@ -15,7 +15,7 @@ import java.util.concurrent.Executors;
  * (such as Phoenix 6 current-limit or neutral-mode {@code apply(...)} calls).
  *
  * <p>Serializing all drivetrain and mechanism configuration writes through one worker thread
- * prevents concurrent native Phoenix 6 configuration races and keeps the 20 ms main robot loop
+ * prevents concurrent native Phoenix 6 configuration races and keeps the 20 ms Overture Loop
  * unblocked. Tests can install a synchronous {@link Executor} via {@link
  * #setExecutorForTesting(Executor)} and restore the default daemon worker with {@link
  * #resetExecutor()}.
@@ -38,11 +38,15 @@ public final class HardwareConfigQueue {
    */
   public static void enqueue(Runnable configTask) {
     Objects.requireNonNull(configTask, "configTask");
-    Executor exec = resolveExecutor();
-    if (exec == null) {
+    Runnable safeTask = () -> runSafely(configTask);
+    Executor override = testExecutor;
+    if (override != null) {
+      override.execute(safeTask);
       return;
     }
-    exec.execute(() -> runSafely(configTask));
+    synchronized (kLock) {
+      ensureDefaultExecutor().execute(safeTask);
+    }
   }
 
   /**
@@ -75,24 +79,18 @@ public final class HardwareConfigQueue {
     }
   }
 
-  /** Returns the injected test executor when present, or the lazy shared daemon worker. */
-  private static Executor resolveExecutor() {
-    Executor override = testExecutor;
-    if (override != null) {
-      return override;
+  /** Returns the active default daemon worker, creating one if unstarted or shut down. */
+  private static ExecutorService ensureDefaultExecutor() {
+    if (defaultExecutor == null || defaultExecutor.isShutdown()) {
+      defaultExecutor =
+          Executors.newSingleThreadExecutor(
+              r -> {
+                Thread t = new Thread(r, "OvertureHardwareConfig");
+                t.setDaemon(true);
+                return t;
+              });
     }
-    synchronized (kLock) {
-      if (defaultExecutor == null || defaultExecutor.isShutdown()) {
-        defaultExecutor =
-            Executors.newSingleThreadExecutor(
-                r -> {
-                  Thread t = new Thread(r, "OvertureHardwareConfig");
-                  t.setDaemon(true);
-                  return t;
-                });
-      }
-      return defaultExecutor;
-    }
+    return defaultExecutor;
   }
 
   /** Executes {@code configTask} and isolates unchecked exceptions from killing the worker. */

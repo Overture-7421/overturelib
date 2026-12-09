@@ -1,6 +1,6 @@
 # Single robot-wide serialized hardware config queue
 
-All blocking vendor hardware configuration writes (such as Phoenix 6 current-limit and neutral-mode `apply(...)` calls) across the swerve drivetrain and every robot mechanism are serialized through one dedicated background daemon queue (`HardwareConfigQueue`). Sharing one serialized worker across the whole robot prevents concurrent Phoenix 6 native configuration races and keeps the 20 ms main loop unblocked, while keeping `EnergyBudget` as pure synchronous power-allocation policy.
+All blocking vendor hardware configuration writes (such as Phoenix 6 current-limit and neutral-mode `apply(...)` calls) across the swerve drivetrain and every robot mechanism are serialized through one dedicated background daemon queue (`HardwareConfigQueue`). Sharing one serialized worker across the whole robot prevents concurrent Phoenix 6 native configuration races and keeps the 20 ms Overture Loop unblocked, while keeping `EnergyBudget` as pure synchronous power-allocation policy.
 
 ## Considered Options
 
