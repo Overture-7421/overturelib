@@ -69,6 +69,17 @@ interface DrivetrainIO {
   /** Asynchronously updates each drive motor's hardware supply-current limit, in amps. */
   default void setDriveSupplyCurrentLimit(double perMotorAmps) {}
 
+  /**
+   * Drains any buffered high-rate {@link OdometrySample}s into {@code out} without performing a
+   * full 50 Hz CAN sensor refresh. Used by the 100 Hz inner control loop.
+   *
+   * @param out destination list cleared or appended by caller
+   * @return number of high-rate samples drained
+   */
+  default int drainHighRateSamples(List<OdometrySample> out) {
+    return 0;
+  }
+
   /** Stops any background sampling resources owned by this I/O implementation. */
   default void close() {}
 }

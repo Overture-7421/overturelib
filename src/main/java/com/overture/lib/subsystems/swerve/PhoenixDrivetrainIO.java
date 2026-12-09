@@ -8,12 +8,14 @@ import com.ctre.phoenix6.BaseStatusSignal;
 import com.overture.lib.sensors.OverPigeon;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.SwerveModulePosition;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
 import org.wpilib.system.RobotController;
 import org.wpilib.system.Timer;
 
@@ -37,7 +39,7 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
         return t;
       });
   private final Object signalLock = new Object();
-  private final double[] samplerRotScratch = new double[2];
+  private final double[] samplerRotScratch = new double[4];
   private final double[] latencyScratch = new double[4];
 
   /** Constructs hardware swerve modules, Pigeon 2, signal groups, and starts high-rate sampling. */
@@ -140,17 +142,26 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
   private OdometrySample captureOdometrySample() {
     synchronized (signalLock) {
       SwerveModulePosition[] positions = new SwerveModulePosition[4];
+      SwerveModuleVelocity[] states = new SwerveModuleVelocity[4];
       for (int i = 0; i < 4; i++) {
         positions[i] = modules[i].snapshotOdometryPosition(samplerRotScratch);
+        states[i] = modules[i].snapshotOdometryState(samplerRotScratch);
         latencyScratch[i] = modules[i].getOdometryLatencySeconds();
       }
       Rotation2d yaw = pigeon.getLatencyCompensatedRotation2d();
+      double gyroOmega = pigeon.getCachedAngularVelocityZRadiansPerSecond();
       double pitchDeg = pigeon.getCachedPitchDegrees();
       double rollDeg = pigeon.getCachedRollDegrees();
       double meanLatency = SampleTimeMath.averageLatencySeconds(latencyScratch);
       double ts = SampleTimeMath.latencyCompensatedTimestamp(Timer.getTimestamp(), meanLatency);
-      return new OdometrySample(ts, yaw, positions, Double.NaN, Double.NaN, pitchDeg, rollDeg);
+      return new OdometrySample(
+          ts, yaw, positions, Double.NaN, Double.NaN, pitchDeg, rollDeg, states, gyroOmega);
     }
+  }
+
+  @Override
+  public int drainHighRateSamples(List<OdometrySample> out) {
+    return odometryQueue.drainInto(out);
   }
 
   @Override

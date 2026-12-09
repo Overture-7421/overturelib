@@ -38,15 +38,21 @@ interface SwerveModuleIO {
   }
 
   /**
-   * Reads cached raw drive wheel rotations and steer azimuth rotations for high-rate odometry.
+   * Reads cached raw drive wheel rotations, steer azimuth rotations, and optional drive/turn
+   * velocities for high-rate odometry.
    *
-   * @param out two-element array receiving {@code [drivePositionRotations, turnAngleRotations]}
+   * @param out array receiving {@code [drivePositionRotations, turnAngleRotations]} and, when
+   *     {@code out.length >= 4}, {@code [driveVelocityRps, turnVelocityRps]}
    */
   default void readOdometryRotations(double[] out) {
     Inputs tmp = new Inputs();
     readInputs(tmp);
     out[0] = tmp.drivePositionRotations;
     out[1] = tmp.turnAngleRotations;
+    if (out.length >= 4) {
+      out[2] = tmp.driveVelocityRps;
+      out[3] = tmp.turnVelocityRps;
+    }
   }
 
   /** Returns average latency of this module's odometry signals in seconds (0 in tests). */

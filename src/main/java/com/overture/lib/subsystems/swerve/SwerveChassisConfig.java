@@ -320,6 +320,9 @@ public final class SwerveChassisConfig {
    */
   public final DoubleSupplier totalCurrentSupplier;
 
+  /** Target inner swerve control loop frequency in Hz (default {@code 100.0 Hz}). */
+  public final double controlLoopHz;
+
   /** Resolves the chassis profile, CAN bus, four corners, and controllers from {@code b}. */
   private SwerveChassisConfig(Builder b) {
     this.profile = b.profileBuilder.build();
@@ -333,21 +336,13 @@ public final class SwerveChassisConfig {
 
     double derivedKV = this.profile.derivedKVVoltsPerWheelRps();
     double derivedTurnKV = this.profile.derivedTurnKVVoltsPerAzimuthRps();
-    double motorROhms = this.profile.driveMotorResistanceOhms();
-    double slot1Kp = Math.clamp(0.45 * derivedKV / motorROhms, 12.0, 18.0);
-
-    this.frontLeft =
-        ModuleConfigResolver.resolve(
-            b, this.profile, this.canBus, b.frontLeftWiring, derivedKV, derivedTurnKV, slot1Kp);
-    this.frontRight =
-        ModuleConfigResolver.resolve(
-            b, this.profile, this.canBus, b.frontRightWiring, derivedKV, derivedTurnKV, slot1Kp);
-    this.backLeft =
-        ModuleConfigResolver.resolve(
-            b, this.profile, this.canBus, b.backLeftWiring, derivedKV, derivedTurnKV, slot1Kp);
-    this.backRight =
-        ModuleConfigResolver.resolve(
-            b, this.profile, this.canBus, b.backRightWiring, derivedKV, derivedTurnKV, slot1Kp);
+    double slot1Kp =
+        Math.clamp(0.45 * derivedKV / this.profile.driveMotorResistanceOhms(), 12.0, 18.0);
+    ResolvedModuleConfig[] resolved = resolveCorners(b, derivedKV, derivedTurnKV, slot1Kp);
+    this.frontLeft = resolved[0];
+    this.frontRight = resolved[1];
+    this.backLeft = resolved[2];
+    this.backRight = resolved[3];
 
     this.brakeDragKSAmps = this.frontLeft.driveMotorConfigInternal().Slot1.kS;
     this.brakeDragKVAmpsPerWheelRps = this.frontLeft.driveMotorConfigInternal().Slot1.kV;
@@ -363,6 +358,22 @@ public final class SwerveChassisConfig {
     this.motorTempWarnC = b.motorTempWarnC;
     this.mainBreakerRatingAmps = b.mainBreakerRatingAmps;
     this.totalCurrentSupplier = b.totalCurrentSupplier;
+    this.controlLoopHz = b.controlLoopHz;
+  }
+
+  /** Resolves all four swerve corner configurations using {@link ModuleConfigResolver}. */
+  private ResolvedModuleConfig[] resolveCorners(
+      Builder b, double derivedKV, double derivedTurnKV, double slot1Kp) {
+    return new ResolvedModuleConfig[] {
+      ModuleConfigResolver.resolve(
+          b, this.profile, this.canBus, b.frontLeftWiring, derivedKV, derivedTurnKV, slot1Kp),
+      ModuleConfigResolver.resolve(
+          b, this.profile, this.canBus, b.frontRightWiring, derivedKV, derivedTurnKV, slot1Kp),
+      ModuleConfigResolver.resolve(
+          b, this.profile, this.canBus, b.backLeftWiring, derivedKV, derivedTurnKV, slot1Kp),
+      ModuleConfigResolver.resolve(
+          b, this.profile, this.canBus, b.backRightWiring, derivedKV, derivedTurnKV, slot1Kp)
+    };
   }
 
   /**
@@ -426,6 +437,7 @@ public final class SwerveChassisConfig {
     double couplingGearRatio = 0.0;
     double mainBreakerRatingAmps = BreakerThermalMath.kDefaultRatingAmps;
     DoubleSupplier totalCurrentSupplier;
+    double controlLoopHz = HighRateControlLoop.kDefaultRateHz;
 
     /**
      * Sets the drivetrain CAN bus by name (e.g. {@code "OverCANivore"} or {@code "rio"}). Use this
@@ -905,6 +917,22 @@ public final class SwerveChassisConfig {
      */
     public Builder totalCurrentSupplier(DoubleSupplier supplier) {
       this.totalCurrentSupplier = Objects.requireNonNull(supplier, "supplier");
+      return this;
+    }
+
+    /**
+     * Sets the target frequency of the inner swerve control {@link org.wpilib.system.Notifier} loop
+     * (default {@code 100.0 Hz}, clamped to {@code [50.0, 250.0] Hz}). Setting {@code 50.0} runs
+     * control synchronously with the 50 Hz command scheduler only.
+     *
+     * @param hz target inner control loop frequency, in Hz
+     * @return this builder for chaining
+     */
+    public Builder controlLoopHz(double hz) {
+      if (!Double.isFinite(hz) || hz < 50.0 || hz > 250.0) {
+        throw new IllegalArgumentException("controlLoopHz must be finite and in [50, 250]");
+      }
+      this.controlLoopHz = hz;
       return this;
     }
 

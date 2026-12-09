@@ -170,7 +170,7 @@ final class SwerveModule {
    * Builds a fresh coupling-compensated {@link SwerveModulePosition} from cached odometry signals
    * without mutating the main-loop {@code inputs} scratch buffer.
    *
-   * @param scratch two-element reusable buffer for raw rotations
+   * @param scratch reusable buffer of length 2 or 4 populated with raw rotations and velocities
    * @return freshly allocated wheel position (meters, radians)
    */
   SwerveModulePosition snapshotOdometryPosition(double[] scratch) {
@@ -180,6 +180,21 @@ final class SwerveModule {
             scratch[0], scratch[1], config.couplingGearRatio(), config.driveGearRatio());
     return new SwerveModulePosition(
         wheelRot * wheelCircumferenceMeters, Rotation2d.fromRotations(scratch[1]));
+  }
+
+  /**
+   * Builds a fresh coupling-compensated {@link SwerveModuleVelocity} from the 4-element {@code
+   * scratch} buffer already populated by {@link #snapshotOdometryPosition(double[])}.
+   *
+   * @param scratch 4-element buffer containing {@code [driveRot, turnRot, driveRps, turnRps]}
+   * @return freshly allocated wheel velocity (m/s, radians)
+   */
+  SwerveModuleVelocity snapshotOdometryState(double[] scratch) {
+    double wheelRps =
+        DriveSteerCouplingMath.uncoupledWheelRps(
+            scratch[2], scratch[3], config.couplingGearRatio(), config.driveGearRatio());
+    return new SwerveModuleVelocity(
+        wheelRps * wheelCircumferenceMeters, Rotation2d.fromRotations(scratch[1]));
   }
 
   /** Returns the CAN bus handle this module's devices reside on. */

@@ -162,12 +162,12 @@ public final class DriveToPoseCommand extends Command {
   private final Constraints constraints;
   private final DoubleSupplier clockSeconds;
 
-  private Pose2d lastTargetPose = new Pose2d();
+  private volatile Pose2d lastTargetPose = new Pose2d();
   private double profileSpeedMps = 0.0;
   private double lastTimestampSec = Double.NaN;
-  private double lastDistanceMeters = Double.POSITIVE_INFINITY;
-  private double lastHeadingErrorRad = Double.POSITIVE_INFINITY;
-  private boolean atGoal = false;
+  private volatile double lastDistanceMeters = Double.POSITIVE_INFINITY;
+  private volatile double lastHeadingErrorRad = Double.POSITIVE_INFINITY;
+  private volatile boolean atGoal = false;
 
   /**
    * Creates a point-to-point drive command using {@link Constraints#fromProfile(ChassisProfile)}
@@ -236,29 +236,34 @@ public final class DriveToPoseCommand extends Command {
             PoseProfileMath.closingSpeedMps(error, fieldVel.vxMps(), fieldVel.vyMps()));
     lastTimestampSec = clockSeconds.getAsDouble();
     updateErrorFields(error);
+    chassis.setHighRateController(this::calculateHighRateOutput);
   }
 
   @Override
   public void execute() {
-    double now = clockSeconds.getAsDouble();
-    double dt = measureDt(now);
-    Pose2d currentPose = chassis.getEstimatedPose();
-    lastTargetPose = Objects.requireNonNullElse(targetPoseSupplier.get(), currentPose);
-    ChassisVelocities ff =
-        Objects.requireNonNullElseGet(targetVelocityFfSupplier.get(), ChassisVelocities::new);
-
-    PoseProfileMath.PoseError error = PoseProfileMath.computeError(currentPose, lastTargetPose);
-    updateErrorFields(error);
-    double prevProfileSpeed = profileSpeedMps;
-    ChassisVelocities fieldCmd = computeFieldCommand(currentPose, error, ff, dt);
-    ChassisForces forces = computeProfileForces(currentPose, error, prevProfileSpeed, dt);
-    chassis.setTargetSpeeds(chassis.fieldToRobotRelative(fieldCmd), forces);
     logTelemetry();
   }
 
   @Override
   public void end(boolean interrupted) {
+    chassis.setHighRateController(null);
     chassis.setTargetSpeeds(new ChassisVelocities());
+  }
+
+  /** Evaluates the PTOS profile, heading controller, and force FF at the inner control rate. */
+  private HighRateChassisController.ControlOutput calculateHighRateOutput(ChassisState state) {
+    double dt = measureDt(state.timestampSeconds());
+    Pose2d currentPose = state.pose();
+    lastTargetPose = Objects.requireNonNullElse(targetPoseSupplier.get(), currentPose);
+    ChassisVelocities ff =
+        Objects.requireNonNullElseGet(targetVelocityFfSupplier.get(), ChassisVelocities::new);
+    PoseProfileMath.PoseError error = PoseProfileMath.computeError(currentPose, lastTargetPose);
+    updateErrorFields(error);
+    double prevProfileSpeed = profileSpeedMps;
+    ChassisVelocities fieldCmd = computeFieldCommand(state, error, ff, dt);
+    ChassisForces forces = computeProfileForces(currentPose, error, prevProfileSpeed, dt);
+    return HighRateChassisController.ControlOutput.of(
+        chassis.fieldToRobotRelative(fieldCmd), forces);
   }
 
   @Override
@@ -326,10 +331,11 @@ public final class DriveToPoseCommand extends Command {
     return lastHeadingErrorRad;
   }
 
-  /** Computes the field-relative velocity command for the current loop tick. */
+  /** Computes the field-relative velocity command for the current inner control tick. */
   private ChassisVelocities computeFieldCommand(
-      Pose2d currentPose, PoseProfileMath.PoseError error, ChassisVelocities ff, double dt) {
-    ChassisVelocities robotSpeeds = chassis.getCurrentSpeeds();
+      ChassisState state, PoseProfileMath.PoseError error, ChassisVelocities ff, double dt) {
+    Pose2d currentPose = state.pose();
+    ChassisVelocities robotSpeeds = state.measuredSpeeds();
     PoseProfileMath.FieldVelocity measuredField =
         PoseProfileMath.robotToFieldVelocity(
             robotSpeeds.vx, robotSpeeds.vy, currentPose.getRotation());
@@ -353,9 +359,6 @@ public final class DriveToPoseCommand extends Command {
     PoseProfileMath.FieldVelocity fieldVel =
         PoseProfileMath.resolveFieldVelocity(
             error, profileSpeedMps, ff.vx, ff.vy, ffScale, constraints.maxVelocityMps());
-    ChassisState state =
-        new ChassisState(
-            currentPose, robotSpeeds, chassis.getCurrentAccels(), dt, lastTimestampSec);
     double omega = chassis.calculateHeadingOmega(state, lastTargetPose.getRotation(), ff.omega);
     return new ChassisVelocities(fieldVel.vxMps(), fieldVel.vyMps(), omega);
   }

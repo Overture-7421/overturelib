@@ -70,11 +70,13 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
         config,
         new PhoenixDrivetrainIO(Objects.requireNonNull(config, "config")),
         Timer::getTimestamp,
-        RobotState::isEnabled);
+        RobotState::isEnabled,
+        true);
   }
 
   /**
-   * Package-private constructor injecting hardware I/O, clock, and enabled state for unit tests.
+   * Package-private constructor injecting hardware I/O, clock, and enabled state for unit tests
+   * (without launching background HAL control {@code Notifier} threads).
    *
    * @param config complete drivetrain configuration
    * @param io drivetrain hardware seam
@@ -86,6 +88,16 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
       DrivetrainIO io,
       DoubleSupplier clockSeconds,
       BooleanSupplier enabledSupplier) {
+    this(config, io, clockSeconds, enabledSupplier, false);
+  }
+
+  /** Internal constructor shared by production and test entry points. */
+  private SwerveChassis(
+      SwerveChassisConfig config,
+      DrivetrainIO io,
+      DoubleSupplier clockSeconds,
+      BooleanSupplier enabledSupplier,
+      boolean startHighRateLoop) {
     Objects.requireNonNull(config, "config");
     this.headingController = config.headingController;
     this.dodgeConfig = config.dodgeConfig;
@@ -94,7 +106,8 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
             config,
             Objects.requireNonNull(io, "io"),
             Objects.requireNonNull(clockSeconds, "clockSeconds"),
-            Objects.requireNonNull(enabledSupplier, "enabledSupplier"));
+            Objects.requireNonNull(enabledSupplier, "enabledSupplier"),
+            startHighRateLoop);
     this.sysIdRoutine = ChassisCommands.createDriveSysIdRoutine(this, loop.ioInputs);
     ChassisTelemetry.publishTunables(this, loop.odometry, dodgeConfig);
     OvertureLoop.registerPostFlush(flushHook);
@@ -641,6 +654,36 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    */
   public Command holdXMode() {
     return ChassisCommands.holdXMode(this);
+  }
+
+  /**
+   * Returns a command requiring this chassis that executes {@code controller} at high rate (default
+   * 100 Hz) inside the inner swerve control loop against fresh 200/250 Hz odometry poses. Use this
+   * to run custom trajectory followers (such as PathPlanner, Choreo, or BLine high-rate feedback)
+   * at 100 Hz while keeping traction, battery, and {@link SpeedModifier} protections active.
+   *
+   * @param controller thread-safe high-rate pose/velocity controller
+   * @return command running {@code controller} on the inner control loop while scheduled
+   */
+  public Command followHighRate(HighRateChassisController controller) {
+    Objects.requireNonNull(controller, "controller");
+    return startEnd(
+        () -> loop.setHighRateController(controller), () -> loop.setHighRateController(null));
+  }
+
+  /**
+   * Package-private hook allowing {@link DriveToPoseCommand} and tests to register an active
+   * high-rate inner controller without wrapping an extra command layer.
+   *
+   * @param controller high-rate controller callback, or {@code null} to clear
+   */
+  void setHighRateController(HighRateChassisController controller) {
+    loop.setHighRateController(controller);
+  }
+
+  /** Package-private deterministic single-step trigger for high-rate unit tests. */
+  void stepHighRateTick() {
+    loop.stepHighRateTick();
   }
 
   /**

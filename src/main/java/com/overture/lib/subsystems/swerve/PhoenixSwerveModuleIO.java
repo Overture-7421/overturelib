@@ -134,6 +134,10 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
             drivePositionSignal, driveVelocitySignal);
     out[1] =
         BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnAngleSignal, turnVelocitySignal);
+    if (out.length >= 4) {
+      out[2] = driveVelocitySignal.getValueAsDouble();
+      out[3] = turnVelocitySignal.getValueAsDouble();
+    }
   }
 
   @Override
