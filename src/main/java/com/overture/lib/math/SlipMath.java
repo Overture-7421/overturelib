@@ -76,6 +76,36 @@ final class SlipMath {
   }
 
   /**
+   * Scales a 20 ms nominal IIR retention factor to an arbitrary step duration {@code dtSeconds},
+   * preserving the exact physical time constant across 50 Hz and 200/250 Hz sampling rates.
+   *
+   * @param smoothingAt20Ms retention factor tuned for a 0.02 s period, in {@code [0, 0.99]}
+   * @param dtSeconds actual elapsed step duration, in seconds
+   * @return equivalent retention factor for {@code dtSeconds}
+   */
+  static double dtScaledSmoothing(double smoothingAt20Ms, double dtSeconds) {
+    if (Math.abs(dtSeconds - 0.02) < 1e-9) {
+      return smoothingAt20Ms;
+    }
+    double clamped = Math.clamp(smoothingAt20Ms, 0.0, 0.99);
+    return Math.pow(clamped, Math.max(dtSeconds, 1e-4) / 0.02);
+  }
+
+  /**
+   * Scales per-step 1-sigma base odometry noise by {@code sqrt(dt / 0.02)} so variance accumulation
+   * per unit time is invariant to sub-stepping rate.
+   *
+   * @param dtSeconds actual elapsed step duration, in seconds
+   * @return 1-sigma base-noise multiplier (exact {@code 1.0} at 0.02 s)
+   */
+  static double dtNoiseScale(double dtSeconds) {
+    if (Math.abs(dtSeconds - 0.02) < 1e-9) {
+      return 1.0;
+    }
+    return Math.sqrt(Math.max(dtSeconds, 1e-4) / 0.02);
+  }
+
+  /**
    * Returns Euclidean vector magnitude {@code sqrt(x^2 + y^2)}.
    *
    * @param x first component

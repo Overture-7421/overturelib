@@ -13,7 +13,6 @@ import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.geometry.Rotation2d;
-import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.system.RobotController;
 import org.wpilib.system.Timer;
@@ -146,12 +145,11 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
         latencyScratch[i] = modules[i].getOdometryLatencySeconds();
       }
       Rotation2d yaw = pigeon.getLatencyCompensatedRotation2d();
-      Translation2d accel = pigeon.getCachedLinearAccelerationMetersPerSecondSquared();
       double pitchDeg = pigeon.getCachedPitchDegrees();
       double rollDeg = pigeon.getCachedRollDegrees();
       double meanLatency = SampleTimeMath.averageLatencySeconds(latencyScratch);
       double ts = SampleTimeMath.latencyCompensatedTimestamp(Timer.getTimestamp(), meanLatency);
-      return new OdometrySample(ts, yaw, positions, accel.getX(), accel.getY(), pitchDeg, rollDeg);
+      return new OdometrySample(ts, yaw, positions, Double.NaN, Double.NaN, pitchDeg, rollDeg);
     }
   }
 
