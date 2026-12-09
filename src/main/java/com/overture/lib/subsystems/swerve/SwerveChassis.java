@@ -700,6 +700,43 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   }
 
   /**
+   * Returns a non-requiring corridor-assist command that centers the robot on the nearest capturing
+   * {@link FieldCorridor}, snaps heading to the passage axis, and applies the corridor's speed cap
+   * while keeping driver forward/reverse control active. Bind with {@code whileTrue(...)} or run
+   * continuously during teleop to cross narrow lanes or trenches cleanly.
+   *
+   * @param corridors one or more field corridors to assist through
+   * @return non-requiring corridor-assist command
+   */
+  public CorridorAssistCommand corridorAssist(FieldCorridor... corridors) {
+    return new CorridorAssistCommand(this, java.util.List.of(corridors));
+  }
+
+  /**
+   * Returns a non-requiring corridor-assist command for a list of {@link FieldCorridor}s using
+   * default centering gains. Use this when passing a pre-built list of field-symmetric corridors.
+   *
+   * @param corridors field corridors to assist through
+   * @return non-requiring corridor-assist command
+   */
+  public CorridorAssistCommand corridorAssist(java.util.List<FieldCorridor> corridors) {
+    return new CorridorAssistCommand(this, corridors);
+  }
+
+  /**
+   * Returns a non-requiring corridor-assist command with custom lateral centering gains. Use this
+   * when tuning how firmly the robot centers inside narrow passages.
+   *
+   * @param corridors field corridors to assist through
+   * @param config lateral centering gain and speed cap
+   * @return non-requiring corridor-assist command
+   */
+  public CorridorAssistCommand corridorAssist(
+      java.util.List<FieldCorridor> corridors, CorridorAssistCommand.Config config) {
+    return new CorridorAssistCommand(this, corridors, config);
+  }
+
+  /**
    * Returns a non-requiring command that locks chassis heading to {@code targetHeading} using the
    * physics-derived {@link HeadingController} while leaving driver translation active. Bind with
    * {@code whileTrue(...)} to snap to a field angle (such as a feeder station, intake wall, or
