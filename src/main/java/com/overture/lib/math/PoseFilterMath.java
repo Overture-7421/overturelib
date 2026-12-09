@@ -73,6 +73,33 @@ final class PoseFilterMath {
   }
 
   /**
+   * Propagates pose {@code (x, y, theta)} and 3x3 covariance {@code covIn} across body twist {@code
+   * (dx, dy, dtheta)} with body process noise {@code qBody}, writing {@code [nextX, nextY,
+   * nextThetaRad]} into {@code outPose} and the updated covariance into {@code outCov}.
+   */
+  static void propagateBodyTwistAndCovariance(
+      double x,
+      double y,
+      double theta,
+      double[] covIn,
+      double dx,
+      double dy,
+      double dtheta,
+      double[] qBody,
+      double[] scratchDeltaXy,
+      double[] outPose,
+      double[] outCov) {
+    double cosTheta = Math.cos(theta);
+    double sinTheta = Math.sin(theta);
+    integrateBodyTwistToWorld(dx, dy, dtheta, cosTheta, sinTheta, scratchDeltaXy);
+    outPose[0] = x + scratchDeltaXy[0];
+    outPose[1] = y + scratchDeltaXy[1];
+    outPose[2] = MathUtil.angleModulus(theta + dtheta);
+    Mat3.propagateCovariance(
+        covIn, scratchDeltaXy[0], scratchDeltaXy[1], cosTheta, sinTheta, qBody, outCov);
+  }
+
+  /**
    * Adds directional (along-slip) and isotropic slip process noise into the 3x3 body-frame process
    * covariance {@code stepQBody}.
    */
