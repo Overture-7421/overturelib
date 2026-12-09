@@ -249,8 +249,10 @@ public final class DriveToPoseCommand extends Command {
 
     PoseProfileMath.PoseError error = PoseProfileMath.computeError(currentPose, lastTargetPose);
     updateErrorFields(error);
+    double prevProfileSpeed = profileSpeedMps;
     ChassisVelocities fieldCmd = computeFieldCommand(currentPose, error, ff, dt);
-    chassis.setTargetSpeeds(chassis.fieldToRobotRelative(fieldCmd));
+    ChassisForces forces = computeProfileForces(currentPose, error, prevProfileSpeed, dt);
+    chassis.setTargetSpeeds(chassis.fieldToRobotRelative(fieldCmd), forces);
     logTelemetry();
   }
 
@@ -356,6 +358,23 @@ public final class DriveToPoseCommand extends Command {
             currentPose, robotSpeeds, chassis.getCurrentAccels(), dt, lastTimestampSec);
     double omega = chassis.calculateHeadingOmega(state, lastTargetPose.getRotation(), ff.omega);
     return new ChassisVelocities(fieldVel.vxMps(), fieldVel.vyMps(), omega);
+  }
+
+  /** Computes analytical line-of-sight acceleration force feedforward for the current tick. */
+  private ChassisForces computeProfileForces(
+      Pose2d currentPose, PoseProfileMath.PoseError error, double prevProfileSpeed, double dt) {
+    if (error.distanceMeters() <= kVelocityDeadbandMeters || dt <= 1e-4) {
+      return ChassisForces.ZERO;
+    }
+    double accelAlong =
+        Math.clamp(
+            (profileSpeedMps - prevProfileSpeed) / dt,
+            -constraints.maxAccelMps2(),
+            constraints.maxAccelMps2());
+    double forceMagN = chassis.getProfile().massKg() * accelAlong;
+    double scale = forceMagN / error.distanceMeters();
+    return ChassisForces.fromFieldRelative(
+        error.dxMeters() * scale, error.dyMeters() * scale, 0.0, currentPose.getRotation());
   }
 
   /** Measures elapsed loop time since the previous execution, falling back to nominal 20 ms. */

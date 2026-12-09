@@ -5,6 +5,7 @@
 package com.overture.lib.subsystems.swerve.dynamics;
 
 import com.overture.lib.math.ChassisAccels;
+import com.overture.lib.subsystems.swerve.ChassisForces;
 import com.overture.lib.subsystems.swerve.CollisionDetector;
 import java.util.Objects;
 import org.wpilib.math.geometry.Rotation2d;
@@ -240,6 +241,42 @@ public final class DrivetrainDynamics {
       double batteryVoltageV,
       double dtSeconds,
       double timestampSeconds) {
+    return step(
+        desiredSpeeds,
+        measuredSpeeds,
+        centerOfRotation,
+        xMode,
+        batteryVoltageV,
+        dtSeconds,
+        timestampSeconds,
+        ChassisForces.ZERO);
+  }
+
+  /**
+   * Advances the physics pipeline by one control loop with optional external robot-relative force
+   * feedforward (such as PathPlanner/Choreo per-wheel forces or {@code DriveToPose} acceleration
+   * feedforward). External forces are blended without double-counting inertia and remain subject to
+   * live tire-grip and supply-current clamping.
+   *
+   * @param desiredSpeeds requested robot-relative chassis velocities
+   * @param measuredSpeeds current measured robot-relative chassis velocities
+   * @param centerOfRotation active robot-frame pivot point in meters (nullable for robot center)
+   * @param xMode {@code true} to lock wheels into a 45-degree defensive X pattern
+   * @param batteryVoltageV live battery voltage in volts
+   * @param dtSeconds elapsed period in seconds
+   * @param timestampSeconds current monotonic timestamp in seconds
+   * @param externalForces optional robot-relative chassis or per-wheel force feedforward (nullable)
+   * @return feasible setpoint speeds, resolved per-module commands, and live estimator telemetry
+   */
+  public StepResult step(
+      ChassisVelocities desiredSpeeds,
+      ChassisVelocities measuredSpeeds,
+      Translation2d centerOfRotation,
+      boolean xMode,
+      double batteryVoltageV,
+      double dtSeconds,
+      double timestampSeconds,
+      ChassisForces externalForces) {
     boolean colliding = collisionDetector.isColliding(timestampSeconds);
     if (xMode) {
       return buildXModeStep(colliding);
@@ -259,7 +296,8 @@ public final class DrivetrainDynamics {
         dtSeconds,
         mu,
         gripScale,
-        effectiveBudgetA);
+        effectiveBudgetA,
+        externalForces);
   }
 
   /** Re-anchors, generates the feasible setpoint, and resolves module feedforward commands. */
@@ -272,7 +310,8 @@ public final class DrivetrainDynamics {
       double dtSeconds,
       double mu,
       double[] gripScale,
-      double effectiveBudgetA) {
+      double effectiveBudgetA,
+      ChassisForces externalForces) {
     SwerveSetpoint seed =
         reanchor.reanchor(currentSetpoint, desiredSpeeds, measuredSpeeds, cor, colliding);
     currentSetpoint =
@@ -286,7 +325,8 @@ public final class DrivetrainDynamics {
             batteryVoltageV,
             mu,
             gripScale,
-            effectiveBudgetA);
+            effectiveBudgetA,
+            externalForces);
     return new StepResult(
         currentSetpoint.chassisSpeeds,
         commands,

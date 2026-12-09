@@ -4,6 +4,7 @@
 
 package com.overture.lib.subsystems.swerve.dynamics;
 
+import com.overture.lib.subsystems.swerve.ChassisForces;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 
 /**
@@ -36,7 +37,8 @@ final class ModuleCommandResolver {
 
   /**
    * Resolves all four {@link ModuleCommand} entries from {@code setpoint} using live normal loads,
-   * grip trims, and the active supply-current budget.
+   * grip trims, optional external wheel/chassis force feedforward, and the active supply-current
+   * budget.
    *
    * @param setpoint feasible swerve setpoint for this tick
    * @param filteredAccelX filtered robot-frame forward acceleration, in m/s^2
@@ -45,6 +47,7 @@ final class ModuleCommandResolver {
    * @param mu active tire-carpet friction coefficient
    * @param gripTrim optional per-wheel TCS trims in {@code (0, 1]} (nullable)
    * @param effectiveBudgetA active drivetrain supply-current allowance, in amps
+   * @param externalForces optional robot-relative chassis or per-wheel force feedforward (nullable)
    * @return 4-element array of resolved {@link ModuleCommand}s (FL, FR, BL, BR)
    */
   ModuleCommand[] resolve(
@@ -54,14 +57,18 @@ final class ModuleCommandResolver {
       double batteryVoltageV,
       double mu,
       double[] gripTrim,
-      double effectiveBudgetA) {
+      double effectiveBudgetA,
+      ChassisForces externalForces) {
     double battV = Math.clamp(batteryVoltageV, 6.0, 14.0);
     double[] liveLoadsN =
         WeightTransferModel.computeNormalLoads(
             profile, profile.currentCenterOfMass(), filteredAccelX, filteredAccelY);
+    double[] externalWheelN =
+        ChassisForceMath.resolveWheelLongitudinalNewtons(
+            externalForces, profile.moduleLocations(), liveLoadsN, setpoint.moduleStates);
     double[] ffAmps = new double[4];
     double totalPosSupplyA =
-        computeGripClampedAmps(setpoint, liveLoadsN, mu, gripTrim, battV, ffAmps);
+        computeGripClampedAmps(setpoint, externalWheelN, liveLoadsN, mu, gripTrim, battV, ffAmps);
     double supplyScale =
         (Double.isFinite(effectiveBudgetA) && totalPosSupplyA > effectiveBudgetA + 1e-3)
             ? Math.clamp(effectiveBudgetA / totalPosSupplyA, kMinSupplyBudgetScale, 1.0)
@@ -72,6 +79,7 @@ final class ModuleCommandResolver {
   /** Computes braking-compensated, grip-clamped feedforward amps and total positive supply draw. */
   private double computeGripClampedAmps(
       SwerveSetpoint setpoint,
+      double[] externalWheelN,
       double[] liveLoadsN,
       double mu,
       double[] gripTrim,
@@ -84,7 +92,11 @@ final class ModuleCommandResolver {
     double totalPosSupplyA = 0.0;
 
     for (int i = 0; i < 4; i++) {
-      double rawAmps = setpoint.wheelFeedforwardNewtons[i] * ampsPerNewton;
+      double wheelNewtons = setpoint.wheelFeedforwardNewtons[i];
+      if (externalWheelN != null) {
+        wheelNewtons = ChassisForceMath.blendWheelForceNewtons(wheelNewtons, externalWheelN[i]);
+      }
+      double rawAmps = wheelNewtons * ampsPerNewton;
       double wheelVel = setpoint.moduleStates[i].velocity;
       if (rawAmps * wheelVel < -kBrakingDragCancelMinPowerW) {
         double wheelRpsAbs = Math.abs(wheelVel) / wheelCirc;

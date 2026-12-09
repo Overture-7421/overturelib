@@ -423,6 +423,19 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   }
 
   /**
+   * Sets desired robot-relative chassis velocities alongside explicit robot-relative force
+   * feedforward (whole-chassis wrench or per-wheel forces from PathPlanner/Choreo) for the current
+   * loop. Use this with trajectory followers or point-to-point controllers to sharpen acceleration
+   * tracking while keeping traction and battery limiting active.
+   *
+   * @param speeds desired robot-relative velocities (m/s, rad/s)
+   * @param forces robot-relative chassis or per-wheel force feedforward (Newtons / N*m)
+   */
+  public void setTargetSpeeds(ChassisVelocities speeds, ChassisForces forces) {
+    loop.setTargetSpeeds(speeds, forces);
+  }
+
+  /**
    * Requests wheel X-lock braking (45-degree defensive stance) for the current loop (self-expiring
    * next tick if not re-requested). Call inside a custom command when you want maximum resistance
    * against being pushed, or use {@link #holdXMode()} directly.

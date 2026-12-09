@@ -65,6 +65,7 @@ final class ChassisLoopCoordinator {
   ChassisAccels currentAccels = new ChassisAccels();
 
   private ChassisVelocities pendingSpeeds = new ChassisVelocities();
+  private ChassisForces pendingForces = ChassisForces.ZERO;
   private boolean pendingXMode = false;
   private Translation2d pendingCenterOfRotation = kOrigin;
   Translation2d activeCenterOfRotation = kOrigin;
@@ -251,7 +252,8 @@ final class ChassisLoopCoordinator {
             pendingXMode,
             ioInputs.batteryVoltageV,
             state.dtSeconds(),
-            state.timestampSeconds());
+            state.timestampSeconds(),
+            pendingForces);
     ModuleCommand[] cmds = step.moduleCommands();
     for (int i = 0; i < 4; i++) {
       lastCommandedStates[i] = cmds[i].targetState();
@@ -357,9 +359,12 @@ final class ChassisLoopCoordinator {
     return target;
   }
 
-  /** Clears self-expiring per-loop speeds, X-mode request, pivot override, and modifiers. */
+  /**
+   * Clears self-expiring per-loop speeds, forces, X-mode request, pivot override, and modifiers.
+   */
   private void clearLoopIntents() {
     pendingSpeeds = new ChassisVelocities();
+    pendingForces = ChassisForces.ZERO;
     pendingXMode = false;
     pendingCenterOfRotation = kOrigin;
     pendingModifiers.clear();
@@ -419,12 +424,23 @@ final class ChassisLoopCoordinator {
   }
 
   /**
-   * Records desired robot-relative speeds for this tick only.
+   * Records desired robot-relative speeds for this tick only (clearing any external force FF).
    *
    * @param speeds desired robot-relative velocities
    */
   void setTargetSpeeds(ChassisVelocities speeds) {
+    setTargetSpeeds(speeds, ChassisForces.ZERO);
+  }
+
+  /**
+   * Records desired robot-relative speeds and optional force feedforward for this tick only.
+   *
+   * @param speeds desired robot-relative velocities
+   * @param forces optional robot-relative chassis or per-wheel forces (nullable)
+   */
+  void setTargetSpeeds(ChassisVelocities speeds, ChassisForces forces) {
     pendingSpeeds = new ChassisVelocities(speeds.vx, speeds.vy, speeds.omega);
+    pendingForces = forces != null ? forces : ChassisForces.ZERO;
   }
 
   /** Requests defensive X-mode wheel lock for this tick only. */
