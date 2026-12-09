@@ -120,8 +120,8 @@ public final class PoseProfileMath {
       return target;
     }
     double step = Math.max(0.1, maxAccelMps2) * Math.clamp(dtSeconds, 1e-4, 0.25);
-    double anchored = Math.min(prev, meas);
-    return Math.min(target, anchored + step);
+    double ceiling = Math.max(prev, meas + step);
+    return Math.min(target, Math.min(prev + step, ceiling));
   }
 
   /**

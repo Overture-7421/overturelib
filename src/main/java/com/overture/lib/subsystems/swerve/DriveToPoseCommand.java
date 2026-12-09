@@ -164,6 +164,7 @@ public final class DriveToPoseCommand extends Command {
 
   private volatile Pose2d lastTargetPose = new Pose2d();
   private double profileSpeedMps = 0.0;
+  private double lastTargetApproachSpeed = 0.0;
   private double lastTimestampSec = Double.NaN;
   private volatile double lastDistanceMeters = Double.POSITIVE_INFINITY;
   private volatile double lastHeadingErrorRad = Double.POSITIVE_INFINITY;
@@ -261,7 +262,8 @@ public final class DriveToPoseCommand extends Command {
     updateErrorFields(error);
     double prevProfileSpeed = profileSpeedMps;
     ChassisVelocities fieldCmd = computeFieldCommand(state, error, ff, dt);
-    ChassisForces forces = computeProfileForces(currentPose, error, prevProfileSpeed, dt);
+    ChassisForces forces =
+        computeProfileForces(currentPose, error, prevProfileSpeed, lastTargetApproachSpeed, dt);
     return HighRateChassisController.ControlOutput.of(
         chassis.fieldToRobotRelative(fieldCmd), forces);
   }
@@ -348,6 +350,7 @@ public final class DriveToPoseCommand extends Command {
             constraints.maxAccelMps2(),
             constraints.linearKp(),
             kVelocityDeadbandMeters);
+    lastTargetApproachSpeed = targetApproachSpeed;
     profileSpeedMps =
         PoseProfileMath.stepApproachSpeed(
             profileSpeedMps, measuredClosing, targetApproachSpeed, constraints.maxAccelMps2(), dt);
@@ -365,15 +368,21 @@ public final class DriveToPoseCommand extends Command {
 
   /** Computes analytical line-of-sight acceleration force feedforward for the current tick. */
   private ChassisForces computeProfileForces(
-      Pose2d currentPose, PoseProfileMath.PoseError error, double prevProfileSpeed, double dt) {
+      Pose2d currentPose,
+      PoseProfileMath.PoseError error,
+      double prevProfileSpeed,
+      double targetApproachSpeed,
+      double dt) {
     if (error.distanceMeters() <= kVelocityDeadbandMeters || dt <= 1e-4) {
       return ChassisForces.ZERO;
     }
+    double rawAccel = (profileSpeedMps - prevProfileSpeed) / dt;
+    // Never inject braking force while the PTOS curve still wants higher speed.
+    if (targetApproachSpeed > prevProfileSpeed && rawAccel < 0.0) {
+      rawAccel = 0.0;
+    }
     double accelAlong =
-        Math.clamp(
-            (profileSpeedMps - prevProfileSpeed) / dt,
-            -constraints.maxAccelMps2(),
-            constraints.maxAccelMps2());
+        Math.clamp(rawAccel, -constraints.maxAccelMps2(), constraints.maxAccelMps2());
     double forceMagN = chassis.getProfile().massKg() * accelAlong;
     double scale = forceMagN / error.distanceMeters();
     return ChassisForces.fromFieldRelative(
