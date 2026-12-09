@@ -94,8 +94,9 @@ public class OverXboxController extends CommandXboxController {
     return new Translation2d(alliance * -getRightY(), alliance * -getRightX());
   }
 
+  /** Converts a 2D stick vector into a heading when magnitude exceeds {@link #stickDeadzone}. */
   private Rotation2d radialStickDirection(double x, double y) {
-    if (Math.hypot(x, y) < stickDeadzone) {
+    if (GamepadMath.radialMagnitude(x, y) < stickDeadzone) {
       return Rotation2d.kZero;
     }
     return new Rotation2d(x, y);

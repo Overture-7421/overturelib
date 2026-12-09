@@ -9,6 +9,7 @@ public final class TunableDouble implements AutoCloseable {
   private final String path;
   private double value;
 
+  /** Package-private constructor binding this handle to {@code path}. */
   TunableDouble(String path, double defaultValue) {
     this.path = path;
     this.value = defaultValue;
@@ -39,6 +40,7 @@ public final class TunableDouble implements AutoCloseable {
     }
   }
 
+  /** Applies an incoming finite backend edit without flagging a redundant push back. */
   void setFromBackend(double newValue) {
     if (Double.isFinite(newValue)) {
       this.value = newValue;

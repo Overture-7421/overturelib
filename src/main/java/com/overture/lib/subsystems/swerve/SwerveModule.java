@@ -44,10 +44,14 @@ final class SwerveModule {
   private final SwerveModuleState latestState = new SwerveModuleState();
   private final SwerveModulePosition latestPosition = new SwerveModulePosition();
 
+  /**
+   * Constructs a swerve module backed by real Phoenix 6 hardware via {@link PhoenixSwerveModuleIO}.
+   */
   SwerveModule(ResolvedModuleConfig config) {
     this(config, new PhoenixSwerveModuleIO(Objects.requireNonNull(config, "config")));
   }
 
+  /** Constructs a swerve module backed by an injected {@link SwerveModuleIO} seam. */
   SwerveModule(ResolvedModuleConfig config, SwerveModuleIO io) {
     this.config = Objects.requireNonNull(config, "config");
     this.io = Objects.requireNonNull(io, "io");
@@ -103,10 +107,14 @@ final class SwerveModule {
         signedScale * command.wheelAccelMps2());
   }
 
+  /** Returns whether azimuth optimization reversed the wheel direction by more than 90 degrees. */
   static boolean wasAngleFlipped(Rotation2d originalAngle, Rotation2d optimizedAngle) {
     return Math.abs(optimizedAngle.minus(originalAngle).getRadians()) > Math.PI / 2.0;
   }
 
+  /**
+   * Conditions and dispatches one closed-loop {@link ModuleCommand} across {@link SwerveModuleIO}.
+   */
   void setCommand(ModuleCommand command, boolean forceAngleAndBrake) {
     ConditionedCommand cond =
         conditionCommand(command, latestState, config.turnDeadbandDegrees(), forceAngleAndBrake);
@@ -138,27 +146,35 @@ final class SwerveModule {
     }
   }
 
+  /** Locks this module straight forward (0 deg) and commands open-loop drive {@code volts}. */
   void setVoltageDriveStraight(double volts) {
     io.setTurnPosition(0.0, 0.0, config.useFOCTurn());
     io.setDriveVoltage(volts, config.useFOCDrive());
   }
 
+  /** Returns Phoenix status signals to include in batched CAN bus refreshes. */
   BaseStatusSignal[] getInputSignals() {
     return io.getInputSignals();
   }
 
+  /** Returns the CAN bus handle this module's devices reside on. */
   CANBus getCanBus() {
     return config.canBus();
   }
 
+  /** Returns the human-readable corner display name. */
   String getName() {
     return config.moduleName();
   }
 
+  /** Returns {@code true} when closed-loop drive control uses 1 kHz TorqueCurrentFOC. */
   boolean usesTorqueCurrentControl() {
     return useTorqueCurrentControl;
   }
 
+  /**
+   * Reads raw motor/encoder rotations from {@link SwerveModuleIO} and converts to meters and m/s.
+   */
   void readInputs() {
     io.readInputs(inputs);
     Rotation2d angle = Rotation2d.fromRotations(inputs.turnAngleRotations);
@@ -168,32 +184,39 @@ final class SwerveModule {
     latestPosition.angle = angle;
   }
 
+  /** Copies this module's latest linear wheel distance (m) and steer angle into {@code out}. */
   void copyPositionInto(SwerveModulePosition out) {
     out.distanceMeters = latestPosition.distanceMeters;
     out.angle = latestPosition.angle;
   }
 
+  /** Copies this module's latest linear wheel speed (m/s) and steer angle into {@code out}. */
   void copyStateInto(SwerveModuleState out) {
     out.speedMetersPerSecond = latestState.speedMetersPerSecond;
     out.angle = latestState.angle;
   }
 
+  /** Returns the latest measured drive motor voltage, in volts. */
   double getVoltageDrive() {
     return inputs.driveVoltageV;
   }
 
+  /** Returns the latest closed-loop drive feedforward (amps in FOC, volts in voltage mode). */
   double getClosedLoopFeedForward() {
     return inputs.driveFeedForward;
   }
 
+  /** Returns the latest measured drive motor stator current, in amps. */
   double getDriveStatorCurrentAmps() {
     return inputs.driveStatorCurrentA;
   }
 
+  /** Returns the latest measured drive motor supply current, in amps. */
   double getDriveSupplyCurrentAmps() {
     return inputs.driveSupplyCurrentA;
   }
 
+  /** Updates Driver Station disconnection alerts for this module's motors and encoder. */
   void updateConnectionAlerts() {
     io.updateConnectionAlerts();
   }

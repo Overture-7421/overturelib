@@ -43,6 +43,7 @@ public final class ChassisProfile {
   private final double maxAzimuthRadPerSec;
   private final Supplier<Translation3d> centerOfMassSupplier;
 
+  /** Builds an immutable {@code ChassisProfile} from validated builder fields. */
   private ChassisProfile(Builder b) {
     this.massKg = b.massKg;
     this.moduleLocations = b.moduleLocations.clone();
@@ -63,6 +64,7 @@ public final class ChassisProfile {
     this.centerOfMassSupplier = b.centerOfMassSupplier;
   }
 
+  /** Estimates chassis yaw moment of inertia (kg*m^2) from mass and expanded module span. */
   private static double estimateMoi(double massKg, Translation2d[] locations) {
     double maxX = 0.0;
     double maxY = 0.0;
@@ -104,6 +106,7 @@ public final class ChassisProfile {
     return moduleLocations.clone();
   }
 
+  /** Returns module location {@code index} in robot meters without allocating a copy. */
   Translation2d moduleLocation(int index) {
     return moduleLocations[index];
   }
@@ -306,7 +309,7 @@ public final class ChassisProfile {
     double sum = 0.0;
     for (int i = 0; i < 4; i++) {
       Translation2d loc = moduleLocations[i];
-      sum += Math.hypot(loc.getX(), loc.getY());
+      sum += TractionMath.norm(loc.getX(), loc.getY());
     }
     return sum * 0.25;
   }

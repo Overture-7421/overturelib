@@ -46,6 +46,7 @@ public final class AllianceFlip {
   private static double fieldLength = 16.54;
   private static double fieldWidth = 8.07;
 
+  /** Utility class; not instantiable. */
   private AllianceFlip() {}
 
   /**

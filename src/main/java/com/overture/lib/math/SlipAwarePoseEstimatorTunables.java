@@ -24,17 +24,37 @@ final class SlipAwarePoseEstimatorTunables {
   private static final TunableConfig kActionCfg =
       TunableConfig.of(TunableOption.ROBUST, TunableOption.ALWAYS_GET);
 
+  /** Utility class; not instantiable. */
   private SlipAwarePoseEstimatorTunables() {}
 
   /**
    * Binds all core, advanced, and read-only pose estimator dashboard entries under {@code table}.
    * Invoked by {@link SlipAwarePoseEstimator#publishTunable(TunableTable)}.
+   *
+   * @param estimator live pose estimator instance for actions and read-only diagnostics
+   * @param config mutable estimator configuration bound to tunable entries
+   * @param table destination tunable table
    */
   static void publish(
       SlipAwarePoseEstimator estimator, SlipAwarePoseEstimator.Config config, TunableTable table) {
     TunableTable adv = table.getTable("Advanced");
+    publishOdometry(config, table, adv);
+    publishSlip(config, table, adv);
+    publishImuBlend(config, table, adv);
+    publishVisionCore(config, table, adv);
+    publishVisionTranslationNoise(config, adv);
+    publishVisionHeadingNoise(config, adv);
+    publishMahalanobisGates(config, table, adv);
+    publishPositionGates(config, table, adv);
+    publishCameraFlags(estimator, config, table);
+    publishCameraClamps(config, adv);
+    publishCameraLimits(config, adv);
+    publishReadOnlyState(estimator, table);
+  }
 
-    // 1. Odometry (2 core + 2 advanced)
+  /** Publishes wheel and gyro odometry process-noise tunables. */
+  private static void publishOdometry(
+      SlipAwarePoseEstimator.Config config, TunableTable table, TunableTable adv) {
     publishClampedDouble(
         table,
         "Odometry/PositionNoise",
@@ -63,8 +83,11 @@ final class SlipAwarePoseEstimatorTunables {
         v -> config.odometryTurnNoise = v,
         0.0,
         0.1);
+  }
 
-    // 2. Slip (2 core + 3 advanced)
+  /** Publishes slip reaction threshold, smoothing, and process-noise inflation tunables. */
+  private static void publishSlip(
+      SlipAwarePoseEstimator.Config config, TunableTable table, TunableTable adv) {
     publishClampedDouble(
         table,
         "Slip/ReactionThreshold",
@@ -100,8 +123,11 @@ final class SlipAwarePoseEstimatorTunables {
         v -> config.slipHeadingNoiseRadians = v,
         0.0,
         0.05);
+  }
 
-    // 3. ImuBlend (1 core + 4 advanced)
+  /** Publishes optional IMU velocity blending enable flag and trust-falloff tunables. */
+  private static void publishImuBlend(
+      SlipAwarePoseEstimator.Config config, TunableTable table, TunableTable adv) {
     table.publishBoolean(
         "ImuBlend/Enabled",
         () -> config.imuVelocityBlendEnabled,
@@ -135,8 +161,11 @@ final class SlipAwarePoseEstimatorTunables {
         v -> config.imuBlendMaxWheelTrust = v,
         0.0,
         1.0);
+  }
 
-    // 4. Vision (2 core + 7 advanced)
+  /** Publishes vision trust scale, single-tag range cutoff, and minimum distance tunables. */
+  private static void publishVisionCore(
+      SlipAwarePoseEstimator.Config config, TunableTable table, TunableTable adv) {
     publishClampedDouble(
         table,
         "Vision/TrustScale",
@@ -151,6 +180,18 @@ final class SlipAwarePoseEstimatorTunables {
         v -> config.maxSingleTagDistanceMeters = v,
         0.0,
         20.0);
+    publishClampedDouble(
+        adv,
+        "Vision/MinDistance",
+        () -> config.visionMinDistanceMeters,
+        v -> config.visionMinDistanceMeters = v,
+        0.1,
+        2.0);
+  }
+
+  /** Publishes anisotropic vision range and cross-range noise coefficients. */
+  private static void publishVisionTranslationNoise(
+      SlipAwarePoseEstimator.Config config, TunableTable adv) {
     publishClampedDouble(
         adv,
         "Vision/RangeNoiseBase",
@@ -179,6 +220,11 @@ final class SlipAwarePoseEstimatorTunables {
         v -> config.visionCrossNoisePerMeterSquared = v,
         0.0,
         1.0);
+  }
+
+  /** Publishes vision heading noise coefficients for multi-tag 3D heading observations. */
+  private static void publishVisionHeadingNoise(
+      SlipAwarePoseEstimator.Config config, TunableTable adv) {
     publishClampedDouble(
         adv,
         "Vision/HeadingNoiseBase",
@@ -193,15 +239,11 @@ final class SlipAwarePoseEstimatorTunables {
         v -> config.visionHeadingNoisePerMeterSquared = v,
         0.0,
         1.0);
-    publishClampedDouble(
-        adv,
-        "Vision/MinDistance",
-        () -> config.visionMinDistanceMeters,
-        v -> config.visionMinDistanceMeters = v,
-        0.1,
-        2.0);
+  }
 
-    // 5. Gates (2 core + 6 advanced)
+  /** Publishes hard and soft Mahalanobis outlier gate tunables. */
+  private static void publishMahalanobisGates(
+      SlipAwarePoseEstimator.Config config, TunableTable table, TunableTable adv) {
     publishClampedDouble(
         table,
         "Gates/MaxMahalanobisSq",
@@ -209,13 +251,6 @@ final class SlipAwarePoseEstimatorTunables {
         v -> config.maxMahalanobisSquared = v,
         5.0,
         100.0);
-    publishClampedDouble(
-        table,
-        "Gates/PositionGateMin",
-        () -> config.positionGateMinMeters,
-        v -> config.positionGateMinMeters = v,
-        0.1,
-        5.0);
     publishClampedDouble(
         adv,
         "Gates/SoftMahalanobisSq",
@@ -229,6 +264,18 @@ final class SlipAwarePoseEstimatorTunables {
         () -> config.softMahalanobisInflation,
         v -> config.softMahalanobisInflation = v,
         0.0,
+        5.0);
+  }
+
+  /** Publishes Euclidean position gate and post-crash recovery tunables. */
+  private static void publishPositionGates(
+      SlipAwarePoseEstimator.Config config, TunableTable table, TunableTable adv) {
+    publishClampedDouble(
+        table,
+        "Gates/PositionGateMin",
+        () -> config.positionGateMinMeters,
+        v -> config.positionGateMinMeters = v,
+        0.1,
         5.0);
     publishClampedDouble(
         adv,
@@ -256,8 +303,11 @@ final class SlipAwarePoseEstimatorTunables {
         v -> config.recoveryMaxAmbiguity = v,
         0.0,
         1.0);
+  }
 
-    // 6. CameraOffsets (3 core + 7 advanced)
+  /** Publishes online camera mounting offset enable flags and reset action. */
+  private static void publishCameraFlags(
+      SlipAwarePoseEstimator estimator, SlipAwarePoseEstimator.Config config, TunableTable table) {
     table.publishBoolean(
         "CameraOffsets/Learn",
         () -> config.learnCameraOffsets,
@@ -277,6 +327,10 @@ final class SlipAwarePoseEstimatorTunables {
           }
         },
         kActionCfg);
+  }
+
+  /** Publishes online camera mounting offset learning gain and symmetric clamps. */
+  private static void publishCameraClamps(SlipAwarePoseEstimator.Config config, TunableTable adv) {
     publishClampedDouble(
         adv,
         "CameraOffsets/LearningGain",
@@ -298,6 +352,10 @@ final class SlipAwarePoseEstimatorTunables {
         v -> config.cameraMaxYawOffsetRadians = v,
         0.0,
         0.3);
+  }
+
+  /** Publishes gating thresholds controlling when online camera mounting bias may update. */
+  private static void publishCameraLimits(SlipAwarePoseEstimator.Config config, TunableTable adv) {
     publishClampedDouble(
         adv,
         "CameraOffsets/MaxPositionVariance",
@@ -326,8 +384,10 @@ final class SlipAwarePoseEstimatorTunables {
         v -> config.cameraLearnMaxTurnRateRadiansPerSecond = v,
         0.1,
         10.0);
+  }
 
-    // 7. Read-only State (4)
+  /** Publishes read-only estimator uncertainty and slip diagnostics. */
+  private static void publishReadOnlyState(SlipAwarePoseEstimator estimator, TunableTable table) {
     table.publishDouble(
         "State/SlipMagnitude",
         estimator::getSlipMagnitudeMetersPerSecondSquared,
@@ -340,6 +400,7 @@ final class SlipAwarePoseEstimatorTunables {
         "State/HeadingStdDev", estimator::getHeadingStdDevRadians, null, kReadOnlyCfg);
   }
 
+  /** Publishes one finite-clamped double setting on {@code table}. */
   private static void publishClampedDouble(
       TunableTable table,
       String key,

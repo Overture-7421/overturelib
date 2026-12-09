@@ -150,12 +150,40 @@ tasks.withType(JavaCompile) {
 }
 
 javadoc {
+    exclude '**/LimelightHelpers.java'
     options {
         encoding = 'UTF-8'
         charSet = 'UTF-8'
         docEncoding = 'UTF-8'
+        memberLevel = JavadocMemberLevel.PROTECTED
         links "https://docs.oracle.com/en/java/javase/$javaVersion/docs/api/", 'https://github.wpilib.org/allwpilib/docs/release/java/'
+        addBooleanOption('Xdoclint:all', true)
+        addBooleanOption('Xwerror', true)
+        addStringOption('Xmaxwarns', '1000')
     }
+}
+
+tasks.register('javadocPrivateCheck', Javadoc) {
+    description = 'Validates private/package-private Javadoc syntax and references.'
+    group = 'verification'
+    dependsOn classes
+    source = sourceSets.main.allJava
+    classpath = sourceSets.main.compileClasspath + sourceSets.main.output
+    destinationDir = file("$buildDir/docs/javadoc-private")
+    exclude '**/LimelightHelpers.java'
+    options {
+        encoding = 'UTF-8'
+        charSet = 'UTF-8'
+        docEncoding = 'UTF-8'
+        memberLevel = JavadocMemberLevel.PRIVATE
+        addBooleanOption('Xdoclint:all,-missing', true)
+        addBooleanOption('Xwerror', true)
+        addStringOption('Xmaxwarns', '1000')
+    }
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('javadoc'), tasks.named('javadocPrivateCheck')
 }
 
 // Apply C++ configuration

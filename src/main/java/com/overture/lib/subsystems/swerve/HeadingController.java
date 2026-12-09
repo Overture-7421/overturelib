@@ -29,7 +29,7 @@ import java.util.Objects;
  *       derating {@code alpha_brake} when tire grip is shared with linear translation or cornering.
  *   <li><b>Small Angles ({@code |e_pred| <= e_L}):</b> Transitions with continuous value and slope
  *       into a critically-damped linear core derived from the closed-loop steer + sample time
- *       constant {@code tau_eff}, down to a sub-quarter-degree rest stiction threshold.
+ *       constant {@code tau_eff}, down to a sub-half-degree rest stiction threshold.
  *   <li><b>Moving-Target Tracking:</b> Combines 1st-order angular-rate feedforward {@code omega_ff}
  *       with 2nd-order angular-acceleration phase lead {@code tau_eff * alpha_ff} for zero-lag
  *       tracking while translating past a target.
@@ -136,6 +136,7 @@ public final class HeadingController {
     this.toleranceRadians = Math.max(0.0, toleranceRadians);
   }
 
+  /** Copy constructor used by {@link #fromProfile(ChassisProfile)} to clone internal state. */
   private HeadingController(HeadingController other) {
     this(
         other.profile,
@@ -151,6 +152,7 @@ public final class HeadingController {
         other.toleranceRadians);
   }
 
+  /** Internal full-parameter constructor shared by profile-derived and manual factories. */
   private HeadingController(
       ChassisProfile profile,
       double avgModuleRadiusM,
@@ -200,9 +202,11 @@ public final class HeadingController {
       double currentGripMu) {
     ChassisSpeeds spd = state.measuredSpeeds();
     ChassisAccels acc = state.measuredAccels();
-    double linSpeed = Math.hypot(spd.vxMetersPerSecond, spd.vyMetersPerSecond);
+    double linSpeed = HeadingControlMath.norm(spd.vxMetersPerSecond, spd.vyMetersPerSecond);
     double linAccel =
-        acc != null ? Math.hypot(acc.axMetersPerSecondSquared, acc.ayMetersPerSecondSquared) : 0.0;
+        acc != null
+            ? HeadingControlMath.norm(acc.axMetersPerSecondSquared, acc.ayMetersPerSecondSquared)
+            : 0.0;
     if (!Double.isFinite(linAccel)) {
       linAccel = 0.0;
     }
@@ -268,6 +272,7 @@ public final class HeadingController {
     return calculate(currentHeading, measuredOmegaRadPerSec, targetHeading, 0.0);
   }
 
+  /** Evaluates deadband, lead-predicted PTOS feedback, and rate/accel feedforward (rad/s). */
   private double calculateInternal(
       Rotation2d currentHeading,
       double measuredOmegaRadPerSec,
@@ -292,21 +297,12 @@ public final class HeadingController {
     }
 
     double predError = errorRad - tauLeadSeconds * (cleanMeasOmega - cleanOmegaFf);
-    double absPred = Math.abs(predError);
-    double linearBoundaryRad = alphaBrake / (kP * kP);
-
-    double fbOmega;
-    if (absPred <= linearBoundaryRad) {
-      fbOmega = kP * predError;
-    } else {
-      double mag = Math.sqrt(2.0 * alphaBrake * (absPred - 0.5 * linearBoundaryRad));
-      fbOmega = Math.copySign(mag, predError);
-    }
-
+    double fbOmega = HeadingControlMath.ptosFeedbackOmega(predError, kP, alphaBrake);
     double out = fbOmega + cleanOmegaFf + tauEffSeconds * cleanAlphaFf;
     return MathUtil.clamp(out, -omegaCap, omegaCap);
   }
 
+  /** Computes grip- and translation-derated angular braking deceleration, in rad/s^2. */
   private double computeAvailableBrakeAlpha(
       double currentGripMu, double linearSpeedMps, double linearAccelMps2) {
     if (profile == null) {
@@ -331,8 +327,7 @@ public final class HeadingController {
 
     double uLin = MathUtil.clamp(linearAccelMps2 / Math.max(1.0, maxLinAccel), 0.0, 0.90);
     double sVel = MathUtil.clamp(linearSpeedMps / maxWheelSpeedMps, 0.0, 0.92);
-    double transScale =
-        MathUtil.clamp(Math.sqrt(1.0 - 0.50 * uLin * uLin) * (1.0 - 0.25 * sVel * sVel), 0.40, 1.0);
+    double transScale = HeadingControlMath.translationBrakeScale(uLin, sVel);
     return MathUtil.clamp(0.46 * idealAlpha * transScale, 4.0, 32.0);
   }
 }

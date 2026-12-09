@@ -6,12 +6,13 @@ package com.overture.lib.robots;
 
 /** Timing constants shared across the library. */
 public final class RobotConstants {
+  /** Utility class; not instantiable. */
   private RobotConstants() {}
 
   /**
-   * Default control loop period, in seconds ({@code 0.02 s} = 50 Hz, matching {@link
-   * edu.wpi.first.wpilibj.TimedRobot}). Use this as a fallback timestep when initializing filters,
-   * rate limiters, or discrete-time controllers before a measured {@code dt} is available.
+   * Nominal control loop period, in seconds ({@code 0.02 s} = 50 Hz), matching {@link
+   * edu.wpi.first.wpilibj.TimedRobot}'s default. Use this as a fallback timestep when initializing
+   * filters, rate limiters, or discrete-time controllers before a measured {@code dt} is available.
    */
   public static final double kLoopTime = 0.02;
 }

@@ -26,6 +26,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public final class OvertureLoop {
   private static final List<Runnable> postFlushHooks = new CopyOnWriteArrayList<>();
 
+  /** Utility class; not instantiable. */
   private OvertureLoop() {}
 
   /**
@@ -65,10 +66,10 @@ public final class OvertureLoop {
   }
 
   /**
-   * Executes one complete Overture robot cycle in strict order: polls dashboard tunables ({@link
-   * Tunables#update()}), runs {@link CommandScheduler#run()}, and flushes all registered
-   * post-scheduler hooks. Call this once inside {@code Robot.robotPeriodic()} instead of calling
-   * {@code CommandScheduler.run()} directly so commands take effect on the same 20 ms tick.
+   * Executes one complete Overture robot cycle in strict order: polls dashboard tunables, runs
+   * {@link CommandScheduler#run()}, and flushes all registered post-scheduler hooks. Call this once
+   * inside {@code Robot.robotPeriodic()} instead of calling {@code CommandScheduler.run()} directly
+   * so commands take effect on the same 20 ms tick.
    */
   public static void run() {
     Tunables.update();

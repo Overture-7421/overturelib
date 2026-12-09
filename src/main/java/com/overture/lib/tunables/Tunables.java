@@ -35,6 +35,7 @@ public final class Tunables {
   private static final Map<String, BoundEntry> entriesByPath = new LinkedHashMap<>();
   private static final Map<Object, String> rootPathByOwner = new IdentityHashMap<>();
 
+  /** Utility class; not instantiable. */
   private Tunables() {}
 
   /**
@@ -155,6 +156,7 @@ public final class Tunables {
     activeBackend = new NtBackend();
   }
 
+  /** Normalizes a tunable path to a leading-slash, non-trailing-slash form. */
   static String normalizePath(String path) {
     Objects.requireNonNull(path, "path");
     String trimmed = path.trim();
@@ -168,12 +170,14 @@ public final class Tunables {
     return withSlash;
   }
 
+  /** Joins a parent and child tunable path segment cleanly. */
   static String joinPath(String parent, String child) {
     String p = normalizePath(parent);
     String c = child.startsWith("/") ? child.substring(1) : child;
     return "/".equals(p) ? "/" + c : p + "/" + c;
   }
 
+  /** Marks an entry dirty so its updated Java value is pushed on the next {@link #update()}. */
   static synchronized void markPathChanged(String path) {
     BoundEntry entry = entriesByPath.get(normalizePath(path));
     if (entry != null) {
@@ -181,6 +185,7 @@ public final class Tunables {
     }
   }
 
+  /** Marks a child key belonging to {@code owner} dirty for dashboard push. */
   static synchronized void markChildChanged(Object owner, String relativeKey) {
     String root = rootPathByOwner.get(owner);
     if (root != null && relativeKey != null) {
@@ -188,6 +193,7 @@ public final class Tunables {
     }
   }
 
+  /** Registers or replaces a bound double entry at {@code fullPath}. */
   private static void registerDouble(
       String fullPath,
       Object owner,
@@ -201,6 +207,7 @@ public final class Tunables {
     entriesByPath.put(norm, new DoubleBoundEntry(norm, owner, cfg, getter, setter, handle));
   }
 
+  /** Registers or replaces a bound boolean entry at {@code fullPath}. */
   private static void registerBoolean(
       String fullPath,
       Object owner,
@@ -214,6 +221,7 @@ public final class Tunables {
     entriesByPath.put(norm, new BooleanBoundEntry(norm, owner, cfg, getter, setter, handle));
   }
 
+  /** Registers or replaces a bound integer entry at {@code fullPath}. */
   private static void registerInt(
       String fullPath, Object owner, IntSupplier getter, IntConsumer setter, TunableConfig cfg) {
     String norm = normalizePath(fullPath);
@@ -222,6 +230,7 @@ public final class Tunables {
     entriesByPath.put(norm, new IntBoundEntry(norm, owner, cfg, getter, setter, handle));
   }
 
+  /** Closes and removes any existing entry bound at {@code normalizedPath}. */
   private static void closeIfPresent(String normalizedPath) {
     BoundEntry previous = entriesByPath.remove(normalizedPath);
     if (previous != null) {
@@ -229,6 +238,7 @@ public final class Tunables {
     }
   }
 
+  /** Creates a scoped {@link TunableTable} rooted at {@code tablePath} for {@code owner}. */
   private static TunableTable createTable(String tablePath, Object owner) {
     return new TunableTable() {
       @Override
@@ -279,14 +289,17 @@ public final class Tunables {
     final TunableConfig config;
     boolean dirty = false;
 
+    /** Constructs a bound entry owned by {@code owner} at {@code path}. */
     BoundEntry(String path, Object owner, TunableConfig config) {
       this.path = path;
       this.owner = owner;
       this.config = config;
     }
 
+    /** Synchronizes this entry between backend updates and Java state. */
     abstract void sync();
 
+    /** Releases the underlying backend topic handle. */
     abstract void close();
   }
 
@@ -295,6 +308,7 @@ public final class Tunables {
     final DoubleConsumer setter;
     final TunableBackend.DoubleHandle handle;
 
+    /** Constructs a double-valued bound tunable entry. */
     DoubleBoundEntry(
         String path,
         Object owner,
@@ -336,6 +350,7 @@ public final class Tunables {
     final BooleanConsumer setter;
     final TunableBackend.BooleanHandle handle;
 
+    /** Constructs a boolean-valued bound tunable entry. */
     BooleanBoundEntry(
         String path,
         Object owner,
@@ -377,6 +392,7 @@ public final class Tunables {
     final IntConsumer setter;
     final TunableBackend.IntHandle handle;
 
+    /** Constructs an integer-valued bound tunable entry. */
     IntBoundEntry(
         String path,
         Object owner,
@@ -416,6 +432,7 @@ public final class Tunables {
   private static final class NtBackend implements TunableBackend {
     private final NetworkTable rootTable = NetworkTableInstance.getDefault().getTable("Tunables");
 
+    /** Removes a single leading slash so keys publish cleanly under {@code /Tunables}. */
     private static String stripLeadingSlash(String path) {
       return path.startsWith("/") ? path.substring(1) : path;
     }

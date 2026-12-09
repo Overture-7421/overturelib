@@ -14,6 +14,7 @@ public final class TunableConfig {
 
   private final EnumSet<TunableOption> options;
 
+  /** Internal constructor wrapping an option set. */
   private TunableConfig(EnumSet<TunableOption> options) {
     this.options = options;
   }

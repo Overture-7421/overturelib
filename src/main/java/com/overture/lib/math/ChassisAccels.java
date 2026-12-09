@@ -83,6 +83,7 @@ public class ChassisAccels {
             kMaxAngularAccel);
   }
 
+  /** Symmetrically clamps {@code accel} to {@code [-limit, +limit]}. */
   private static double clamp(double accel, double limit) {
     if (Math.abs(accel) > limit) {
       return Math.copySign(limit, accel);

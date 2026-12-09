@@ -6,6 +6,7 @@ package com.overture.lib.math;
 
 /** Small math helpers shared across the library. */
 public final class Utils {
+  /** Utility class; not instantiable. */
   private Utils() {}
 
   /**
@@ -32,16 +33,7 @@ public final class Utils {
    * @return the shaped axis value in {@code [-1, 1]}
    */
   public static double applyAxisFilter(double axisValue, double deadzone, double exponentialGain) {
-    double axisMag = Math.abs(axisValue);
-    if (axisMag < deadzone) {
-      return 0.0;
-    }
-
-    double res =
-        exponentialGain * Math.pow((axisMag - deadzone) / (1 - deadzone), 3)
-            + (1 - exponentialGain) * (axisMag - deadzone) / (1 - deadzone);
-
-    return res * sgn(axisValue);
+    return AxisMath.cubicLinearBlend(axisValue, deadzone, exponentialGain);
   }
 
   /**

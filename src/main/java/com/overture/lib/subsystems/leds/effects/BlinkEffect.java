@@ -78,7 +78,7 @@ public class BlinkEffect extends Command {
   @Override
   public void execute() {
     double elapsedTime = Timer.getFPGATimestamp() - startTime;
-    double blinkMultiplier = Math.cos(elapsedTime * 2.0 * Math.PI * 1.0 / period) * 0.5 + 0.5;
+    double blinkMultiplier = LedWaveMath.cosinePulse(elapsedTime, period);
 
     int red = (int) (color.red * blinkMultiplier);
     int green = (int) (color.green * blinkMultiplier);

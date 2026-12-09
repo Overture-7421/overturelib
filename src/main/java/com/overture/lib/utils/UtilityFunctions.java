@@ -10,6 +10,7 @@ import edu.wpi.first.wpilibj.DriverStation;
 
 /** Assorted helpers used across robot code. */
 public final class UtilityFunctions {
+  /** Utility class; not instantiable. */
   private UtilityFunctions() {}
 
   /**

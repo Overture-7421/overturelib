@@ -27,7 +27,7 @@ import java.util.Objects;
  * MountPoseConfigs} on construction, subtracts the 3D gravity vector, and rotates the resulting
  * linear acceleration into the robot's coordinate frame (+X forward, +Y left, +Z up).
  */
-public class OverPigeon {
+public class OverPigeon implements AutoCloseable {
   /** Standard gravity in meters per second squared ({@code 9.80665 m/s^2}). */
   public static final double kStandardGravityMetersPerSecondSquared = 9.80665;
 
@@ -85,6 +85,7 @@ public class OverPigeon {
     configure(config);
   }
 
+  /** Package-private constructor injecting a {@link PigeonIO} seam for unit tests. */
   OverPigeon(int deviceId, CANBus canbus, PigeonIO io) {
     this.io = Objects.requireNonNull(io, "io");
     String busLabel =
@@ -92,7 +93,14 @@ public class OverPigeon {
     this.isConnectedAlert =
         new Alert(
             "Devices",
-            "Pigeon " + deviceId + busLabel + " is not connected",
+            "Pigeon-"
+                + deviceId
+                + busLabel
+                + ": "
+                + "Pigeon "
+                + deviceId
+                + busLabel
+                + " is not connected",
             Alert.AlertType.kWarning);
     refreshMountPose();
   }
@@ -129,6 +137,15 @@ public class OverPigeon {
    */
   public void updateConnectionAlert() {
     isConnectedAlert.set(!isConnected());
+  }
+
+  /**
+   * Releases the underlying Driver Station disconnection alert resource. Use this during test
+   * teardown or when disposing of a temporary {@code OverPigeon} instance.
+   */
+  @Override
+  public void close() {
+    isConnectedAlert.close();
   }
 
   /**
@@ -259,15 +276,8 @@ public class OverPigeon {
    */
   public static Translation3d subtractChassisGravity(
       double axMps2, double ayMps2, double azMps2, double rollRad, double pitchRad) {
-    double normSq = axMps2 * axMps2 + ayMps2 * ayMps2 + azMps2 * azMps2;
-    if (!Double.isFinite(normSq) || normSq < 1.0) {
-      return new Translation3d(Double.NaN, Double.NaN, Double.NaN);
-    }
-    double g = kStandardGravityMetersPerSecondSquared;
-    double gx = -g * Math.sin(pitchRad);
-    double gy = g * Math.cos(pitchRad) * Math.sin(rollRad);
-    double gz = g * Math.cos(pitchRad) * Math.cos(rollRad);
-    return new Translation3d(axMps2 - gx, ayMps2 - gy, azMps2 - gz);
+    return ImuGravityMath.subtractChassisGravity(
+        axMps2, ayMps2, azMps2, rollRad, pitchRad, kStandardGravityMetersPerSecondSquared);
   }
 
   /**
