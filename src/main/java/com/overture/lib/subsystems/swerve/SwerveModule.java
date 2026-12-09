@@ -263,6 +263,11 @@ final class SwerveModule {
     return inputs.turnTempC;
   }
 
+  /** Applies Coast ({@code true}) or Brake ({@code false}) neutral mode to this module's motors. */
+  void setNeutralCoast(boolean coast) {
+    io.setNeutralCoast(coast);
+  }
+
   /** Updates Driver Station disconnection alerts for this module's motors and encoder. */
   void updateConnectionAlerts() {
     io.updateConnectionAlerts();

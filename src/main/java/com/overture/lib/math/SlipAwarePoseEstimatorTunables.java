@@ -108,6 +108,13 @@ final class SlipAwarePoseEstimatorTunables {
         v -> config.tiltMaxNoiseMultiplier = v,
         1.0,
         20.0);
+    publishClampedDouble(
+        adv,
+        "Odometry/DisabledNoiseMultiplier",
+        () -> config.disabledOdometryNoiseMultiplier,
+        v -> config.disabledOdometryNoiseMultiplier = v,
+        1.0,
+        25.0);
   }
 
   /** Publishes slip reaction threshold, smoothing, and process-noise inflation tunables. */

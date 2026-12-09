@@ -102,6 +102,12 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     /** Maximum 1-sigma odometry position noise multiplier reached at max tilt ({@code >= 1.0}). */
     public double tiltMaxNoiseMultiplier = 4.0;
 
+    /**
+     * 1-sigma odometry noise multiplier applied while the robot is disabled so AprilTag vision
+     * converges the starting-line pose rapidly ({@code >= 1.0}; default {@code 5.0}).
+     */
+    public double disabledOdometryNoiseMultiplier = 5.0;
+
     /* ----------------------------------- Slip detection ----------------------------------- */
 
     /**
@@ -294,6 +300,7 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   private double lastUpdateTimestampSec = Double.NaN;
   private long acceptedVisionCount;
   private long rejectedVisionCount;
+  private boolean disabled = false;
 
   private Pose2d poseEstimate;
   private double poseX;
@@ -503,6 +510,7 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
         stepQBody,
         slipStepOut);
     applyTiltDeweighting(pitchDegrees, rollDegrees);
+    applyDisabledNoiseInflation();
 
     propagateLivePose(dtheta);
     recordSnapshot(timestampSec, slipStepOut.fusedDx, slipStepOut.fusedDy, dtheta, dtheta / safeDt);
@@ -531,6 +539,39 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
       stepQBody[3] *= varScale;
       stepQBody[4] *= varScale;
     }
+  }
+
+  /** Inflates odometry process noise while disabled so vision snaps the starting-line pose. */
+  private void applyDisabledNoiseInflation() {
+    if (!disabled || config.disabledOdometryNoiseMultiplier <= 1.0) {
+      return;
+    }
+    double varScale =
+        config.disabledOdometryNoiseMultiplier * config.disabledOdometryNoiseMultiplier;
+    for (int i = 0; i < 9; i++) {
+      stepQBody[i] *= varScale;
+    }
+  }
+
+  /**
+   * Notifies the estimator whether the robot is currently disabled so odometry trust can be
+   * loosened on the starting line for faster vision convergence. Called automatically each loop by
+   * {@code SwerveChassis}; call directly only in standalone estimator tests or replays.
+   *
+   * @param disabled {@code true} while the robot is disabled
+   */
+  public void setDisabled(boolean disabled) {
+    this.disabled = disabled;
+  }
+
+  /**
+   * Returns whether disabled-mode odometry noise inflation is currently active. Use this in
+   * diagnostics or unit tests verifying disabled pose convergence.
+   *
+   * @return {@code true} when disabled mode is active
+   */
+  public boolean isDisabled() {
+    return disabled;
   }
 
   /**

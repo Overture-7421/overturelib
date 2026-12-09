@@ -45,6 +45,8 @@ final class ChassisLoopCoordinator {
   final DrivetrainDynamics dynamics;
   final ChassisTelemetry telemetry;
   final LoopTimer loopTimer;
+  final CoastPolicy coastPolicy = new CoastPolicy();
+  private boolean appliedNeutralCoast = false;
 
   private final SwerveModuleVelocity[] lastCommandedStates = {
     new SwerveModuleVelocity(),
@@ -144,15 +146,15 @@ final class ChassisLoopCoordinator {
     loopTimer.mark("Sensors");
     double dt = measurePeriod();
     latestChassisState = updateOdometry(dt);
+    updateCoastState(dt);
     loopTimer.mark("Odometry");
     outputsFlushed = false;
   }
 
-  /**
-   * Persists the session carpet grip estimate into {@link Preferences} on enabled->disabled edge.
-   */
+  /** Updates disabled-mode odometry trust and persists carpet grip on enabled->disabled edge. */
   private void handleEnableTransition() {
     boolean enabled = enabledSupplier.getAsBoolean();
+    odometry.setDisabled(!enabled);
     if (wasEnabled && !enabled) {
       double prev =
           Preferences.containsKey(kPersistedGripKey)
@@ -164,6 +166,17 @@ final class ChassisLoopCoordinator {
       }
     }
     wasEnabled = enabled;
+  }
+
+  /** Evaluates {@link CoastPolicy} and dispatches async neutral mode on state changes. */
+  private void updateCoastState(double dt) {
+    boolean enabled = enabledSupplier.getAsBoolean();
+    boolean wantCoast =
+        coastPolicy.update(enabled, currentSpeeds.vx, currentSpeeds.vy, currentSpeeds.omega, dt);
+    if (wantCoast != appliedNeutralCoast) {
+      appliedNeutralCoast = wantCoast;
+      io.setNeutralCoast(wantCoast);
+    }
   }
 
   /**
@@ -195,6 +208,7 @@ final class ChassisLoopCoordinator {
         dynamics,
         odometry,
         lastOdometrySampleCount,
+        appliedNeutralCoast,
         ioInputs,
         lastCommandedStates,
         io);

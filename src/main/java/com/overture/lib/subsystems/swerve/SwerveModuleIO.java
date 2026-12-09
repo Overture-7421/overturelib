@@ -80,6 +80,11 @@ interface SwerveModuleIO {
   /** Commands open-loop drive voltage (used for SysId characterization). */
   void setDriveVoltage(double volts, boolean enableFoc);
 
+  /**
+   * Applies Coast ({@code true}) or Brake ({@code false}) neutral mode to drive and turn motors.
+   */
+  default void setNeutralCoast(boolean coast) {}
+
   /** Updates driver-station disconnection alerts for this module's devices. */
   void updateConnectionAlerts();
 }

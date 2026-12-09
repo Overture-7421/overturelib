@@ -6,10 +6,12 @@ package com.overture.lib.subsystems.swerve;
 
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.configs.MotorOutputConfigs;
 import com.ctre.phoenix6.controls.PositionVoltage;
 import com.ctre.phoenix6.controls.VelocityTorqueCurrentFOC;
 import com.ctre.phoenix6.controls.VelocityVoltage;
 import com.ctre.phoenix6.controls.VoltageOut;
+import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.overture.lib.motorcontrollers.OverTalonFX;
 import com.overture.lib.sensors.OverCANCoder;
 import com.overture.lib.subsystems.swerve.SwerveChassisConfig.ResolvedModuleConfig;
@@ -47,9 +49,13 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
       new VelocityTorqueCurrentFOC(0);
   private final VoltageOut driveVoltageOut = new VoltageOut(0);
   private final VoltageOut turnVoltageOut = new VoltageOut(0);
+  private final MotorOutputConfigs driveMotorOutput;
+  private final MotorOutputConfigs turnMotorOutput;
 
   /** Instantiates drive/turn TalonFX motors, fused CANcoder, and 200/100 Hz status signals. */
   PhoenixSwerveModuleIO(ResolvedModuleConfig config) {
+    this.driveMotorOutput = copyMotorOutput(config.driveMotorConfigInternal().MotorOutput);
+    this.turnMotorOutput = copyMotorOutput(config.turnMotorConfigInternal().MotorOutput);
     this.driveMotor =
         new OverTalonFX(config.driveMotorConfigInternal(), config.driveMotorId(), config.canBus());
     this.turnMotor =
@@ -208,6 +214,24 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   @Override
   public void setDriveVoltage(double volts, boolean enableFoc) {
     driveMotor.setControl(driveVoltageOut.withOutput(volts).withEnableFOC(enableFoc));
+  }
+
+  @Override
+  public void setNeutralCoast(boolean coast) {
+    NeutralModeValue mode = coast ? NeutralModeValue.Coast : NeutralModeValue.Brake;
+    driveMotor.getConfigurator().apply(driveMotorOutput.withNeutralMode(mode), 0.05);
+    turnMotor.getConfigurator().apply(turnMotorOutput.withNeutralMode(mode), 0.05);
+  }
+
+  /** Copies a {@link MotorOutputConfigs} snapshot so neutral-mode updates preserve inversion. */
+  private static MotorOutputConfigs copyMotorOutput(MotorOutputConfigs src) {
+    return new MotorOutputConfigs()
+        .withInverted(src.Inverted)
+        .withNeutralMode(src.NeutralMode)
+        .withDutyCycleNeutralDeadband(src.DutyCycleNeutralDeadband)
+        .withPeakForwardDutyCycle(src.PeakForwardDutyCycle)
+        .withPeakReverseDutyCycle(src.PeakReverseDutyCycle)
+        .withControlTimesyncFreqHz(src.ControlTimesyncFreqHz);
   }
 
   @Override

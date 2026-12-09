@@ -112,6 +112,7 @@ final class ChassisTelemetry implements AutoCloseable {
    * @param dynamics vehicle physics pipeline
    * @param odometry slip-aware pose estimator
    * @param odometrySamplesPerLoop number of odometry samples integrated during this tick
+   * @param coasting {@code true} when motors are currently in disabled Coast mode
    * @param ioInputs latest refreshed sensor snapshot
    * @param lastCommandedStates latest commanded module states
    * @param io hardware seam for periodic disconnection alert updates
@@ -124,22 +125,27 @@ final class ChassisTelemetry implements AutoCloseable {
       DrivetrainDynamics dynamics,
       SlipAwarePoseEstimator odometry,
       int odometrySamplesPerLoop,
+      boolean coasting,
       DrivetrainIO.Inputs ioInputs,
       SwerveModuleVelocity[] lastCommandedStates,
       DrivetrainIO io) {
-    publishChassisAndDynamics(latestPose, currentSpeeds, activeCor, dynamics);
+    publishChassisAndDynamics(latestPose, currentSpeeds, activeCor, dynamics, coasting);
     publishPoseEstimator(odometry, odometrySamplesPerLoop);
     publishModules(ioInputs, lastCommandedStates);
     updateAlertsIfDue(now, io, ioInputs);
   }
 
-  /** Logs robot pose, desired/measured speeds, active pivot, and online dynamics estimates. */
+  /**
+   * Logs robot pose, desired/measured speeds, active pivot, coast state, and dynamics estimates.
+   */
   private void publishChassisAndDynamics(
       Pose2d latestPose,
       ChassisVelocities currentSpeeds,
       Translation2d activeCor,
-      DrivetrainDynamics dynamics) {
+      DrivetrainDynamics dynamics,
+      boolean coasting) {
     Logging.logPose("/Swerve/Chassis/Pose", latestPose, Logging.Destination.BOTH);
+    Logging.logBoolean("/Swerve/Chassis/Coasting", coasting, Logging.Destination.BOTH);
     Logging.logChassisSpeeds(
         "/Swerve/Chassis/DesiredSpeeds",
         dynamics.getCurrentSetpointSpeeds(),

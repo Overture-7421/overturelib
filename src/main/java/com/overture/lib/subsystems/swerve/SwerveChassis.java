@@ -430,6 +430,37 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   }
 
   /**
+   * Sets the disabled-mode neutral policy ({@link CoastRequest#AUTOMATIC}, {@link
+   * CoastRequest#ALWAYS_BRAKE}, or {@link CoastRequest#ALWAYS_COAST}). Use this to bind a pit-mode
+   * coast toggle or keep Brake locked on slopes; enabled control always forces Brake mode.
+   *
+   * @param request desired disabled neutral-mode policy
+   */
+  public void setCoastRequest(CoastRequest request) {
+    loop.coastPolicy.setRequest(request);
+  }
+
+  /**
+   * Returns the currently active disabled-mode {@link CoastRequest}. Use this for dashboard status
+   * indicators or operator switches.
+   *
+   * @return active coast policy request
+   */
+  public CoastRequest getCoastRequest() {
+    return loop.coastPolicy.getRequest();
+  }
+
+  /**
+   * Returns whether swerve motors are currently commanded to Coast mode (always {@code false} while
+   * enabled). Use this in telemetry or tests verifying disabled auto-coast behavior.
+   *
+   * @return {@code true} when motors are in Coast mode, {@code false} in Brake mode
+   */
+  public boolean isCoasting() {
+    return loop.coastPolicy.isCoasting();
+  }
+
+  /**
    * Layers a self-expiring {@link SpeedModifier} onto the current loop's target speeds without
    * requiring the chassis subsystem. Use this inside parallel helper commands (such as heading
    * locks, slow mode, or alignment nudges) that adjust the driver's translation or rotation on the

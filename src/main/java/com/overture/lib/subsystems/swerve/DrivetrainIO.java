@@ -63,6 +63,9 @@ interface DrivetrainIO {
   /** Updates Driver Station disconnection alerts for the Pigeon 2 and all four swerve modules. */
   void updateConnectionAlerts();
 
+  /** Asynchronously applies Coast ({@code true}) or Brake ({@code false}) neutral mode. */
+  default void setNeutralCoast(boolean coast) {}
+
   /** Stops any background sampling resources owned by this I/O implementation. */
   default void close() {}
 }
