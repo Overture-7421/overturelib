@@ -31,7 +31,8 @@ class TiltMathTest {
 
     assertEquals(1.0, TiltMath.translationScale(0.0, 4.0, 25.0), 1e-9);
     assertEquals(1.0, TiltMath.translationScale(4.0, 4.0, 25.0), 1e-9);
-    assertEquals(0.5, TiltMath.translationScale(14.5, 4.0, 25.0), 1e-9);
+    assertEquals(Math.cos(Math.toRadians(14.5)), TiltMath.translationScale(14.5, 4.0, 25.0), 1e-9);
+    assertTrue(TiltMath.translationScale(21.5, 4.0, 25.0) < 0.55);
     assertEquals(0.0, TiltMath.translationScale(25.0, 4.0, 25.0), 1e-9);
     assertEquals(0.0, TiltMath.translationScale(40.0, 4.0, 25.0), 1e-9);
 
@@ -66,9 +67,12 @@ class TiltMathTest {
     }
 
     assertEquals(
-        0.5 * flat.getEstimatedPosition().getX(), midTilt.getEstimatedPosition().getX(), 1e-2);
+        Math.cos(Math.toRadians(14.5)) * flat.getEstimatedPosition().getX(),
+        midTilt.getEstimatedPosition().getX(),
+        1e-2);
     assertEquals(0.0, maxTilt.getEstimatedPosition().getX(), 1e-9);
     assertEquals(10.0, maxTilt.getEstimatedPosition().getRotation().getDegrees(), 1e-6);
+    assertTrue(midTilt.getPositionStdDevMeters() > flat.getPositionStdDevMeters() * 1.2);
     assertTrue(maxTilt.getPositionStdDevMeters() > flat.getPositionStdDevMeters() * 1.5);
   }
 }

@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.stream.Stream;
+import org.wpilib.framework.RobotBase;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.SwerveModulePosition;
@@ -52,6 +53,8 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
           new SwerveModule(config.backRight)
         };
     boolean singleBus = sharesSingleCanBus(this.modules, this.pigeon);
+    boolean canFd = singleBus && config.canBus.isNetworkFD();
+    double samplerHz = (canFd && RobotBase.isReal()) ? OdometrySampler.kDefaultRateHz : 200.0;
     this.signalGroups = buildSignalGroups(this.modules, this.pigeon, singleBus);
     this.odometryGroups = buildOdometryGroups(this.modules, this.pigeon, singleBus);
     this.odometrySampler =
@@ -60,8 +63,7 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
             this::refreshOdometrySignals,
             this::captureOdometrySample,
             odometryQueue,
-            OdometrySampler.kDefaultRateHz);
-    boolean canFd = singleBus && config.canBus.isNetworkFD();
+            samplerHz);
     this.odometrySampler.start(canFd);
   }
 
@@ -94,14 +96,16 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
     return groups;
   }
 
-  /** Groups high-rate odometry signals (4 modules + Pigeon) for {@link OdometrySampler}. */
+  /**
+   * Groups high-rate odometry signals (4 modules + Pigeon yaw/omega) for {@link OdometrySampler}.
+   */
   private static BaseStatusSignal[][] buildOdometryGroups(
       SwerveModule[] mods, OverPigeon pigeon, boolean oneBus) {
     if (oneBus) {
       BaseStatusSignal[] all =
           Stream.concat(
                   Arrays.stream(mods).flatMap(m -> Arrays.stream(m.getOdometrySignals())),
-                  Arrays.stream(pigeon.getChassisSignals()))
+                  Arrays.stream(pigeon.getOdometrySignals()))
               .toArray(BaseStatusSignal[]::new);
       return new BaseStatusSignal[][] {all};
     }
@@ -109,7 +113,7 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
     for (int i = 0; i < mods.length; i++) {
       groups[i] = mods[i].getOdometrySignals();
     }
-    groups[mods.length] = pigeon.getChassisSignals();
+    groups[mods.length] = pigeon.getOdometrySignals();
     return groups;
   }
 

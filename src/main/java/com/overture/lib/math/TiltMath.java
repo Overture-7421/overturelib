@@ -34,8 +34,10 @@ final class TiltMath {
    * Computes the planar odometry translation scale factor in {@code [0, 1]} for a given chassis
    * tilt magnitude.
    *
-   * <p>Returns {@code 1.0} at or below {@code startDegrees} and ramps linearly down to {@code 0.0}
-   * at or above {@code maxDegrees}.
+   * <p>Returns {@code 1.0} at or below {@code startDegrees}, projects wheel travel onto the
+   * horizontal plane via {@code cos(tilt)} through normal drivable ramp slopes (up to {@code 18
+   * deg}), and smoothly ramps additional slip/tipping de-weighting down to {@code 0.0} at {@code
+   * maxDegrees}.
    *
    * @param tiltDegrees combined chassis tilt magnitude, in degrees
    * @param startDegrees tilt deadband below which translation is untouched, in degrees
@@ -43,8 +45,20 @@ final class TiltMath {
    * @return planar translation multiplier in {@code [0, 1]}
    */
   static double translationScale(double tiltDegrees, double startDegrees, double maxDegrees) {
-    double frac = normalizedTiltFraction(tiltDegrees, startDegrees, maxDegrees);
-    return 1.0 - frac;
+    if (!Double.isFinite(tiltDegrees) || tiltDegrees <= startDegrees) {
+      return 1.0;
+    }
+    if (tiltDegrees >= maxDegrees) {
+      return 0.0;
+    }
+    double geometricCos = Math.cos(Math.toRadians(Math.min(tiltDegrees, 89.0)));
+    double steepStart = Math.min(maxDegrees, Math.max(startDegrees, 18.0));
+    if (tiltDegrees <= steepStart) {
+      return geometricCos;
+    }
+    double steepSpan = Math.max(1e-6, maxDegrees - steepStart);
+    double steepFrac = Math.clamp((tiltDegrees - steepStart) / steepSpan, 0.0, 1.0);
+    return geometricCos * (1.0 - steepFrac);
   }
 
   /**
