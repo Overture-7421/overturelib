@@ -4,7 +4,7 @@
 
 package com.overture.lib.subsystems.swerve;
 
-import com.overture.lib.math.TargetingWhileMoving;
+import com.overture.lib.math.AimRateMath;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
@@ -58,17 +58,14 @@ final class AimMath {
     if (delta.getX() * delta.getX() + delta.getY() * delta.getY() < 1e-6) {
       return AimTarget.INVALID;
     }
-    Rotation2d targetHeading =
-        (delta.getNorm() > 1e-6 ? delta.getAngle() : Rotation2d.kZero).plus(robotFaceOffset);
+    Rotation2d targetHeading = delta.getAngle().plus(robotFaceOffset);
     ChassisSpeeds fieldVel = ChassisSpeeds.fromRobotRelativeSpeeds(measuredRobotSpeeds, heading);
     if (Math.hypot(fieldVel.vxMetersPerSecond, fieldVel.vyMetersPerSecond) < minSpeedForFfMps) {
       return new AimTarget(true, targetHeading, 0.0, 0.0);
     }
-    double omegaFf =
-        TargetingWhileMoving.getFieldAimRate(pos, fieldVel, fieldTargetMeters, rangeFloorMeters);
+    double omegaFf = AimRateMath.fieldAimRate(pos, fieldVel, fieldTargetMeters, rangeFloorMeters);
     double alphaFf =
-        TargetingWhileMoving.getFieldAimAccel(
-            pos, fieldVel, null, fieldTargetMeters, rangeFloorMeters);
+        AimRateMath.fieldAimAccel(pos, fieldVel, null, fieldTargetMeters, rangeFloorMeters);
     return new AimTarget(true, targetHeading, omegaFf, alphaFf);
   }
 }

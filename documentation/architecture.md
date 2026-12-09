@@ -42,7 +42,8 @@ Robot Code (Chassis, Vision, Robot)
   ├── OverVision (multi-camera sorting, trust scales, tunables)
   │     └── ┄┄┄ VisionCamera ┄┄┄        (LimelightVisionCamera, PhotonVisionCamera │ fakes)
   │
-  └── Logging ── ┄┄┄ LogSink ┄┄┄        (production: Phoenix SignalLogger │ tests: MockLogSink)
+  ├── Logging ── ┄┄┄ LogSink ┄┄┄        (production: Phoenix SignalLogger │ tests: MockLogSink)
+  └── HardwareConfigQueue ── ┄┄┄ Executor ┄┄┄  (single serialized CAN-config daemon │ tests: sync)
 ```
 
 ## Where to change what (mentor cheat sheet)
@@ -53,10 +54,11 @@ Robot Code (Chassis, Vision, Robot)
 | Change wheel size, gear ratios, mass, COM, or current limits | Robot's `Chassis.java` using `SwerveChassisConfig.Builder` |
 | Change default TalonFX drive/turn gains or motor config | `ModuleConfigResolver` (`SwerveChassisConfig`) |
 | Change wheel cosine scaling, turn deadband, coupling, or standstill 0 V brake | `SwerveModule.conditionCommand(...)` + `DriveSteerCouplingMath` |
-| Change high-rate odometry sampling (200/250 Hz) or sample timestamps | `OdometrySampler`, `OdometryQueue`, `OdometrySampleFeeder`, `SampleTimeMath` |
-| Change 100 Hz inner swerve control loop or `followHighRate` handoff | `HighRateControlLoop`, `HighRateChassisController`, `ChassisLoopCoordinator` |
+| Change high-rate odometry sampling (200/250 Hz) or sample timestamps | `OdometrySampler`, `OdometryQueue`, `ChassisControlLoop`, `SampleTimeMath` |
+| Change 100 Hz inner swerve control loop or `followHighRate` handoff | `ChassisControlLoop`, `ChassisIntentBuffer`, `HighRateChassisController` |
 | Change traction, anti-tip, force feedforward, or battery-budget clamping | `DrivetrainDynamics`, `SwerveSetpointGenerator`, `ModuleCommandResolver`, `ChassisForceMath` |
 | Change main-breaker thermal model or whole-robot priority current allocation | `com.overture.lib.energy` (`BreakerModel`, `EnergyBudget`, `BreakerThermalMath`, `CurrentBudgetMath`) |
+| Change serialized async CAN config writes across drivetrain and mechanisms | `HardwareConfigQueue` (`docs/adr/0001-single-serialized-hardware-config-queue.md`) |
 | Change online carpet grip adaptation or battery sag model | `GripEstimator` / `BatteryBudget` + `OnlineEstimatorsTest` |
 | Change heading lock or aim-at-point responsiveness | `HeadingController` + `HeadingControlMath` + `AimMath` |
 | Change `driveToPose`, `maintainHeading`, or `corridorAssist` | `DriveToPoseCommand`/`PoseProfileMath`, `MaintainHeadingCommand`/`HeadingHoldMath`, `CorridorAssistCommand`/`CorridorMath` |
@@ -66,9 +68,9 @@ Robot Code (Chassis, Vision, Robot)
 | Change Matador Cut dodge feel or trigger | `SwerveDodge` + `DodgeMath` + `SwerveDodgeTest` |
 | Add/tune an AprilTag camera, target status, or alliance pipelines | Robot's `Vision.java` using `CameraConfig.limelight(...)`, `OverVision`, `AlliancePipelineSelector` |
 | Change camera pose conversion, throttling, or yaw watchdog | `LimelightVisionCamera` / `PhotonVisionCamera` + `OverVisionTest` |
-| Change vision outlier gating, tilt scaling, or slip pose fusion | `SlipAwarePoseEstimator` (`PoseFilterMath`, `SlipMath`, `TiltMath`, `VisionGateMath`, `BlendMath`) |
+| Change vision outlier gating, tilt scaling, or slip pose fusion | `SlipAwarePoseEstimator` (`PoseEstimatorParam`, `PoseFilterMath`, `SlipMath`, `TiltMath`, `VisionGateMath`, `BlendMath`) |
 | Change Pigeon 2 mount-pose rotation, tilt, or gravity subtraction | `OverPigeon` + `OverPigeonTest` |
-| Change per-stage loop timing or overrun alerts | `LoopTimer` (`OvertureLoop`, `ChassisLoopCoordinator`) |
+| Change per-stage loop timing or overrun alerts | `LoopTimer` (`OvertureLoop`, `ChassisControlLoop`) |
 | Bump WPILib / Phoenix 6 / PhotonLib versions | `build.gradle`, `vendordeps/*.json`, and `OvertureLib.json` |
 
 ## Math vs. Logic Map (enforced by `LibraryRulesTest`)

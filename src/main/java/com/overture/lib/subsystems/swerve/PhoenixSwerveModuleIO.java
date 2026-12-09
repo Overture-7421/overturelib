@@ -121,18 +121,23 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     };
   }
 
-  @Override
-  public BaseStatusSignal[] getInputSignals() {
+  /** Returns all batched Phoenix status signals owned by this corner. */
+  BaseStatusSignal[] getInputSignals() {
     return inputSignals;
   }
 
-  @Override
-  public BaseStatusSignal[] getOdometrySignals() {
+  /** Returns high-rate odometry Phoenix status signals owned by this corner. */
+  BaseStatusSignal[] getOdometrySignals() {
     return odometrySignals;
   }
 
-  @Override
-  public void readOdometryRotations(double[] out) {
+  /**
+   * Reads cached latency-compensated raw drive/steer rotations and velocities into {@code out}
+   * without allocating.
+   *
+   * @param out 4-element scratch buffer receiving {@code [driveRot, turnRot, driveRps, turnRps]}
+   */
+  void readOdometryRotations(double[] out) {
     out[0] =
         BaseStatusSignal.getLatencyCompensatedValueAsDouble(
             drivePositionSignal, driveVelocitySignal);
@@ -144,8 +149,8 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     }
   }
 
-  @Override
-  public double getOdometryLatencySeconds() {
+  /** Returns average timestamp latency of this corner's odometry signals, in seconds. */
+  double getOdometryLatencySeconds() {
     return SampleTimeMath.averageLatencySeconds(
         drivePositionSignal.getTimestamp().getLatency(),
         turnAngleSignal.getTimestamp().getLatency());
@@ -179,61 +184,50 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   }
 
   @Override
-  public void setTurnZeroVolts() {
-    turnMotor.setControl(turnVoltageOut.withOutput(0.0));
+  public void applyCommand(ModuleActuatorCommand command) {
+    applyTurnCommand(command.turn());
+    applyDriveCommand(command.drive());
   }
 
-  @Override
-  public void setTurnPosition(double targetRotations, double velocityRps, boolean enableFoc) {
-    turnMotor.setControl(
-        turnVoltage
-            .withPosition(targetRotations)
-            .withVelocity(velocityRps)
-            .withEnableFOC(enableFoc)
-            .withSlot(0));
+  /** Applies the resolved steer actuator command to the turn TalonFX. */
+  private void applyTurnCommand(TurnCommand turn) {
+    if (turn instanceof TurnCommand.ZeroVolts) {
+      turnMotor.setControl(turnVoltageOut.withOutput(0.0));
+    } else if (turn instanceof TurnCommand.Position pos) {
+      turnMotor.setControl(
+          turnVoltage
+              .withPosition(pos.targetRotations())
+              .withVelocity(pos.velocityRps())
+              .withEnableFOC(pos.enableFoc())
+              .withSlot(0));
+    } else if (turn instanceof TurnCommand.OpenLoopVoltage v) {
+      turnMotor.setControl(turnVoltageOut.withOutput(v.volts()).withEnableFOC(v.enableFoc()));
+    }
   }
 
-  @Override
-  public void setDriveIdleBrake() {
-    driveMotor.setControl(driveVoltageOut.withOutput(0.0).withOverrideBrakeDurNeutral(true));
-  }
-
-  @Override
-  public void setDriveVelocityTorqueCurrent(double wheelRps, double feedForwardAmps) {
-    driveMotor.setControl(
-        driveVelocityTorqueCurrent
-            .withVelocity(wheelRps)
-            .withFeedForward(feedForwardAmps)
-            .withOverrideCoastDurNeutral(false)
-            .withSlot(1));
-  }
-
-  @Override
-  public void setDriveVelocityVoltage(
-      double wheelRps,
-      double wheelAccelRps2,
-      double feedForwardVolts,
-      boolean enableFoc,
-      boolean brakeOverride) {
-    driveMotor.setControl(
-        driveVelocityVoltage
-            .withVelocity(wheelRps)
-            .withAcceleration(wheelAccelRps2)
-            .withFeedForward(feedForwardVolts)
-            .withEnableFOC(enableFoc)
-            .withOverrideBrakeDurNeutral(brakeOverride)
-            .withSlot(0));
-  }
-
-  @Override
-  public void setDriveVoltage(double volts, boolean enableFoc) {
-    driveMotor.setControl(driveVoltageOut.withOutput(volts).withEnableFOC(enableFoc));
-  }
-
-  @Override
-  public void setTurnVoltage(double volts, boolean enableFoc) {
-    driveMotor.setControl(driveVoltageOut.withOutput(0.0).withEnableFOC(false));
-    turnMotor.setControl(turnVoltageOut.withOutput(volts).withEnableFOC(enableFoc));
+  /** Applies the resolved drive actuator command to the drive TalonFX. */
+  private void applyDriveCommand(DriveCommand drive) {
+    if (drive instanceof DriveCommand.IdleBrake) {
+      driveMotor.setControl(driveVoltageOut.withOutput(0.0).withOverrideBrakeDurNeutral(true));
+    } else if (drive instanceof DriveCommand.VelocityTorqueCurrent tc) {
+      driveMotor.setControl(
+          driveVelocityTorqueCurrent
+              .withVelocity(tc.wheelRps())
+              .withFeedForward(tc.feedForwardAmps())
+              .withOverrideCoastDurNeutral(false)
+              .withSlot(1));
+    } else if (drive instanceof DriveCommand.VelocityVoltage vv) {
+      driveMotor.setControl(
+          driveVelocityVoltage
+              .withVelocity(vv.wheelRps())
+              .withAcceleration(vv.wheelAccelRps2())
+              .withFeedForward(vv.feedForwardVolts())
+              .withEnableFOC(vv.enableFoc())
+              .withOverrideBrakeDurNeutral(vv.brakeOverride())
+              .withSlot(0));
+    } else if (drive instanceof DriveCommand.OpenLoopVoltage v) {
+      driveMotor.setControl(driveVoltageOut.withOutput(v.volts()).withEnableFOC(v.enableFoc()));
+    }
   }
 
   @Override

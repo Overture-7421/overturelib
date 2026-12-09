@@ -4,10 +4,11 @@
 
 package com.overture.lib.subsystems.swerve;
 
-import com.ctre.phoenix6.BaseStatusSignal;
-import com.ctre.phoenix6.CANBus;
+import com.overture.lib.subsystems.swerve.DrivetrainCommand.WheelTarget;
 import com.overture.lib.subsystems.swerve.SwerveChassisConfig.ResolvedModuleConfig;
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
+import com.overture.lib.subsystems.swerve.SwerveModuleIO.DriveCommand;
+import com.overture.lib.subsystems.swerve.SwerveModuleIO.ModuleActuatorCommand;
+import com.overture.lib.subsystems.swerve.SwerveModuleIO.TurnCommand;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.kinematics.SwerveModulePosition;
 import edu.wpi.first.math.kinematics.SwerveModuleState;
@@ -23,6 +24,9 @@ import java.util.Objects;
  * SwerveModuleIO}.
  */
 final class SwerveModule {
+  private static final TurnCommand kTurnZeroVolts = new TurnCommand.ZeroVolts();
+  private static final DriveCommand kDriveIdleBrake = new DriveCommand.IdleBrake();
+
   /** Pure-Java conditioned actuator outputs testable without Phoenix hardware natives. */
   record ConditionedCommand(
       SwerveModuleState targetState,
@@ -44,13 +48,6 @@ final class SwerveModule {
   private final SwerveModuleState latestState = new SwerveModuleState();
   private final SwerveModulePosition latestPosition = new SwerveModulePosition();
 
-  /**
-   * Constructs a swerve module backed by real Phoenix 6 hardware via {@link PhoenixSwerveModuleIO}.
-   */
-  SwerveModule(ResolvedModuleConfig config) {
-    this(config, new PhoenixSwerveModuleIO(Objects.requireNonNull(config, "config")));
-  }
-
   /** Constructs a swerve module backed by an injected {@link SwerveModuleIO} seam. */
   SwerveModule(ResolvedModuleConfig config, SwerveModuleIO io) {
     this.config = Objects.requireNonNull(config, "config");
@@ -67,7 +64,7 @@ final class SwerveModule {
    * standstill 0 V drive brake, and scales feedforward signs when azimuth flips by 180 degrees.
    */
   static ConditionedCommand conditionCommand(
-      ModuleCommand command,
+      WheelTarget command,
       SwerveModuleState measuredState,
       double turnDeadbandDegrees,
       boolean forceAngle) {
@@ -113,74 +110,65 @@ final class SwerveModule {
   }
 
   /**
-   * Conditions and dispatches one closed-loop {@link ModuleCommand} across {@link SwerveModuleIO}.
+   * Conditions and dispatches one closed-loop {@link WheelTarget} across {@link SwerveModuleIO}.
    */
-  void setCommand(ModuleCommand command, boolean forceAngleAndBrake) {
+  void setCommand(WheelTarget command, boolean forceAngleAndBrake) {
     ConditionedCommand cond =
         conditionCommand(command, latestState, config.turnDeadbandDegrees(), forceAngleAndBrake);
+    TurnCommand turn =
+        cond.holdTurnZeroVolts()
+            ? kTurnZeroVolts
+            : new TurnCommand.Position(
+                cond.targetState().angle.getRotations(),
+                cond.azimuthVelocityRps(),
+                config.useFOCTurn());
+    DriveCommand drive = resolveDriveCommand(cond, forceAngleAndBrake);
+    io.applyCommand(new ModuleActuatorCommand(turn, drive));
+  }
 
-    if (cond.holdTurnZeroVolts()) {
-      io.setTurnZeroVolts();
-    } else {
-      io.setTurnPosition(
-          cond.targetState().angle.getRotations(), cond.azimuthVelocityRps(), config.useFOCTurn());
-    }
-
+  /** Selects standstill brake, TorqueCurrentFOC, or VoltageVelocity drive actuator command. */
+  private DriveCommand resolveDriveCommand(ConditionedCommand cond, boolean forceAngleAndBrake) {
     if (cond.idleDriveAtRest()) {
-      io.setDriveIdleBrake();
-      return;
+      return kDriveIdleBrake;
     }
-
     double wheelRps = cond.targetState().speedMetersPerSecond / wheelCircumferenceMeters;
     if (useTorqueCurrentControl) {
-      io.setDriveVelocityTorqueCurrent(wheelRps, cond.effectiveFeedforwardAmps());
-    } else {
-      double wheelAccelRps2 =
-          hasDriveSlot0KA ? cond.effectiveFeedforwardAccelMps2() / wheelCircumferenceMeters : 0.0;
-      io.setDriveVelocityVoltage(
-          wheelRps,
-          wheelAccelRps2,
-          cond.effectiveFeedforwardVolts(),
-          config.useFOCDrive(),
-          forceAngleAndBrake);
+      return new DriveCommand.VelocityTorqueCurrent(wheelRps, cond.effectiveFeedforwardAmps());
     }
+    double wheelAccelRps2 =
+        hasDriveSlot0KA ? cond.effectiveFeedforwardAccelMps2() / wheelCircumferenceMeters : 0.0;
+    return new DriveCommand.VelocityVoltage(
+        wheelRps,
+        wheelAccelRps2,
+        cond.effectiveFeedforwardVolts(),
+        config.useFOCDrive(),
+        forceAngleAndBrake);
   }
 
   /** Locks this module straight forward (0 deg) and commands open-loop drive {@code volts}. */
   void setVoltageDriveStraight(double volts) {
-    io.setTurnPosition(0.0, 0.0, config.useFOCTurn());
-    io.setDriveVoltage(volts, config.useFOCDrive());
+    io.applyCommand(
+        new ModuleActuatorCommand(
+            new TurnCommand.Position(0.0, 0.0, config.useFOCTurn()),
+            new DriveCommand.OpenLoopVoltage(volts, config.useFOCDrive())));
   }
 
-  /** Commands open-loop steer {@code volts} with the drive motor held at idle brake. */
+  /** Commands open-loop steer {@code volts} with the drive motor held at zero volts. */
   void setVoltageTurn(double volts) {
-    io.setTurnVoltage(volts, config.useFOCTurn());
-  }
-
-  /** Returns Phoenix status signals to include in batched CAN bus refreshes. */
-  BaseStatusSignal[] getInputSignals() {
-    return io.getInputSignals();
-  }
-
-  /** Returns high-rate odometry-only Phoenix status signals for {@link OdometrySampler}. */
-  BaseStatusSignal[] getOdometrySignals() {
-    return io.getOdometrySignals();
-  }
-
-  /** Returns average latency of this module's high-rate odometry signals, in seconds. */
-  double getOdometryLatencySeconds() {
-    return io.getOdometryLatencySeconds();
+    io.applyCommand(
+        new ModuleActuatorCommand(
+            new TurnCommand.OpenLoopVoltage(volts, config.useFOCTurn()),
+            new DriveCommand.OpenLoopVoltage(0.0, false)));
   }
 
   /**
-   * Builds a fresh coupling-compensated {@link SwerveModulePosition} from cached odometry signals
-   * without mutating the main-loop {@code inputs} scratch buffer.
+   * Builds a fresh coupling-compensated {@link SwerveModulePosition} from raw encoder rotations
+   * already populated into {@code scratch}.
    *
-   * @param scratch reusable buffer of length 2 or 4 populated with raw rotations and velocities
+   * @param scratch buffer containing {@code [driveRotations, turnRotations, ...]}
    * @return freshly allocated wheel position (meters, radians)
    */
-  SwerveModulePosition snapshotOdometryPosition(double[] scratch) {
-    io.readOdometryRotations(scratch);
+  SwerveModulePosition uncoupledPositionFromRaw(double[] scratch) {
     double wheelRot =
         DriveSteerCouplingMath.uncoupledWheelRotations(
             scratch[0], scratch[1], config.couplingGearRatio(), config.driveGearRatio());
@@ -189,23 +177,18 @@ final class SwerveModule {
   }
 
   /**
-   * Builds a fresh coupling-compensated {@link SwerveModuleState} from the 4-element {@code
-   * scratch} buffer already populated by {@link #snapshotOdometryPosition(double[])}.
+   * Builds a fresh coupling-compensated {@link SwerveModuleState} from raw encoder velocities
+   * already populated into {@code scratch}.
    *
    * @param scratch 4-element buffer containing {@code [driveRot, turnRot, driveRps, turnRps]}
    * @return freshly allocated wheel velocity (m/s, radians)
    */
-  SwerveModuleState snapshotOdometryState(double[] scratch) {
+  SwerveModuleState uncoupledStateFromRaw(double[] scratch) {
     double wheelRps =
         DriveSteerCouplingMath.uncoupledWheelRps(
             scratch[2], scratch[3], config.couplingGearRatio(), config.driveGearRatio());
     return new SwerveModuleState(
         wheelRps * wheelCircumferenceMeters, Rotation2d.fromRotations(scratch[1]));
-  }
-
-  /** Returns the CAN bus handle this module's devices reside on. */
-  CANBus getCanBus() {
-    return config.canBus();
   }
 
   /** Returns the human-readable corner display name. */

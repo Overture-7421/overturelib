@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import com.overture.lib.tunables.MockTunableBackend;
 import com.overture.lib.tunables.Tunables;
 import com.overture.lib.utils.Logging;
@@ -19,9 +18,6 @@ import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.geometry.Translation3d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
-import edu.wpi.first.math.kinematics.SwerveDriveKinematics;
-import edu.wpi.first.math.kinematics.SwerveModulePosition;
-import edu.wpi.first.math.kinematics.SwerveModuleState;
 import edu.wpi.first.math.system.plant.DCMotor;
 import edu.wpi.first.math.util.Units;
 import java.util.List;
@@ -33,39 +29,6 @@ import org.junit.jupiter.api.Test;
 class CorridorAssistCommandTest {
   private MockLogSink logSink;
   private MockTunableBackend tunableBackend;
-
-  private static final class SimpleIO implements DrivetrainIO {
-    Rotation2d yaw = Rotation2d.kZero;
-    ModuleCommand[] lastCommands;
-
-    @Override
-    public void readInputs(Inputs out) {
-      for (int i = 0; i < 4; i++) {
-        out.modulePositions[i] = new SwerveModulePosition();
-        out.moduleStates[i] = new SwerveModuleState();
-        out.driveStatorCurrentsA[i] = 0.0;
-        out.driveSupplyCurrentsA[i] = 0.0;
-        out.driveVoltagesV[i] = 0.0;
-        out.usesTorqueCurrentControl[i] = true;
-      }
-      out.yaw = yaw;
-      out.gyroOmegaRadPerSec = 0.0;
-      out.linearAccelRobot = new Translation2d();
-      out.batteryVoltageV = 12.2;
-      out.odometrySamples.clear();
-    }
-
-    @Override
-    public void setModuleCommands(ModuleCommand[] commands, boolean forceAngleAndBrake) {
-      lastCommands = commands;
-    }
-
-    @Override
-    public void setVoltageDriveStraight(double volts) {}
-
-    @Override
-    public void updateConnectionAlerts() {}
-  }
 
   @BeforeAll
   static void initHal() {
@@ -148,7 +111,7 @@ class CorridorAssistCommandTest {
                 new ModuleWiring("Back Left", 2, 1, 9, 0.0),
                 new ModuleWiring("Back Right", 6, 5, 10, 0.0))
             .build();
-    SimpleIO io = new SimpleIO();
+    InMemoryDrivetrainIO io = new InMemoryDrivetrainIO();
     double[] now = {1.0};
     try (SwerveChassis chassis = new SwerveChassis(cfg, io, () -> now[0], () -> true)) {
       FieldCorridor lane =
@@ -178,12 +141,7 @@ class CorridorAssistCommandTest {
       assertTrue(cmd.isAssistActive());
       assertEquals(0.25, cmd.getLateralErrorMeters(), 1e-6);
 
-      SwerveDriveKinematics kin = new SwerveDriveKinematics(cfg.profile.moduleLocations());
-      SwerveModuleState[] targetStates = new SwerveModuleState[4];
-      for (int i = 0; i < 4; i++) {
-        targetStates[i] = io.lastCommands[i].targetState();
-      }
-      ChassisSpeeds robotCmd = kin.toChassisSpeeds(targetStates);
+      ChassisSpeeds robotCmd = io.lastCommandedChassisSpeeds(cfg);
       assertTrue(robotCmd.omegaRadiansPerSecond < -0.1, "expected heading snap back toward 0 deg");
     }
   }

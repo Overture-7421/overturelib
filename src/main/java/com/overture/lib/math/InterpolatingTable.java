@@ -34,7 +34,7 @@ public class InterpolatingTable extends InterpolatingDoubleTreeMap {
   /**
    * Constructs an interpolating lookup table inline from alternating key/value pairs. Use this in
    * constants classes for distance-to-RPM, distance-to-hood-angle, or distance-to-flight-time
-   * lookup tables (such as the input to {@link TargetingWhileMoving}).
+   * lookup tables (such as the input to {@link ShotSolver}).
    *
    * @param keysAndValues alternating key, value, key, value... entries
    * @throws IllegalArgumentException if an odd number of arguments is given

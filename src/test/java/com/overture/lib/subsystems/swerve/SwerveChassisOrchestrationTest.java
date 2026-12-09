@@ -10,7 +10,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.overture.lib.robots.OvertureLoop;
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import com.overture.lib.tunables.MockTunableBackend;
 import com.overture.lib.tunables.Tunables;
 import com.overture.lib.utils.Logging;
@@ -21,7 +20,6 @@ import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.geometry.Translation3d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
-import edu.wpi.first.math.kinematics.SwerveModulePosition;
 import edu.wpi.first.math.kinematics.SwerveModuleState;
 import edu.wpi.first.math.system.plant.DCMotor;
 import edu.wpi.first.math.util.Units;
@@ -38,69 +36,7 @@ import org.junit.jupiter.api.Test;
 class SwerveChassisOrchestrationTest {
   private MockLogSink logSink;
   private MockTunableBackend tunableBackend;
-
-  private static final class FakeDrivetrainIO implements DrivetrainIO {
-    final SwerveModulePosition[] positions = {
-      new SwerveModulePosition(),
-      new SwerveModulePosition(),
-      new SwerveModulePosition(),
-      new SwerveModulePosition()
-    };
-    final SwerveModuleState[] states = {
-      new SwerveModuleState(),
-      new SwerveModuleState(),
-      new SwerveModuleState(),
-      new SwerveModuleState()
-    };
-    final SwerveModuleState[] lastCommanded = {
-      new SwerveModuleState(),
-      new SwerveModuleState(),
-      new SwerveModuleState(),
-      new SwerveModuleState()
-    };
-    final double[] lastTorqueAmps = new double[4];
-    int commandBatchCalls = 0;
-    boolean lastForceAngleAndBrake = false;
-    Rotation2d yaw = Rotation2d.kZero;
-    double gyroOmega = 0.0;
-    Translation2d linearAccel = new Translation2d(0.0, 0.0);
-    double batteryV = 12.2;
-
-    @Override
-    public void readInputs(Inputs out) {
-      for (int i = 0; i < 4; i++) {
-        out.modulePositions[i].distanceMeters = positions[i].distanceMeters;
-        out.modulePositions[i].angle = positions[i].angle;
-        out.moduleStates[i].speedMetersPerSecond = states[i].speedMetersPerSecond;
-        out.moduleStates[i].angle = states[i].angle;
-        out.driveStatorCurrentsA[i] = lastTorqueAmps[i];
-        out.driveSupplyCurrentsA[i] = Math.abs(lastTorqueAmps[i]) * 0.25;
-        out.driveVoltagesV[i] = 0.0;
-        out.driveClosedLoopFeedForward[i] = lastTorqueAmps[i];
-        out.usesTorqueCurrentControl[i] = true;
-      }
-      out.yaw = yaw;
-      out.gyroOmegaRadPerSec = gyroOmega;
-      out.linearAccelRobot = linearAccel;
-      out.batteryVoltageV = batteryV;
-    }
-
-    @Override
-    public void setModuleCommands(ModuleCommand[] commands, boolean forceAngleAndBrake) {
-      for (int i = 0; i < 4; i++) {
-        lastCommanded[i] = commands[i].targetState();
-        lastTorqueAmps[i] = commands[i].feedforwardStatorAmps();
-      }
-      lastForceAngleAndBrake = forceAngleAndBrake;
-      commandBatchCalls++;
-    }
-
-    @Override
-    public void setVoltageDriveStraight(double volts) {}
-
-    @Override
-    public void updateConnectionAlerts() {}
-  }
+  private OvertureLoop loop;
 
   private static SwerveChassisConfig buildConfig() {
     return SwerveChassisConfig.builder()
@@ -131,18 +67,18 @@ class SwerveChassisOrchestrationTest {
     DriverStationSim.notifyNewData();
     CommandScheduler.getInstance().cancelAll();
     CommandScheduler.getInstance().unregisterAllSubsystems();
-    OvertureLoop.clearPostFlushes();
     Preferences.removeAll();
     Tunables.reset();
     tunableBackend = new MockTunableBackend();
     Tunables.registerBackend("", tunableBackend);
     logSink = new MockLogSink();
     Logging.registerSink(logSink);
+    loop = new OvertureLoop();
   }
 
   @AfterEach
   void tearDown() {
-    OvertureLoop.clearPostFlushes();
+    loop.close();
     CommandScheduler.getInstance().cancelAll();
     CommandScheduler.getInstance().unregisterAllSubsystems();
     Preferences.removeAll();
@@ -162,16 +98,16 @@ class SwerveChassisOrchestrationTest {
             + cfg.frontLeft.driveMotorConfig().Slot1.kP);
     assertEquals(1.0, cfg.frontLeft.driveMotorConfig().TorqueCurrent.TorqueNeutralDeadband, 1e-9);
 
-    FakeDrivetrainIO io = new FakeDrivetrainIO();
+    InMemoryDrivetrainIO io = InMemoryDrivetrainIO.withFeedforwardCurrentEcho();
     double[] clock = {1.0};
     AtomicBoolean enabled = new AtomicBoolean(true);
 
-    try (SwerveChassis chassis = new SwerveChassis(cfg, io, () -> clock[0], enabled::get)) {
+    try (SwerveChassis chassis = new SwerveChassis(cfg, io, () -> clock[0], enabled::get, loop)) {
       clock[0] += 0.02;
-      OvertureLoop.run();
-      assertEquals(1, io.commandBatchCalls);
-      assertEquals(0.0, io.lastCommanded[0].speedMetersPerSecond, 1e-9);
-      assertEquals(0.0, io.lastTorqueAmps[0], 1e-9);
+      loop.executeCycle();
+      assertEquals(1, io.closedLoopCalls());
+      assertEquals(0.0, io.lastClosedLoopModules()[0].targetState().speedMetersPerSecond, 1e-9);
+      assertEquals(0.0, io.lastClosedLoopModules()[0].feedforwardStatorAmps(), 1e-9);
 
       assertNotNull(logSink.structs.get("/Swerve/Chassis/Pose"));
       assertTrue(logSink.doubles.containsKey("/Swerve/Chassis/PoseEstimator/SlipMagnitude"));
@@ -185,20 +121,22 @@ class SwerveChassisOrchestrationTest {
       CommandScheduler.getInstance().schedule(slow);
 
       clock[0] += 0.02;
-      OvertureLoop.run();
-      assertEquals(2, io.commandBatchCalls, "Expected all 4 modules flushed on same tick");
-      double slowedVel = io.lastCommanded[0].speedMetersPerSecond;
+      loop.executeCycle();
+      assertEquals(2, io.closedLoopCalls(), "Expected all 4 modules flushed on same tick");
+      double slowedVel = io.lastClosedLoopModules()[0].targetState().speedMetersPerSecond;
       assertTrue(slowedVel > 0.0, "Expected forward wheel command, got " + slowedVel);
-      assertTrue(io.lastTorqueAmps[0] > 0.0, "Expected positive grip-clamped ffAmps");
+      assertTrue(
+          io.lastClosedLoopModules()[0].feedforwardStatorAmps() > 0.0,
+          "Expected positive grip-clamped ffAmps");
 
       slow.cancel();
       clock[0] += 0.02;
-      OvertureLoop.run();
-      assertEquals(3, io.commandBatchCalls);
+      loop.executeCycle();
+      assertEquals(3, io.closedLoopCalls());
       assertTrue(
-          io.lastCommanded[0].speedMetersPerSecond > slowedVel,
+          io.lastClosedLoopModules()[0].targetState().speedMetersPerSecond > slowedVel,
           "Expected full speed command after slowMode expired: "
-              + io.lastCommanded[0].speedMetersPerSecond
+              + io.lastClosedLoopModules()[0].targetState().speedMetersPerSecond
               + " vs "
               + slowedVel);
     }
@@ -207,13 +145,13 @@ class SwerveChassisOrchestrationTest {
   @Test
   void dodgeCommandRunsEndToEndThroughOvertureLoopWithoutClobberingTunables() {
     SwerveChassisConfig cfg = buildConfig();
-    FakeDrivetrainIO io = new FakeDrivetrainIO();
+    InMemoryDrivetrainIO io = InMemoryDrivetrainIO.withFeedforwardCurrentEcho();
     double[] clock = {1.0};
     AtomicBoolean held = new AtomicBoolean(true);
     AtomicReference<Translation2d> flick = new AtomicReference<>(new Translation2d(0.0, 0.9));
     double[] lastRumble = {0.0};
 
-    try (SwerveChassis chassis = new SwerveChassis(cfg, io, () -> clock[0], () -> true)) {
+    try (SwerveChassis chassis = new SwerveChassis(cfg, io, () -> clock[0], () -> true, loop)) {
       Command dodgeCmd1 = chassis.dodge(held::get, flick::get, r -> lastRumble[0] = r);
       Command dodgeCmd2 = chassis.dodge(held::get, flick::get, r -> {});
       assertNotNull(dodgeCmd2);
@@ -223,7 +161,7 @@ class SwerveChassisOrchestrationTest {
       CommandScheduler.getInstance().schedule(dodgeCmd1);
 
       clock[0] += 0.02;
-      OvertureLoop.run();
+      loop.executeCycle();
       assertTrue(
           Boolean.TRUE.equals(logSink.booleans.get("/Swerve/Chassis/Dodge/Active")),
           "Expected dodge arc active and logged through LogSink");
@@ -231,7 +169,7 @@ class SwerveChassisOrchestrationTest {
 
       held.set(false);
       clock[0] += 0.02;
-      OvertureLoop.run();
+      loop.executeCycle();
       assertFalse(CommandScheduler.getInstance().isScheduled(dodgeCmd1));
       assertEquals(0.0, lastRumble[0], 1e-9);
       assertEquals(Boolean.FALSE, logSink.booleans.get("/Swerve/Chassis/Dodge/Active"));
@@ -241,10 +179,10 @@ class SwerveChassisOrchestrationTest {
   @Test
   void aimAtPointProducesLeadingOmegaThroughSharedTargetingMath() {
     SwerveChassisConfig cfg = buildConfig();
-    FakeDrivetrainIO io = new FakeDrivetrainIO();
+    InMemoryDrivetrainIO io = InMemoryDrivetrainIO.withFeedforwardCurrentEcho();
     double[] clock = {1.0};
 
-    try (SwerveChassis chassis = new SwerveChassis(cfg, io, () -> clock[0], () -> true)) {
+    try (SwerveChassis chassis = new SwerveChassis(cfg, io, () -> clock[0], () -> true, loop)) {
       chassis.resetPose(new Pose2d(0.0, 0.0, Rotation2d.kZero));
       for (int i = 0; i < 4; i++) {
         io.states[i] = new SwerveModuleState(2.0, Rotation2d.fromDegrees(90.0));
@@ -255,7 +193,7 @@ class SwerveChassisOrchestrationTest {
       CommandScheduler.getInstance().schedule(aim);
 
       clock[0] += 0.02;
-      OvertureLoop.run();
+      loop.executeCycle();
 
       ChassisSpeeds desiredLogged =
           (ChassisSpeeds) logSink.structs.get("/Swerve/Chassis/DesiredSpeeds");

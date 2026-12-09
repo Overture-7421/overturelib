@@ -28,19 +28,17 @@ class OvertureLoopTest {
     DriverStationSim.notifyNewData();
     CommandScheduler.getInstance().cancelAll();
     CommandScheduler.getInstance().unregisterAllSubsystems();
-    OvertureLoop.clearPostFlushes();
   }
 
   @AfterEach
   void tearDown() {
-    OvertureLoop.clearPostFlushes();
     CommandScheduler.getInstance().cancelAll();
     CommandScheduler.getInstance().unregisterAllSubsystems();
     Logging.resetSink();
   }
 
   @Test
-  void runExecutesPeriodicThenCommandsThenPostFlushHooksInOrder() throws Exception {
+  void isolatedLoopExecutesPeriodicThenCommandsThenPostFlushHooksInOrder() throws Exception {
     List<String> events = new ArrayList<>();
     SubsystemBase sub =
         new SubsystemBase() {
@@ -52,14 +50,41 @@ class OvertureLoopTest {
     Command cmd = sub.run(() -> events.add("command"));
     CommandScheduler.getInstance().schedule(cmd);
 
-    try (AutoCloseable reg = OvertureLoop.registerPostFlush(() -> events.add("flush"))) {
+    try (OvertureLoop loop = new OvertureLoop()) {
+      try (AutoCloseable reg = loop.registerHook(() -> events.add("flush"))) {
+        loop.executeCycle();
+      }
+      assertEquals(List.of("periodic", "command", "flush"), events);
+
+      events.clear();
+      loop.executeCycle();
+      assertEquals(List.of("periodic", "command"), events);
+    }
+  }
+
+  @Test
+  void separateLoopInstancesDoNotSharePostFlushHooks() throws Exception {
+    List<String> events = new ArrayList<>();
+    try (OvertureLoop loopA = new OvertureLoop();
+        OvertureLoop loopB = new OvertureLoop()) {
+      loopA.registerHook(() -> events.add("A"));
+      loopB.registerHook(() -> events.add("B"));
+
+      loopA.executeCycle();
+      assertEquals(List.of("A"), events);
+
+      events.clear();
+      loopB.executeCycle();
+      assertEquals(List.of("B"), events);
+    }
+  }
+
+  @Test
+  void staticRunDelegatesToDefaultLoop() throws Exception {
+    List<String> events = new ArrayList<>();
+    try (AutoCloseable reg = OvertureLoop.registerPostFlush(() -> events.add("default-flush"))) {
       OvertureLoop.run();
     }
-
-    assertEquals(List.of("periodic", "command", "flush"), events);
-
-    events.clear();
-    OvertureLoop.run();
-    assertEquals(List.of("periodic", "command"), events);
+    assertEquals(List.of("default-flush"), events);
   }
 }

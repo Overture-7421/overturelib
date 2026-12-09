@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import com.overture.lib.tunables.MockTunableBackend;
 import com.overture.lib.tunables.Tunables;
 import com.overture.lib.utils.Logging;
@@ -16,12 +15,8 @@ import com.overture.lib.utils.MockLogSink;
 import edu.wpi.first.hal.HAL;
 import edu.wpi.first.math.geometry.Pose2d;
 import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.geometry.Translation3d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
-import edu.wpi.first.math.kinematics.SwerveDriveKinematics;
-import edu.wpi.first.math.kinematics.SwerveModulePosition;
-import edu.wpi.first.math.kinematics.SwerveModuleState;
 import edu.wpi.first.math.system.plant.DCMotor;
 import edu.wpi.first.math.util.Units;
 import org.junit.jupiter.api.AfterEach;
@@ -32,74 +27,6 @@ import org.junit.jupiter.api.Test;
 class DriveToPoseCommandTest {
   private MockLogSink logSink;
   private MockTunableBackend tunableBackend;
-
-  private static final class KinematicSimIO implements DrivetrainIO {
-    final SwerveDriveKinematics kinematics;
-    final SwerveModulePosition[] positions = {
-      new SwerveModulePosition(),
-      new SwerveModulePosition(),
-      new SwerveModulePosition(),
-      new SwerveModulePosition()
-    };
-    final SwerveModuleState[] states = {
-      new SwerveModuleState(),
-      new SwerveModuleState(),
-      new SwerveModuleState(),
-      new SwerveModuleState()
-    };
-    Rotation2d yaw = Rotation2d.kZero;
-    double gyroOmega = 0.0;
-
-    KinematicSimIO(SwerveChassisConfig config) {
-      this.kinematics = new SwerveDriveKinematics(config.profile.moduleLocations());
-    }
-
-    @Override
-    public void readInputs(Inputs out) {
-      for (int i = 0; i < 4; i++) {
-        out.modulePositions[i].distanceMeters = positions[i].distanceMeters;
-        out.modulePositions[i].angle = positions[i].angle;
-        out.moduleStates[i].speedMetersPerSecond = states[i].speedMetersPerSecond;
-        out.moduleStates[i].angle = states[i].angle;
-        out.driveStatorCurrentsA[i] = 0.0;
-        out.driveSupplyCurrentsA[i] = 0.0;
-        out.driveVoltagesV[i] = 0.0;
-        out.usesTorqueCurrentControl[i] = true;
-      }
-      out.yaw = yaw;
-      out.gyroOmegaRadPerSec = gyroOmega;
-      out.linearAccelRobot = new Translation2d();
-      out.batteryVoltageV = 12.4;
-      out.odometrySamples.clear();
-    }
-
-    @Override
-    public void setModuleCommands(ModuleCommand[] commands, boolean forceAngleAndBrake) {
-      for (int i = 0; i < 4; i++) {
-        states[i] =
-            new SwerveModuleState(
-                commands[i].targetState().speedMetersPerSecond, commands[i].targetState().angle);
-      }
-    }
-
-    void advance(double dtSeconds) {
-      ChassisSpeeds speeds = kinematics.toChassisSpeeds(states);
-      for (int i = 0; i < 4; i++) {
-        positions[i] =
-            new SwerveModulePosition(
-                positions[i].distanceMeters + states[i].speedMetersPerSecond * dtSeconds,
-                states[i].angle);
-      }
-      gyroOmega = speeds.omegaRadiansPerSecond;
-      yaw = yaw.plus(Rotation2d.fromRadians(speeds.omegaRadiansPerSecond * dtSeconds));
-    }
-
-    @Override
-    public void setVoltageDriveStraight(double volts) {}
-
-    @Override
-    public void updateConnectionAlerts() {}
-  }
 
   @BeforeAll
   static void initHal() {
@@ -140,7 +67,8 @@ class DriveToPoseCommandTest {
   @Test
   void convergesToTargetPoseWithoutOvershootAndHonorsAccelLimit() {
     SwerveChassisConfig config = testConfig();
-    KinematicSimIO io = new KinematicSimIO(config);
+    InMemoryDrivetrainIO io = InMemoryDrivetrainIO.kinematic(config);
+    io.batteryVoltageV = 12.4;
     double[] now = {1.0};
     try (SwerveChassis chassis = new SwerveChassis(config, io, () -> now[0], () -> true)) {
       Pose2d goal = new Pose2d(2.5, -1.2, Rotation2d.fromDegrees(90.0));

@@ -4,6 +4,8 @@
 
 package com.overture.lib.math;
 
+import com.overture.lib.math.PoseEstimatorParam.BoolParam;
+import com.overture.lib.math.PoseEstimatorParam.DoubleParam;
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.math.geometry.Pose2d;
 import java.util.Arrays;
@@ -76,7 +78,8 @@ final class CameraBiasLearner {
       for (int i = oldLen; i < newLen; i++) {
         slots[i] = new Slot();
         slots[i].reset(
-            cfg.initialCameraOffsetStdDevMeters, cfg.initialCameraYawOffsetStdDevRadians);
+            cfg.get(DoubleParam.INITIAL_CAMERA_OFFSET_STD_DEV_M),
+            cfg.get(DoubleParam.INITIAL_CAMERA_YAW_OFFSET_STD_DEV_RAD));
       }
     }
     return slots[id];
@@ -104,7 +107,9 @@ final class CameraBiasLearner {
    */
   void resetAll(SlipAwarePoseEstimator.Config cfg) {
     for (Slot slot : slots) {
-      slot.reset(cfg.initialCameraOffsetStdDevMeters, cfg.initialCameraYawOffsetStdDevRadians);
+      slot.reset(
+          cfg.get(DoubleParam.INITIAL_CAMERA_OFFSET_STD_DEV_M),
+          cfg.get(DoubleParam.INITIAL_CAMERA_YAW_OFFSET_STD_DEV_RAD));
     }
   }
 
@@ -127,11 +132,11 @@ final class CameraBiasLearner {
       SlipAwarePoseEstimator.Config cfg) {
     double posUncertTrace = snap.P[0] + snap.P[4];
     return isInitialFusion
-        && cfg.learnCameraOffsets
-        && posUncertTrace < cfg.cameraLearnMaxPositionVarianceMetersSquared
-        && mahaSq < cfg.cameraLearnMaxMahalanobisSquared
-        && pkt.ambiguity() < cfg.cameraLearnMaxAmbiguity
-        && Math.abs(snap.omegaRadPerSec) < cfg.cameraLearnMaxTurnRateRadiansPerSecond;
+        && cfg.get(BoolParam.LEARN_CAMERA_OFFSETS)
+        && posUncertTrace < cfg.get(DoubleParam.CAMERA_LEARN_MAX_POS_VAR_M2)
+        && mahaSq < cfg.get(DoubleParam.CAMERA_LEARN_MAX_MAHALANOBIS_SQ)
+        && pkt.ambiguity() < cfg.get(DoubleParam.CAMERA_LEARN_MAX_AMBIGUITY)
+        && Math.abs(snap.omegaRadPerSec) < cfg.get(DoubleParam.CAMERA_LEARN_MAX_TURN_RATE_RPS);
   }
 
   /**
@@ -170,9 +175,9 @@ final class CameraBiasLearner {
         hb,
         measR,
         snap.P,
-        cfg.cameraOffsetLearningGain,
-        cfg.cameraMaxOffsetMeters,
-        cfg.cameraMaxYawOffsetRadians,
+        cfg.get(DoubleParam.CAMERA_OFFSET_LEARNING_GAIN),
+        cfg.get(DoubleParam.CAMERA_MAX_OFFSET_M),
+        cfg.get(DoubleParam.CAMERA_MAX_YAW_OFFSET_RAD),
         scratch);
     slot.bx = scratchBiasVec[0];
     slot.by = scratchBiasVec[1];
