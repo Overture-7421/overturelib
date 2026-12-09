@@ -4,6 +4,7 @@
 
 package com.overture.lib.subsystems.swerve;
 
+import com.overture.lib.energy.EnergyBudget;
 import com.overture.lib.gamepads.OverXboxController;
 import com.overture.lib.math.ChassisAccels;
 import com.overture.lib.math.SlipAwarePoseEstimator;
@@ -458,6 +459,29 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    */
   public boolean isCoasting() {
     return loop.coastPolicy.isCoasting();
+  }
+
+  /**
+   * Returns the whole-robot {@link EnergyBudget} owned by this chassis. Use this to register
+   * priority-tiered mechanism consumers (such as a shooter or intake) or inspect live main-breaker
+   * thermal heat.
+   *
+   * @return whole-robot energy and breaker budget coordinator
+   */
+  public EnergyBudget getEnergyBudget() {
+    return loop.energyBudget;
+  }
+
+  /**
+   * Reports a non-drivetrain mechanism's live supply current draw (in amps) to {@link
+   * EnergyBudget}. Call once per loop from mechanism subsystems when no {@code PowerDistribution}
+   * is configured on the chassis.
+   *
+   * @param subsystemName unique mechanism name (for example {@code "Shooter"})
+   * @param supplyCurrentAmps current supply draw in amps
+   */
+  public void reportCurrentUsage(String subsystemName, double supplyCurrentAmps) {
+    loop.energyBudget.reportCurrentUsage(subsystemName, supplyCurrentAmps);
   }
 
   /**

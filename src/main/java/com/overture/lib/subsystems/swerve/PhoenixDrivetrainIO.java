@@ -192,6 +192,17 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
   }
 
   @Override
+  public void setDriveSupplyCurrentLimit(double perMotorAmps) {
+    if (!asyncConfigExecutor.isShutdown()) {
+      asyncConfigExecutor.execute(() -> {
+        for (SwerveModule m : modules) {
+          m.setDriveSupplyCurrentLimit(perMotorAmps);
+        }
+      });
+    }
+  }
+
+  @Override
   public void close() {
     odometrySampler.close();
     asyncConfigExecutor.shutdownNow();

@@ -66,6 +66,9 @@ interface DrivetrainIO {
   /** Asynchronously applies Coast ({@code true}) or Brake ({@code false}) neutral mode. */
   default void setNeutralCoast(boolean coast) {}
 
+  /** Asynchronously updates each drive motor's hardware supply-current limit, in amps. */
+  default void setDriveSupplyCurrentLimit(double perMotorAmps) {}
+
   /** Stops any background sampling resources owned by this I/O implementation. */
   default void close() {}
 }

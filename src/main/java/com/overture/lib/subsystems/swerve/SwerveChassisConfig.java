@@ -6,13 +6,17 @@ package com.overture.lib.subsystems.swerve;
 
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.overture.lib.energy.BreakerThermalMath;
+import com.overture.lib.energy.PowerDistributionCurrentSource;
 import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.sensors.CanCoderConfig;
 import com.overture.lib.sensors.OverPigeon;
 import com.overture.lib.subsystems.swerve.dynamics.ChassisProfile;
 import java.util.Objects;
 import java.util.function.Consumer;
+import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
+import org.wpilib.hardware.power.PowerDistribution;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.system.DCMotor;
@@ -306,6 +310,16 @@ public final class SwerveChassisConfig {
   /** Motor temperature warning alert threshold in degrees Celsius (default {@code 80.0 C}). */
   public final double motorTempWarnC;
 
+  /**
+   * Main circuit breaker continuous rating used by {@code EnergyBudget} (default {@code 120 A}).
+   */
+  public final double mainBreakerRatingAmps;
+
+  /**
+   * Optional whole-robot total current supplier (e.g. from {@link PowerDistribution}), nullable.
+   */
+  public final DoubleSupplier totalCurrentSupplier;
+
   /** Resolves the chassis profile, CAN bus, four corners, and controllers from {@code b}. */
   private SwerveChassisConfig(Builder b) {
     this.profile = b.profileBuilder.build();
@@ -347,6 +361,8 @@ public final class SwerveChassisConfig {
     this.minDrivetrainBudgetAmps = b.minDrivetrainBudgetAmps;
     this.maxDrivetrainBudgetAmps = b.maxDrivetrainBudgetAmps;
     this.motorTempWarnC = b.motorTempWarnC;
+    this.mainBreakerRatingAmps = b.mainBreakerRatingAmps;
+    this.totalCurrentSupplier = b.totalCurrentSupplier;
   }
 
   /**
@@ -408,6 +424,8 @@ public final class SwerveChassisConfig {
     double maxDrivetrainBudgetAmps = 115.0;
     double motorTempWarnC = 80.0;
     double couplingGearRatio = 0.0;
+    double mainBreakerRatingAmps = BreakerThermalMath.kDefaultRatingAmps;
+    DoubleSupplier totalCurrentSupplier;
 
     /**
      * Sets the drivetrain CAN bus by name (e.g. {@code "OverCANivore"} or {@code "rio"}). Use this
@@ -845,6 +863,48 @@ public final class SwerveChassisConfig {
         throw new IllegalArgumentException("couplingGearRatio must be finite");
       }
       this.couplingGearRatio = ratio;
+      return this;
+    }
+
+    /**
+     * Sets the continuous current rating of the main circuit breaker modeled by {@link
+     * com.overture.lib.energy.EnergyBudget}. Defaults to {@code 120.0 A}; use this only if testing
+     * a non-standard breaker rating.
+     *
+     * @param ratingAmps breaker rating in amps (must be positive and finite)
+     * @return this builder for chaining
+     */
+    public Builder mainBreakerRatingAmps(double ratingAmps) {
+      if (!Double.isFinite(ratingAmps) || ratingAmps <= 0.0) {
+        throw new IllegalArgumentException("mainBreakerRatingAmps must be finite and > 0");
+      }
+      this.mainBreakerRatingAmps = ratingAmps;
+      return this;
+    }
+
+    /**
+     * Connects a WPILib {@link PowerDistribution} (PDH or PDP) so {@link
+     * com.overture.lib.energy.EnergyBudget} measures whole-robot total current directly. Use this
+     * in {@code Chassis} setup when your robot constructs a {@code PowerDistribution} object.
+     *
+     * @param powerDistribution robot PDH or PDP instance
+     * @return this builder for chaining
+     */
+    public Builder powerDistribution(PowerDistribution powerDistribution) {
+      this.totalCurrentSupplier = new PowerDistributionCurrentSource(powerDistribution);
+      return this;
+    }
+
+    /**
+     * Connects a custom whole-robot total current supplier (in amps) to {@link
+     * com.overture.lib.energy.EnergyBudget}. Use this in tests or custom power setups instead of
+     * {@link #powerDistribution(PowerDistribution)}.
+     *
+     * @param supplier supplier returning total robot current draw in amps (or {@code NaN})
+     * @return this builder for chaining
+     */
+    public Builder totalCurrentSupplier(DoubleSupplier supplier) {
+      this.totalCurrentSupplier = Objects.requireNonNull(supplier, "supplier");
       return this;
     }
 

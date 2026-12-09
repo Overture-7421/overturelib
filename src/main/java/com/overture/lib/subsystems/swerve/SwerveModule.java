@@ -268,6 +268,11 @@ final class SwerveModule {
     io.setNeutralCoast(coast);
   }
 
+  /** Dynamically applies a new hardware supply-current limit to this module's drive motor. */
+  void setDriveSupplyCurrentLimit(double amps) {
+    io.setDriveSupplyCurrentLimit(amps);
+  }
+
   /** Updates Driver Station disconnection alerts for this module's motors and encoder. */
   void updateConnectionAlerts() {
     io.updateConnectionAlerts();

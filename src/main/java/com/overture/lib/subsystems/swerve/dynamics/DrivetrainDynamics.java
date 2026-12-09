@@ -87,6 +87,7 @@ public final class DrivetrainDynamics {
   private SwerveSetpoint currentSetpoint;
   private double filteredAccelX = 0.0;
   private double filteredAccelY = 0.0;
+  private double externalCurrentCeilingA = Double.POSITIVE_INFINITY;
 
   /**
    * Constructs a {@code DrivetrainDynamics} pipeline. Created internally by {@code SwerveChassis};
@@ -248,8 +249,7 @@ public final class DrivetrainDynamics {
     double mu = gripEstimator.getEstimatedMu();
     double[] gripScale = gripEstimator.getWheelGripScale();
     double effectiveBudgetA =
-        stallGuard.applyBudgetCap(
-            batteryBudget.getCurrentBudgetA(), desiredSpeeds, measuredSpeeds, dtSeconds);
+        stallGuard.applyBudgetCap(getCurrentBudgetA(), desiredSpeeds, measuredSpeeds, dtSeconds);
     return stepNormalMotion(
         desiredSpeeds,
         measuredSpeeds,
@@ -292,7 +292,7 @@ public final class DrivetrainDynamics {
         commands,
         mu,
         batteryBudget.getEstimatedResistanceOhm(),
-        batteryBudget.getCurrentBudgetA(),
+        getCurrentBudgetA(),
         colliding,
         currentSetpoint.estimatedDrivetrainSupplyCurrentA);
   }
@@ -387,8 +387,36 @@ public final class DrivetrainDynamics {
    *
    * @return allowed drivetrain supply current in amps
    */
-  public double getCurrentBudgetA() {
+  /**
+   * Applies an external upper ceiling on the total drivetrain supply-current budget (such as from
+   * {@link com.overture.lib.energy.EnergyBudget} thermal breaker protection). Pass {@link
+   * Double#POSITIVE_INFINITY} to leave only {@link BatteryBudget} active.
+   *
+   * @param ceilingAmps upper ceiling on total drivetrain supply current, in amps
+   */
+  public void setExternalCurrentBudgetCeilingAmps(double ceilingAmps) {
+    this.externalCurrentCeilingA =
+        Double.isFinite(ceilingAmps) && ceilingAmps > 0.0 ? ceilingAmps : Double.POSITIVE_INFINITY;
+  }
+
+  /**
+   * Returns the latest battery-sag drivetrain supply-current budget (without external thermal
+   * clamping), in amps. Used by {@code EnergyBudget} as its fast sag input.
+   *
+   * @return battery-sag drivetrain supply-current budget, in amps
+   */
+  public double getBatterySagBudgetA() {
     return batteryBudget.getCurrentBudgetA();
+  }
+
+  /**
+   * Returns the latest effective total drivetrain supply-current budget in amps after combining
+   * battery sag and any external thermal breaker ceiling.
+   *
+   * @return active drivetrain supply-current budget in amps
+   */
+  public double getCurrentBudgetA() {
+    return Math.min(batteryBudget.getCurrentBudgetA(), externalCurrentCeilingA);
   }
 
   /**

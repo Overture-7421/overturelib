@@ -85,6 +85,9 @@ interface SwerveModuleIO {
    */
   default void setNeutralCoast(boolean coast) {}
 
+  /** Dynamically updates this module's drive motor hardware supply-current limit, in amps. */
+  default void setDriveSupplyCurrentLimit(double amps) {}
+
   /** Updates driver-station disconnection alerts for this module's devices. */
   void updateConnectionAlerts();
 }

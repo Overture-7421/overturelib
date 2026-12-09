@@ -6,6 +6,7 @@ package com.overture.lib.subsystems.swerve;
 
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.configs.CurrentLimitsConfigs;
 import com.ctre.phoenix6.configs.MotorOutputConfigs;
 import com.ctre.phoenix6.controls.PositionVoltage;
 import com.ctre.phoenix6.controls.VelocityTorqueCurrentFOC;
@@ -51,11 +52,15 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   private final VoltageOut turnVoltageOut = new VoltageOut(0);
   private final MotorOutputConfigs driveMotorOutput;
   private final MotorOutputConfigs turnMotorOutput;
+  private final CurrentLimitsConfigs driveCurrentLimits;
+  private final double nominalDriveSupplyLowerLimitA;
 
   /** Instantiates drive/turn TalonFX motors, fused CANcoder, and 200/100 Hz status signals. */
   PhoenixSwerveModuleIO(ResolvedModuleConfig config) {
     this.driveMotorOutput = copyMotorOutput(config.driveMotorConfigInternal().MotorOutput);
     this.turnMotorOutput = copyMotorOutput(config.turnMotorConfigInternal().MotorOutput);
+    this.driveCurrentLimits = copyCurrentLimits(config.driveMotorConfigInternal().CurrentLimits);
+    this.nominalDriveSupplyLowerLimitA = this.driveCurrentLimits.SupplyCurrentLowerLimit;
     this.driveMotor =
         new OverTalonFX(config.driveMotorConfigInternal(), config.driveMotorId(), config.canBus());
     this.turnMotor =
@@ -221,6 +226,33 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     NeutralModeValue mode = coast ? NeutralModeValue.Coast : NeutralModeValue.Brake;
     driveMotor.getConfigurator().apply(driveMotorOutput.withNeutralMode(mode), 0.05);
     turnMotor.getConfigurator().apply(turnMotorOutput.withNeutralMode(mode), 0.05);
+  }
+
+  @Override
+  public void setDriveSupplyCurrentLimit(double amps) {
+    if (!Double.isFinite(amps) || amps <= 0.0) {
+      return;
+    }
+    double lower = Math.min(nominalDriveSupplyLowerLimitA, amps);
+    driveMotor
+        .getConfigurator()
+        .apply(
+            driveCurrentLimits
+                .withSupplyCurrentLimitEnable(true)
+                .withSupplyCurrentLimit(amps)
+                .withSupplyCurrentLowerLimit(lower),
+            0.05);
+  }
+
+  /** Copies {@link CurrentLimitsConfigs} so dynamic supply throttling preserves stator limits. */
+  private static CurrentLimitsConfigs copyCurrentLimits(CurrentLimitsConfigs src) {
+    return new CurrentLimitsConfigs()
+        .withStatorCurrentLimit(src.StatorCurrentLimit)
+        .withStatorCurrentLimitEnable(src.StatorCurrentLimitEnable)
+        .withSupplyCurrentLimit(src.SupplyCurrentLimit)
+        .withSupplyCurrentLimitEnable(src.SupplyCurrentLimitEnable)
+        .withSupplyCurrentLowerLimit(src.SupplyCurrentLowerLimit)
+        .withSupplyCurrentLowerTime(src.SupplyCurrentLowerTime);
   }
 
   /** Copies a {@link MotorOutputConfigs} snapshot so neutral-mode updates preserve inversion. */

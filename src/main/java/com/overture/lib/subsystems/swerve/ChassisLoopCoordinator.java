@@ -4,6 +4,7 @@
 
 package com.overture.lib.subsystems.swerve;
 
+import com.overture.lib.energy.EnergyBudget;
 import com.overture.lib.math.ChassisAccels;
 import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.math.VisionMeasurement;
@@ -43,9 +44,12 @@ final class ChassisLoopCoordinator {
   final SwerveDriveKinematics kinematics;
   final SlipAwarePoseEstimator odometry;
   final DrivetrainDynamics dynamics;
+  final EnergyBudget energyBudget;
   final ChassisTelemetry telemetry;
   final LoopTimer loopTimer;
   final CoastPolicy coastPolicy = new CoastPolicy();
+  private final double minDrivetrainBudgetAmps;
+  private final double maxDrivetrainBudgetAmps;
   private boolean appliedNeutralCoast = false;
 
   private final SwerveModuleVelocity[] lastCommandedStates = {
@@ -108,6 +112,16 @@ final class ChassisLoopCoordinator {
             new Pose2d(),
             config.estimatorConfig);
     this.dynamics = createDynamics(config);
+    this.minDrivetrainBudgetAmps = config.minDrivetrainBudgetAmps;
+    this.maxDrivetrainBudgetAmps = config.maxDrivetrainBudgetAmps;
+    this.energyBudget = new EnergyBudget(config.mainBreakerRatingAmps, config.totalCurrentSupplier);
+    double nominalPerMotorSupplyA = profile.supplyCurrentLimitAmps();
+    this.energyBudget.registerConsumer(
+        "Drivetrain",
+        EnergyBudget.kPriorityDrivetrain,
+        Math.max(40.0, config.minDrivetrainBudgetAmps),
+        Math.max(config.maxDrivetrainBudgetAmps, 4.0 * nominalPerMotorSupplyA),
+        totalAmps -> io.setDriveSupplyCurrentLimit(Math.max(15.0, totalAmps / 4.0)));
     if (Preferences.containsKey(kPersistedGripKey)) {
       dynamics.setEstimatedMu(Preferences.getDouble(kPersistedGripKey, profile.defaultCoF()));
     }
@@ -221,6 +235,7 @@ final class ChassisLoopCoordinator {
   /** Releases internal telemetry alerts, loop timer, and hardware sampler resources. */
   void close() {
     io.close();
+    energyBudget.close();
     telemetry.close();
     loopTimer.close();
   }
@@ -273,7 +288,25 @@ final class ChassisLoopCoordinator {
         imuAccel,
         dt,
         now);
+    updateEnergyBudget(dt, now);
     return new ChassisState(latestPose, currentSpeeds, currentAccels, dt, now);
+  }
+
+  /** Updates {@link EnergyBudget} thermal breaker model and feeds its ceiling into dynamics. */
+  private void updateEnergyBudget(double dt, double now) {
+    double driveSupplyA = 0.0;
+    for (int i = 0; i < 4; i++) {
+      driveSupplyA += Math.max(0.0, ioInputs.driveSupplyCurrentsA[i]);
+    }
+    double combinedBudgetA =
+        energyBudget.update(
+            dynamics.getBatterySagBudgetA(),
+            driveSupplyA,
+            minDrivetrainBudgetAmps,
+            maxDrivetrainBudgetAmps,
+            dt,
+            now);
+    dynamics.setExternalCurrentBudgetCeilingAmps(combinedBudgetA);
   }
 
   /** Feeds all drained high-rate samples and the loop-time sample into the pose estimator. */
