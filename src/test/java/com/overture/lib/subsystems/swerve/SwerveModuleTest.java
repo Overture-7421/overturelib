@@ -215,4 +215,105 @@ class SwerveModuleTest {
     assertEquals(0.0, state.speedMetersPerSecond, 1e-9);
     assertEquals(180.0, pos.angle.getDegrees(), 1e-9);
   }
+
+  @Test
+  void couplingGearRatioCompensatesClosedLoopDriveCommandsInBothControlModes() {
+    double driveGear = 7.03;
+    double coupleRatio = 4.5;
+    double turnRps = 2.0;
+    double coupleOffsetRps = turnRps * coupleRatio / driveGear;
+    double targetSpeedMps = 2.5;
+    double targetWheelRps = targetSpeedMps / kWheelCircumferenceM;
+
+    for (DriveControlMode mode :
+        new DriveControlMode[] {
+          DriveControlMode.PREFER_TORQUE_CURRENT_FOC, DriveControlMode.VELOCITY_VOLTAGE
+        }) {
+      SwerveChassisConfig cfg =
+          SwerveChassisConfig.builder()
+              .pigeonId(13)
+              .moduleGeometryMeters(0.56, 0.55)
+              .drivetrain(DCMotor.getKrakenX60Foc(1), driveGear, 26.09, kWheelDiameterM)
+              .couplingGearRatio(coupleRatio)
+              .driveControlMode(mode)
+              .modules(
+                  new ModuleWiring("FL", 1, 2, 3, 0.0),
+                  new ModuleWiring("FR", 4, 5, 6, 0.0),
+                  new ModuleWiring("BL", 7, 8, 9, 0.0),
+                  new ModuleWiring("BR", 10, 11, 12, 0.0))
+              .build();
+      FakeModuleIO io = new FakeModuleIO();
+      io.turnVelocityRps = turnRps;
+      io.driveVelocityRps = targetWheelRps + coupleOffsetRps;
+      SwerveModule module = new SwerveModule(cfg.frontLeft, io);
+
+      module.setCommand(
+          new WheelTarget(
+              new SwerveModuleState(targetSpeedMps, Rotation2d.kZero), 0.0, 0.0, 10.0, 1.0),
+          false);
+
+      if (mode == DriveControlMode.PREFER_TORQUE_CURRENT_FOC) {
+        DriveCommand.VelocityTorqueCurrent drive =
+            (DriveCommand.VelocityTorqueCurrent) io.lastCommand.drive();
+        assertEquals(targetWheelRps + coupleOffsetRps, drive.wheelRps(), kEps);
+        assertEquals(10.0, drive.feedForwardAmps(), kEps);
+      } else {
+        DriveCommand.VelocityVoltage drive = (DriveCommand.VelocityVoltage) io.lastCommand.drive();
+        assertEquals(targetWheelRps + coupleOffsetRps, drive.wheelRps(), kEps);
+        assertEquals(1.0, drive.feedForwardVolts(), kEps);
+      }
+
+      // Exact inverse check against sensor uncoupling math.
+      assertEquals(
+          targetWheelRps,
+          DriveSteerCouplingMath.uncoupledWheelRps(
+              DriveSteerCouplingMath.coupledWheelRps(
+                  targetWheelRps, turnRps, coupleRatio, driveGear),
+              turnRps,
+              coupleRatio,
+              driveGear),
+          1e-12);
+    }
+  }
+
+  @Test
+  void couplingGearRatioOverridesStandstillIdleBrakeWhileSteeringAndUsesHighRateTurnVelocity() {
+    double driveGear = 7.03;
+    double coupleRatio = 4.5;
+    SwerveChassisConfig cfg =
+        SwerveChassisConfig.builder()
+            .pigeonId(13)
+            .moduleGeometryMeters(0.56, 0.55)
+            .drivetrain(DCMotor.getKrakenX60Foc(1), driveGear, 26.09, kWheelDiameterM)
+            .couplingGearRatio(coupleRatio)
+            .modules(
+                new ModuleWiring("FL", 1, 2, 3, 0.0),
+                new ModuleWiring("FR", 4, 5, 6, 0.0),
+                new ModuleWiring("BL", 7, 8, 9, 0.0),
+                new ModuleWiring("BR", 10, 11, 12, 0.0))
+            .build();
+    FakeModuleIO io = new FakeModuleIO();
+    SwerveModule module = new SwerveModule(cfg.frontLeft, io);
+
+    // At standstill with zero azimuth rate, passive 0 V IdleBrake stays active.
+    WheelTarget lockXTarget =
+        new WheelTarget(
+            new SwerveModuleState(0.0, Rotation2d.fromDegrees(45.0)), 0.0, 0.0, 0.0, 0.0);
+    module.setCommand(lockXTarget, true);
+    assertTrue(io.lastCommand.drive() instanceof DriveCommand.IdleBrake);
+
+    // Once the high-rate sampler reports rapid azimuth slewing, drive tracks coupled rotor speed
+    // instead of shorting at 0 V brake (which would shimmy the wheel and fight steering).
+    module.updateMeasuredTurnVelocityRps(-2.5);
+    module.setCommand(lockXTarget, true);
+    DriveCommand.VelocityTorqueCurrent slewingDrive =
+        (DriveCommand.VelocityTorqueCurrent) io.lastCommand.drive();
+    assertEquals(-2.5 * coupleRatio / driveGear, slewingDrive.wheelRps(), kEps);
+    assertEquals(0.0, slewingDrive.feedForwardAmps(), kEps);
+
+    // Once steering settles back near zero, IdleBrake re-engages cleanly.
+    module.updateMeasuredTurnVelocityRps(0.01);
+    module.setCommand(lockXTarget, true);
+    assertTrue(io.lastCommand.drive() instanceof DriveCommand.IdleBrake);
+  }
 }

@@ -140,6 +140,7 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
       SwerveModuleState[] states = new SwerveModuleState[4];
       for (int i = 0; i < 4; i++) {
         moduleIOs[i].readOdometryRotations(samplerRotScratch);
+        modules[i].updateMeasuredTurnVelocityRps(samplerRotScratch[3]);
         positions[i] = modules[i].uncoupledPositionFromRaw(samplerRotScratch);
         states[i] = modules[i].uncoupledStateFromRaw(samplerRotScratch);
         latencyScratch[i] = moduleIOs[i].getOdometryLatencySeconds();
