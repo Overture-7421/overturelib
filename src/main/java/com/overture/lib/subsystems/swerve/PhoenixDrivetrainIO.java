@@ -5,12 +5,11 @@
 package com.overture.lib.subsystems.swerve;
 
 import com.ctre.phoenix6.BaseStatusSignal;
+import com.overture.lib.energy.EnergyBudget;
 import com.overture.lib.sensors.OverPigeon;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import java.util.Arrays;
 import java.util.List;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.geometry.Rotation2d;
@@ -32,12 +31,6 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
   private final BaseStatusSignal[][] odometryGroups;
   private final OdometryQueue odometryQueue = new OdometryQueue();
   private final OdometrySampler odometrySampler;
-  private final ExecutorService asyncConfigExecutor =
-      Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "OvertureSwerveAsyncConfig");
-        t.setDaemon(true);
-        return t;
-      });
   private final Object signalLock = new Object();
   private final double[] samplerRotScratch = new double[4];
   private final double[] latencyScratch = new double[4];
@@ -197,30 +190,25 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
 
   @Override
   public void setNeutralCoast(boolean coast) {
-    if (!asyncConfigExecutor.isShutdown()) {
-      asyncConfigExecutor.execute(() -> {
-        for (SwerveModule m : modules) {
-          m.setNeutralCoast(coast);
-        }
-      });
-    }
+    EnergyBudget.executeConfigAsync(() -> {
+      for (SwerveModule m : modules) {
+        m.setNeutralCoast(coast);
+      }
+    });
   }
 
   @Override
   public void setDriveSupplyCurrentLimit(double perMotorAmps) {
-    if (!asyncConfigExecutor.isShutdown()) {
-      asyncConfigExecutor.execute(() -> {
-        for (SwerveModule m : modules) {
-          m.setDriveSupplyCurrentLimit(perMotorAmps);
-        }
-      });
-    }
+    EnergyBudget.executeConfigAsync(() -> {
+      for (SwerveModule m : modules) {
+        m.setDriveSupplyCurrentLimit(perMotorAmps);
+      }
+    });
   }
 
   @Override
   public void close() {
     odometrySampler.close();
-    asyncConfigExecutor.shutdownNow();
   }
 
   @Override
