@@ -4,6 +4,9 @@
 
 package com.overture.lib.math;
 
+import com.overture.lib.math.PoseEstimatorParam.BoolParam;
+import com.overture.lib.math.PoseEstimatorParam.DoubleParam;
+import com.overture.lib.math.PoseEstimatorParam.IntParam;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.util.MathUtil;
 
@@ -116,13 +119,12 @@ final class VisionFusion {
             pkt.robotToCamera().getRotation().getRadians(),
             scratchUnitRay);
     double rawDist = pkt.avgTagDistanceMeters() > 0.0 ? pkt.avgTagDistanceMeters() : geometricDist;
-    if (pkt.tagCount() == 1
-        && cfg.maxSingleTagDistanceMeters > 0.0
-        && rawDist > cfg.maxSingleTagDistanceMeters) {
+    double maxSingleDist = cfg.get(DoubleParam.MAX_SINGLE_TAG_DISTANCE_M);
+    if (pkt.tagCount() == 1 && maxSingleDist > 0.0 && rawDist > maxSingleDist) {
       return -1.0;
     }
 
-    double dist = Math.max(cfg.visionMinDistanceMeters, rawDist);
+    double dist = Math.max(cfg.get(DoubleParam.VISION_MIN_DISTANCE_M), rawDist);
     boolean hasClean3dHeading = pkt.headingTrusted() && pkt.tagCount() >= 2;
     double ucx = -scratchUnitRay[1];
     double ucy = scratchUnitRay[0];
@@ -144,6 +146,7 @@ final class VisionFusion {
       boolean hasClean3dHeading,
       SlipAwarePoseEstimator.Config cfg) {
     computeSigmas(snap, pkt, dist, hasClean3dHeading, cfg);
+    boolean applyOffsets = cfg.get(BoolParam.APPLY_CAMERA_OFFSETS);
     PoseFilterMath.buildVisionMeasurementCovariance(
         scratchUnitRay[0],
         scratchUnitRay[1],
@@ -157,10 +160,10 @@ final class VisionFusion {
         scratchHb[4],
         scratchHb[5],
         slot.P,
-        cfg.applyCameraOffsets,
+        applyOffsets,
         measR);
 
-    double applyScale = cfg.applyCameraOffsets ? 1.0 : 0.0;
+    double applyScale = applyOffsets ? 1.0 : 0.0;
     double shiftX =
         applyScale * (scratchHb[0] * slot.bx + scratchHb[1] * slot.by + scratchHb[2] * slot.byaw);
     double shiftY =
@@ -186,16 +189,16 @@ final class VisionFusion {
         dist,
         pkt.tagCount(),
         pkt.ambiguity(),
-        cfg.visionTrustScale * pkt.trustScale(),
+        cfg.get(DoubleParam.VISION_TRUST_SCALE) * pkt.trustScale(),
         snap.omegaRadPerSec,
         pkt.yawLatencySeconds(),
         hasClean3dHeading,
-        cfg.visionRangeNoiseBaseMeters,
-        cfg.visionRangeNoisePerMeterSquared,
-        cfg.visionCrossNoiseBaseMeters,
-        cfg.visionCrossNoisePerMeterSquared,
-        cfg.visionHeadingNoiseBaseRadians,
-        cfg.visionHeadingNoisePerMeterSquared,
+        cfg.get(DoubleParam.VISION_RANGE_NOISE_BASE_M),
+        cfg.get(DoubleParam.VISION_RANGE_NOISE_PER_M2),
+        cfg.get(DoubleParam.VISION_CROSS_NOISE_BASE_M),
+        cfg.get(DoubleParam.VISION_CROSS_NOISE_PER_M2),
+        cfg.get(DoubleParam.VISION_HEADING_NOISE_BASE_RAD),
+        cfg.get(DoubleParam.VISION_HEADING_NOISE_PER_M2),
         scratchSigmas);
   }
 
@@ -213,16 +216,16 @@ final class VisionFusion {
         VisionGateMath.computePositionGateMeters(
             snap.P[0],
             snap.P[4],
-            cfg.positionGateMinMeters,
-            cfg.positionGateSigmas,
-            cfg.positionGateMarginMeters);
+            cfg.get(DoubleParam.POSITION_GATE_MIN_M),
+            cfg.get(DoubleParam.POSITION_GATE_SIGMAS),
+            cfg.get(DoubleParam.POSITION_GATE_MARGIN_M));
     if (posErrNorm <= posGate) {
       consecutiveGateRejects = 0;
       return true;
     }
     consecutiveGateRejects++;
-    if (consecutiveGateRejects >= cfg.recoveryConsecutiveRejects
-        && pkt.ambiguity() < cfg.recoveryMaxAmbiguity) {
+    if (consecutiveGateRejects >= cfg.get(IntParam.RECOVERY_CONSECUTIVE_REJECTS)
+        && pkt.ambiguity() < cfg.get(DoubleParam.RECOVERY_MAX_AMBIGUITY)) {
       double inflate = posErrNorm * posErrNorm;
       snap.P[0] += inflate;
       snap.P[4] += inflate;
@@ -241,13 +244,14 @@ final class VisionFusion {
     double mahaSq =
         PoseFilterMath.computeMahalanobisSquared(
             snap.P, measR, scratchInnov[0], scratchInnov[1], scratchInnov[2], measS, measSInv);
-    if (!Double.isFinite(mahaSq) || mahaSq > cfg.maxMahalanobisSquared) {
+    if (!Double.isFinite(mahaSq) || mahaSq > cfg.get(DoubleParam.MAX_MAHALANOBIS_SQ)) {
       return Double.NaN;
     }
-    if (mahaSq > cfg.softMahalanobisSquared) {
+    double softMahaSq = cfg.get(DoubleParam.SOFT_MAHALANOBIS_SQ);
+    if (mahaSq > softMahaSq) {
       double scale =
           VisionGateMath.computeSoftInflationScale(
-              mahaSq, cfg.softMahalanobisSquared, cfg.softMahalanobisInflation);
+              mahaSq, softMahaSq, cfg.get(DoubleParam.SOFT_MAHALANOBIS_INFLATION));
       Mat3.scale(measR, scale, measREff);
       Mat3.add(snap.P, measREff, measS);
       if (!Mat3.invert(measS, measSInv)) {

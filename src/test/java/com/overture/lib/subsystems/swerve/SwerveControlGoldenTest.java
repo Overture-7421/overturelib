@@ -8,10 +8,10 @@ import static com.overture.lib.testing.GoldenAssertions.assertMatchesGolden;
 import static com.overture.lib.testing.GoldenAssertions.fmt;
 
 import com.overture.lib.math.ChassisAccels;
+import com.overture.lib.subsystems.swerve.DrivetrainCommand.WheelTarget;
 import com.overture.lib.subsystems.swerve.SwerveDodge.DodgeStep;
 import com.overture.lib.subsystems.swerve.SwerveModule.ConditionedCommand;
 import com.overture.lib.subsystems.swerve.dynamics.ChassisProfile;
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.Test;
@@ -170,8 +170,8 @@ class SwerveControlGoldenTest {
       {"exact_180_flip", 3.5, 180.0, 0.0, 2.0, 50.0, 2.5, -1.0, 0.0, false},
     };
     for (Object[] mc : modCases) {
-      ModuleCommand cmd =
-          new ModuleCommand(
+      WheelTarget cmd =
+          new WheelTarget(
               new SwerveModuleVelocity((double) mc[1], Rotation2d.fromDegrees((double) mc[2])),
               (double) mc[3],
               (double) mc[4],

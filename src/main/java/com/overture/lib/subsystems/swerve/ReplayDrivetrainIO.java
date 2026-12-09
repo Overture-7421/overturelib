@@ -5,7 +5,6 @@
 package com.overture.lib.subsystems.swerve;
 
 import com.overture.lib.math.VisionMeasurement;
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -53,15 +52,6 @@ final class ReplayDrivetrainIO implements DrivetrainIO {
     out.linearAccelRobot = new Translation2d(currentFrame.accelXMps2(), currentFrame.accelYMps2());
     out.batteryVoltageV = currentFrame.batteryVoltageV();
   }
-
-  @Override
-  public void setModuleCommands(ModuleCommand[] commands, boolean forceAngleAndBrake) {}
-
-  @Override
-  public void setVoltageDriveStraight(double volts) {}
-
-  @Override
-  public void updateConnectionAlerts() {}
 
   /**
    * Replays {@code frames} deterministically through a fresh {@link SwerveChassis} instance,

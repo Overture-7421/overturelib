@@ -81,8 +81,10 @@ class SlipAwarePoseEstimatorTunablesTest {
     assertTrue(backend.getBoolean(kRoot + "/CameraOffsets/Apply"));
     assertNotNull(backend.getTunable(kRoot + "/CameraOffsets/Reset"));
 
-    // Spot-check Advanced entries across all 6 groups
+    // Spot-check Advanced entries across all 6 groups (including newly exposed slip thresholds)
     assertEquals(0.0004, backend.getDouble(kRoot + "/Advanced/Odometry/HeadingNoise"), 1e-12);
+    assertEquals(0.45, backend.getDouble(kRoot + "/Advanced/Slip/KinematicThreshold"), 1e-12);
+    assertEquals(0.75, backend.getDouble(kRoot + "/Advanced/Slip/GyroOmegaThreshold"), 1e-12);
     assertEquals(0.72, backend.getDouble(kRoot + "/Advanced/Slip/FilterSmoothing"), 1e-12);
     assertEquals(3.0, backend.getDouble(kRoot + "/Advanced/ImuBlend/Threshold"), 1e-12);
     assertEquals(0.025, backend.getDouble(kRoot + "/Advanced/Vision/RangeNoiseBase"), 1e-12);
@@ -111,20 +113,25 @@ class SlipAwarePoseEstimatorTunablesTest {
     TunableRegistry.update();
 
     SlipAwarePoseEstimator.Config snap = est.getConfigSnapshot();
-    assertEquals(4.5, snap.slipReactionThresholdMetersPerSecondSquared, 1e-12);
-    assertTrue(snap.imuVelocityBlendEnabled);
-    assertEquals(2.5, snap.visionTrustScale, 1e-12);
+    assertEquals(4.5, snap.slip().reactionThresholdMps2(), 1e-12);
+    assertTrue(snap.imuBlend().enabled());
+    assertEquals(2.5, snap.vision().trustScale(), 1e-12);
 
-    // Out-of-bounds values clamp cleanly instead of throwing
+    // Out-of-bounds values clamp cleanly (including unified 15.0 max on Slip/ReactionThreshold and
+    // cross-field TiltMaxDeg >= TiltStartDeg + 1.0 invariant)
     backend.setDouble(kRoot + "/Slip/ReactionThreshold", 999.0);
     backend.setDouble(kRoot + "/Vision/TrustScale", -5.0);
     backend.setInt(kRoot + "/Advanced/Gates/RecoveryRejects", 0);
+    backend.setDouble(kRoot + "/Advanced/Odometry/TiltStartDeg", 18.0);
+    backend.setDouble(kRoot + "/Advanced/Odometry/TiltMaxDeg", 10.0);
     TunableRegistry.update();
 
     snap = est.getConfigSnapshot();
-    assertEquals(10.0, snap.slipReactionThresholdMetersPerSecondSquared, 1e-12);
-    assertEquals(0.1, snap.visionTrustScale, 1e-12);
-    assertEquals(1, snap.recoveryConsecutiveRejects);
+    assertEquals(15.0, snap.slip().reactionThresholdMps2(), 1e-12);
+    assertEquals(0.1, snap.vision().trustScale(), 1e-12);
+    assertEquals(1, snap.gates().recoveryConsecutiveRejects());
+    assertEquals(18.0, snap.tilt().deweightStartDegrees(), 1e-12);
+    assertEquals(19.0, snap.tilt().deweightMaxDegrees(), 1e-12);
 
     // NaN / Infinity are ignored without corrupting the current value
     backend.setDouble(kRoot + "/Vision/TrustScale", Double.NaN);
@@ -132,8 +139,8 @@ class SlipAwarePoseEstimatorTunablesTest {
     TunableRegistry.update();
 
     snap = est.getConfigSnapshot();
-    assertEquals(0.1, snap.visionTrustScale, 1e-12);
-    assertEquals(10.0, snap.slipReactionThresholdMetersPerSecondSquared, 1e-12);
+    assertEquals(0.1, snap.vision().trustScale(), 1e-12);
+    assertEquals(15.0, snap.slip().reactionThresholdMps2(), 1e-12);
 
     // Restore nominal vision trust before testing camera offset learning, freeze, and reset.
     backend.setDouble(kRoot + "/Vision/TrustScale", 1.0);

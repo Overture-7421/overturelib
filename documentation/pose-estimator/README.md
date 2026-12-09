@@ -87,12 +87,21 @@ along with how to read its logs and tune it on a real robot.
 `/Tunables/Vision/<cameraName>/`.
 
 - **No persistence across reboots:** Every boot starts from the `Config` in robot code. Copy
-  any tuned numbers you want to keep into your `SlipAwarePoseEstimator.Config` or
-  `CameraConfig`.
-- **Safe setters:** Values are clamped to safe ranges and `NaN` / infinity is ignored.
+  any tuned numbers you want to keep into `SlipAwarePoseEstimator.Config.builder()` or
+  `CameraConfig`:
+
+  ```java
+  SlipAwarePoseEstimator.Config estConfig =
+      SlipAwarePoseEstimator.Config.builder()
+          .slip(s -> s.reactionThresholdMps2(6.0))
+          .vision(v -> v.trustScale(1.2))
+          .build();
+  ```
+- **Safe setters:** Values are clamped to safe ranges (and cross-field invariants like
+  `TiltMaxDeg >= TiltStartDeg + 1.0` are enforced live) and `NaN` / infinity is ignored.
   **Leave `/Tunables` untouched during an official match.**
-- **Layout:** The 12 everyday **Core** knobs sit directly under `<Group>/<Name>`; the 29
-  deeper filter parameters sit under `Advanced/<Group>/<Name>`.
+- **Layout:** The 12 everyday **Core** knobs sit directly under `<Group>/<Name>`; deeper filter
+  parameters sit under `Advanced/<Group>/<Name>`.
 
 ### Estimator knobs (`/Tunables/Swerve/Chassis/PoseEstimator/...`)
 
@@ -102,11 +111,17 @@ along with how to read its logs and tune it on a real robot.
 | `Odometry/DistanceNoise` *(Core)* | fraction | `0.022` | `0 - 0.2` | Extra wheel position uncertainty per meter driven |
 | `Advanced/Odometry/HeadingNoise` | `rad` / loop | `0.0004` | `0 - 0.02` | Baseline gyro drift per loop |
 | `Advanced/Odometry/TurnNoise` | fraction | `0.004` | `0 - 0.1` | Extra gyro uncertainty per radian turned |
-| `Slip/ReactionThreshold` *(Core)* | `m/s^2` | `2.8` | `0.5 - 10` | IMU-vs-wheel disagreement where slip reaction turns on. Raise if field bumps trigger `Slipping` falsely |
+| `Advanced/Odometry/TiltStartDeg` | `deg` | `4.0` | `0.5 - 20` | Combined pitch/roll where planar odometry de-weighting starts |
+| `Advanced/Odometry/TiltMaxDeg` | `deg` | `25.0` | `start+1 - 60` | Combined tilt where planar translation zeros out |
+| `Advanced/Odometry/TiltNoiseMultiplier` | multiplier | `4.0` | `1 - 20` | Max 1-sigma odometry noise multiplier at full tilt |
+| `Advanced/Odometry/DisabledNoiseMultiplier` | multiplier | `5.0` | `1 - 25` | 1-sigma odometry noise multiplier while disabled |
+| `Slip/ReactionThreshold` *(Core)* | `m/s^2` | `5.5` | `0.5 - 15` | IMU-vs-wheel disagreement where slip reaction turns on. Raise if field bumps trigger `Slipping` falsely |
 | `Slip/AlongSlipGain` *(Core)* | multiplier | `1.4` | `0 - 5` | How strongly uncertainty stretches along the slip direction |
-| `Advanced/Slip/FilterSmoothing` | `0 - 0.95` | `0.65` | `0 - 0.95` | Low-pass smoothing on accelerometer-vs-wheel disagreement |
-| `Advanced/Slip/IsotropicNoise` | `m / (m/s^2)` | `0.022` | `0 - 0.2` | All-direction position uncertainty added during slip |
-| `Advanced/Slip/HeadingNoise` | `rad / (m/s^2)` | `0.003` | `0 - 0.05` | Extra heading uncertainty added during hard hits |
+| `Advanced/Slip/KinematicThreshold` | `m/s` | `0.45` | `0.05 - 5` | 4-wheel rigid-body mismatch threshold for encoder-only wheelspin |
+| `Advanced/Slip/GyroOmegaThreshold` | `rad/s` | `0.75` | `0.1 - 10` | Wheel-vs-gyro angular velocity mismatch threshold |
+| `Advanced/Slip/FilterSmoothing` | `0 - 0.95` | `0.72` | `0 - 0.95` | Low-pass smoothing on accelerometer-vs-wheel disagreement |
+| `Advanced/Slip/IsotropicNoise` | `m / (m/s^2)` | `0.012` | `0 - 0.2` | All-direction position uncertainty added during slip |
+| `Advanced/Slip/HeadingNoise` | `rad / (m/s^2)` | `0.0015` | `0 - 0.05` | Extra heading uncertainty added during hard hits |
 | `ImuBlend/Enabled` *(Core)* | boolean | `false` | - | Blends integrated accelerometer velocity into odometry during slip. Keep `false` on bumpy fields unless tested |
 | `Advanced/ImuBlend/Threshold` | `m/s^2` | `3.0` | `0.5 - 10` | Disagreement threshold where IMU velocity blend starts |
 | `Advanced/ImuBlend/WheelTrustFalloff` | multiplier | `0.85` | `0 - 5` | How quickly wheel velocity weight drops above threshold |

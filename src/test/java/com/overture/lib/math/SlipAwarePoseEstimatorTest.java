@@ -258,8 +258,8 @@ class SlipAwarePoseEstimatorTest {
             1.0);
 
     // Disable online bias learning so in-order and replayed fusion use identical zero offsets.
-    SlipAwarePoseEstimator.Config cfg = new SlipAwarePoseEstimator.Config();
-    cfg.learnCameraOffsets = false;
+    SlipAwarePoseEstimator.Config cfg =
+        SlipAwarePoseEstimator.Config.builder().cameraOffsets(c -> c.learn(false)).build();
     outOfOrder = new SlipAwarePoseEstimator(kKinematics, Rotation2d.ZERO, modsA, start, cfg);
     inOrder = new SlipAwarePoseEstimator(kKinematics, Rotation2d.ZERO, modsB, start, cfg);
 
@@ -421,8 +421,8 @@ class SlipAwarePoseEstimatorTest {
   @Test
   void learnsMountingOffsetsIndependentlyAcrossThreePlusCamerasWithClampsAndFreeze() {
     SwerveModulePosition[] mods = zeroPositions();
-    SlipAwarePoseEstimator.Config cfg = new SlipAwarePoseEstimator.Config();
-    cfg.cameraMaxOffsetMeters = 0.09;
+    SlipAwarePoseEstimator.Config cfg =
+        SlipAwarePoseEstimator.Config.builder().cameraOffsets(c -> c.maxOffsetMeters(0.09)).build();
     SlipAwarePoseEstimator est =
         new SlipAwarePoseEstimator(kKinematics, Rotation2d.ZERO, mods, Pose2d.ZERO, cfg);
 
@@ -547,19 +547,20 @@ class SlipAwarePoseEstimatorTest {
 
   @Test
   void configCopyIsIndependentAndOverPigeonGravityMathCancelsStaticTilt() {
-    SlipAwarePoseEstimator.Config original = new SlipAwarePoseEstimator.Config();
-    original.slipReactionThresholdMetersPerSecondSquared = 4.2;
-    original.imuVelocityBlendEnabled = true;
+    PoseEstimatorConfigBuilder builder =
+        SlipAwarePoseEstimator.Config.builder()
+            .slip(s -> s.reactionThresholdMps2(4.2))
+            .imuBlend(b -> b.enabled(true));
+    SlipAwarePoseEstimator.Config original = builder.build();
 
     SlipAwarePoseEstimator est =
         new SlipAwarePoseEstimator(
             kKinematics, Rotation2d.ZERO, zeroPositions(), Pose2d.ZERO, original);
 
-    original.slipReactionThresholdMetersPerSecondSquared = 1.0;
-    original.imuVelocityBlendEnabled = false;
+    builder.slip(s -> s.reactionThresholdMps2(1.0)).imuBlend(b -> b.enabled(false));
 
-    assertEquals(4.2, est.getConfigSnapshot().slipReactionThresholdMetersPerSecondSquared, 1e-12);
-    assertTrue(est.getConfigSnapshot().imuVelocityBlendEnabled);
+    assertEquals(4.2, est.getConfigSnapshot().slip().reactionThresholdMps2(), 1e-12);
+    assertTrue(est.getConfigSnapshot().imuBlend().enabled());
 
     // Stationary tilted robot: raw accelerometer reads +0.25 g on X, gravity vector also reads
     // +0.25 g -> gravity-compensated linear acceleration is 0 m/s^2.

@@ -8,7 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import com.overture.lib.utils.Logging;
 import com.overture.lib.utils.MockLogSink;
 import org.junit.jupiter.api.AfterEach;
@@ -17,11 +16,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Rotation2d;
-import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.kinematics.ChassisVelocities;
-import org.wpilib.math.kinematics.SwerveModulePosition;
-import org.wpilib.math.kinematics.SwerveModuleVelocity;
 import org.wpilib.math.system.DCMotor;
 import org.wpilib.math.util.Units;
 import org.wpilib.tunable.MockTunableBackend;
@@ -30,40 +26,6 @@ import org.wpilib.tunable.TunableRegistry;
 class MaintainHeadingCommandTest {
   private MockLogSink logSink;
   private MockTunableBackend tunableBackend;
-
-  private static final class SimpleIO implements DrivetrainIO {
-    Rotation2d yaw = Rotation2d.ZERO;
-    double gyroOmega = 0.0;
-    ModuleCommand[] lastCommands;
-
-    @Override
-    public void readInputs(Inputs out) {
-      for (int i = 0; i < 4; i++) {
-        out.modulePositions[i] = new SwerveModulePosition();
-        out.moduleStates[i] = new SwerveModuleVelocity();
-        out.driveStatorCurrentsA[i] = 0.0;
-        out.driveSupplyCurrentsA[i] = 0.0;
-        out.driveVoltagesV[i] = 0.0;
-        out.usesTorqueCurrentControl[i] = true;
-      }
-      out.yaw = yaw;
-      out.gyroOmegaRadPerSec = gyroOmega;
-      out.linearAccelRobot = new Translation2d();
-      out.batteryVoltageV = 12.2;
-      out.odometrySamples.clear();
-    }
-
-    @Override
-    public void setModuleCommands(ModuleCommand[] commands, boolean forceAngleAndBrake) {
-      lastCommands = commands;
-    }
-
-    @Override
-    public void setVoltageDriveStraight(double volts) {}
-
-    @Override
-    public void updateConnectionAlerts() {}
-  }
 
   @BeforeAll
   static void initHal() {
@@ -138,7 +100,7 @@ class MaintainHeadingCommandTest {
                 new ModuleWiring("Back Right", 6, 5, 10, 0.0))
             .build();
 
-    SimpleIO io = new SimpleIO();
+    InMemoryDrivetrainIO io = new InMemoryDrivetrainIO();
     double[] now = {1.0};
     double[] stick = {0.0};
     try (SwerveChassis chassis = new SwerveChassis(cfg, io, () -> now[0], () -> true)) {
@@ -167,14 +129,8 @@ class MaintainHeadingCommandTest {
       cmd.execute();
       chassis.flushOutputs();
       assertTrue(cmd.isHolding());
-      org.wpilib.math.kinematics.SwerveDriveKinematics kin =
-          new org.wpilib.math.kinematics.SwerveDriveKinematics(cfg.profile.moduleLocations());
-      SwerveModuleVelocity[] targetStates = new SwerveModuleVelocity[4];
-      for (int i = 0; i < 4; i++) {
-        targetStates[i] = io.lastCommands[i].targetState();
-      }
       assertTrue(
-          kin.toChassisVelocities(targetStates).omega < -0.2,
+          io.lastCommandedChassisSpeeds(cfg).omega < -0.2,
           "expected restoring negative omega when bumped to +25 deg");
       assertTrue(logSink.booleans.get("/Swerve/MaintainHeading/Holding"));
 

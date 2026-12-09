@@ -5,9 +5,10 @@
 package com.overture.lib.subsystems.swerve;
 
 import com.ctre.phoenix6.BaseStatusSignal;
-import com.overture.lib.energy.EnergyBudget;
 import com.overture.lib.sensors.OverPigeon;
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
+import com.overture.lib.subsystems.swerve.DrivetrainCommand.WheelTarget;
+import com.overture.lib.subsystems.swerve.SwerveChassisConfig.ResolvedModuleConfig;
+import com.overture.lib.utils.HardwareConfigQueue;
 import java.util.Arrays;
 import java.util.List;
 import java.util.stream.Stream;
@@ -19,12 +20,13 @@ import org.wpilib.system.RobotController;
 import org.wpilib.system.Timer;
 
 /**
- * Production Phoenix 6 adapter for {@link DrivetrainIO} (four {@link SwerveModule}s, Pigeon 2, and
- * a 250 Hz {@link OdometrySampler}).
+ * Production Phoenix 6 adapter for {@link DrivetrainIO} (four {@link SwerveModule}s backed by
+ * {@link PhoenixSwerveModuleIO}, Pigeon 2, and a 250 Hz {@link OdometrySampler}).
  */
 final class PhoenixDrivetrainIO implements DrivetrainIO {
   private static final double kWaitTimeoutSeconds = 2.0 / OdometrySampler.kDefaultRateHz;
 
+  private final PhoenixSwerveModuleIO[] moduleIOs;
   private final SwerveModule[] modules;
   private final OverPigeon pigeon;
   private final BaseStatusSignal[][] signalGroups;
@@ -39,18 +41,18 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
   PhoenixDrivetrainIO(SwerveChassisConfig config) {
     this.pigeon =
         config.pigeon != null ? config.pigeon : new OverPigeon(config.pigeonId, config.canBus);
-    this.modules =
-        new SwerveModule[] {
-          new SwerveModule(config.frontLeft),
-          new SwerveModule(config.frontRight),
-          new SwerveModule(config.backLeft),
-          new SwerveModule(config.backRight)
-        };
-    boolean singleBus = sharesSingleCanBus(this.modules, this.pigeon);
+    ResolvedModuleConfig[] resolved = config.modules();
+    this.moduleIOs = new PhoenixSwerveModuleIO[4];
+    this.modules = new SwerveModule[4];
+    for (int i = 0; i < 4; i++) {
+      this.moduleIOs[i] = new PhoenixSwerveModuleIO(resolved[i]);
+      this.modules[i] = new SwerveModule(resolved[i], this.moduleIOs[i]);
+    }
+    boolean singleBus = sharesSingleCanBus(resolved, this.pigeon);
     boolean canFd = singleBus && config.canBus.isNetworkFD();
     double samplerHz = (canFd && RobotBase.isReal()) ? OdometrySampler.kDefaultRateHz : 200.0;
-    this.signalGroups = buildSignalGroups(this.modules, this.pigeon, singleBus);
-    this.odometryGroups = buildOdometryGroups(this.modules, this.pigeon, singleBus);
+    this.signalGroups = buildSignalGroups(this.moduleIOs, this.pigeon, singleBus);
+    this.odometryGroups = buildOdometryGroups(this.moduleIOs, this.pigeon, singleBus);
     this.odometrySampler =
         new OdometrySampler(
             this::waitOdometrySignals,
@@ -62,31 +64,31 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
   }
 
   /** Returns {@code true} when all four modules and the Pigeon share a single CAN bus. */
-  private static boolean sharesSingleCanBus(SwerveModule[] mods, OverPigeon pigeon) {
+  private static boolean sharesSingleCanBus(ResolvedModuleConfig[] mods, OverPigeon pigeon) {
     for (int i = 1; i < mods.length; i++) {
-      if (!mods[i].getCanBus().equals(mods[0].getCanBus())) {
+      if (!mods[i].canBus().equals(mods[0].canBus())) {
         return false;
       }
     }
-    return pigeon.getCanBus().equals(mods[0].getCanBus());
+    return pigeon.getCanBus().equals(mods[0].canBus());
   }
 
   /** Groups all control/telemetry signals into one array when devices share one CAN bus. */
   private static BaseStatusSignal[][] buildSignalGroups(
-      SwerveModule[] mods, OverPigeon pigeon, boolean oneBus) {
+      PhoenixSwerveModuleIO[] ios, OverPigeon pigeon, boolean oneBus) {
     if (oneBus) {
       BaseStatusSignal[] all =
           Stream.concat(
-                  Arrays.stream(mods).flatMap(m -> Arrays.stream(m.getInputSignals())),
+                  Arrays.stream(ios).flatMap(m -> Arrays.stream(m.getInputSignals())),
                   Arrays.stream(pigeon.getChassisSignals()))
               .toArray(BaseStatusSignal[]::new);
       return new BaseStatusSignal[][] {all};
     }
-    BaseStatusSignal[][] groups = new BaseStatusSignal[mods.length + 1][];
-    for (int i = 0; i < mods.length; i++) {
-      groups[i] = mods[i].getInputSignals();
+    BaseStatusSignal[][] groups = new BaseStatusSignal[ios.length + 1][];
+    for (int i = 0; i < ios.length; i++) {
+      groups[i] = ios[i].getInputSignals();
     }
-    groups[mods.length] = pigeon.getChassisSignals();
+    groups[ios.length] = pigeon.getChassisSignals();
     return groups;
   }
 
@@ -94,20 +96,20 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
    * Groups high-rate odometry signals (4 modules + Pigeon yaw/omega) for {@link OdometrySampler}.
    */
   private static BaseStatusSignal[][] buildOdometryGroups(
-      SwerveModule[] mods, OverPigeon pigeon, boolean oneBus) {
+      PhoenixSwerveModuleIO[] ios, OverPigeon pigeon, boolean oneBus) {
     if (oneBus) {
       BaseStatusSignal[] all =
           Stream.concat(
-                  Arrays.stream(mods).flatMap(m -> Arrays.stream(m.getOdometrySignals())),
+                  Arrays.stream(ios).flatMap(m -> Arrays.stream(m.getOdometrySignals())),
                   Arrays.stream(pigeon.getOdometrySignals()))
               .toArray(BaseStatusSignal[]::new);
       return new BaseStatusSignal[][] {all};
     }
-    BaseStatusSignal[][] groups = new BaseStatusSignal[mods.length + 1][];
-    for (int i = 0; i < mods.length; i++) {
-      groups[i] = mods[i].getOdometrySignals();
+    BaseStatusSignal[][] groups = new BaseStatusSignal[ios.length + 1][];
+    for (int i = 0; i < ios.length; i++) {
+      groups[i] = ios[i].getOdometrySignals();
     }
-    groups[mods.length] = pigeon.getOdometrySignals();
+    groups[ios.length] = pigeon.getOdometrySignals();
     return groups;
   }
 
@@ -137,9 +139,10 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
       SwerveModulePosition[] positions = new SwerveModulePosition[4];
       SwerveModuleVelocity[] states = new SwerveModuleVelocity[4];
       for (int i = 0; i < 4; i++) {
-        positions[i] = modules[i].snapshotOdometryPosition(samplerRotScratch);
-        states[i] = modules[i].snapshotOdometryState(samplerRotScratch);
-        latencyScratch[i] = modules[i].getOdometryLatencySeconds();
+        moduleIOs[i].readOdometryRotations(samplerRotScratch);
+        positions[i] = modules[i].uncoupledPositionFromRaw(samplerRotScratch);
+        states[i] = modules[i].uncoupledStateFromRaw(samplerRotScratch);
+        latencyScratch[i] = moduleIOs[i].getOdometryLatencySeconds();
       }
       Rotation2d yaw = pigeon.getLatencyCompensatedRotation2d();
       double gyroOmega = pigeon.getCachedAngularVelocityZRadiansPerSecond();
@@ -189,8 +192,30 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
   }
 
   @Override
+  public void applyOutput(DrivetrainCommand command) {
+    switch (command) {
+      case DrivetrainCommand.ClosedLoop cl -> {
+        WheelTarget[] targets = cl.modules();
+        for (int i = 0; i < 4; i++) {
+          modules[i].setCommand(targets[i], cl.lockX());
+        }
+      }
+      case DrivetrainCommand.DriveSysId drive -> {
+        for (SwerveModule m : modules) {
+          m.setVoltageDriveStraight(drive.volts());
+        }
+      }
+      case DrivetrainCommand.TurnSysId turn -> {
+        for (SwerveModule m : modules) {
+          m.setVoltageTurn(turn.volts());
+        }
+      }
+    }
+  }
+
+  @Override
   public void setNeutralCoast(boolean coast) {
-    EnergyBudget.executeConfigAsync(() -> {
+    HardwareConfigQueue.enqueue(() -> {
       for (SwerveModule m : modules) {
         m.setNeutralCoast(coast);
       }
@@ -199,7 +224,7 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
 
   @Override
   public void setDriveSupplyCurrentLimit(double perMotorAmps) {
-    EnergyBudget.executeConfigAsync(() -> {
+    HardwareConfigQueue.enqueue(() -> {
       for (SwerveModule m : modules) {
         m.setDriveSupplyCurrentLimit(perMotorAmps);
       }
@@ -209,27 +234,6 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
   @Override
   public void close() {
     odometrySampler.close();
-  }
-
-  @Override
-  public void setModuleCommands(ModuleCommand[] commands, boolean forceAngleAndBrake) {
-    for (int i = 0; i < 4; i++) {
-      modules[i].setCommand(commands[i], forceAngleAndBrake);
-    }
-  }
-
-  @Override
-  public void setVoltageDriveStraight(double volts) {
-    for (SwerveModule m : modules) {
-      m.setVoltageDriveStraight(volts);
-    }
-  }
-
-  @Override
-  public void setVoltageTurn(double volts) {
-    for (SwerveModule m : modules) {
-      m.setVoltageTurn(volts);
-    }
   }
 
   @Override

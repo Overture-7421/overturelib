@@ -89,7 +89,7 @@ public class ChassisAccels {
   /**
    * Converts robot-relative accelerations into field-relative accelerations using {@code
    * robotAngle}. Use this when feeding robot-frame accelerations into field-frame calculations such
-   * as {@link TargetingWhileMoving}.
+   * as {@link ShotSolver}.
    *
    * @param ax acceleration along the robot's x axis, in meters per second squared
    * @param ay acceleration along the robot's y axis, in meters per second squared
@@ -107,7 +107,7 @@ public class ChassisAccels {
   /**
    * Converts a robot-relative {@code ChassisAccels} into field-relative accelerations using {@code
    * robotAngle}. Use this right after {@code chassis.getCurrentAccels()} before calling {@link
-   * TargetingWhileMoving#getMovingTarget}.
+   * ShotSolver#solve}.
    *
    * @param robotRelativeAccels the robot-relative accelerations
    * @param robotAngle the robot's field-relative heading

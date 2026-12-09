@@ -437,7 +437,7 @@ public final class SwerveChassisConfig {
     double couplingGearRatio = 0.0;
     double mainBreakerRatingAmps = BreakerThermalMath.kDefaultRatingAmps;
     DoubleSupplier totalCurrentSupplier;
-    double controlLoopHz = HighRateControlLoop.kDefaultRateHz;
+    double controlLoopHz = ChassisControlLoop.kDefaultHighRateHz;
 
     /**
      * Sets the drivetrain CAN bus by name (e.g. {@code "OverCANivore"} or {@code "rio"}). Use this

@@ -7,7 +7,6 @@ package com.overture.lib.subsystems.swerve;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import com.overture.lib.utils.Logging;
 import com.overture.lib.utils.MockLogSink;
 import org.junit.jupiter.api.AfterEach;
@@ -15,12 +14,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.wpilib.hardware.hal.HAL;
-import org.wpilib.math.geometry.Rotation2d;
-import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
-import org.wpilib.math.kinematics.SwerveDriveKinematics;
-import org.wpilib.math.kinematics.SwerveModulePosition;
-import org.wpilib.math.kinematics.SwerveModuleVelocity;
 import org.wpilib.math.system.DCMotor;
 import org.wpilib.math.util.Units;
 import org.wpilib.tunable.MockTunableBackend;
@@ -29,81 +23,6 @@ import org.wpilib.tunable.TunableRegistry;
 class WheelRadiusCharacterizationTest {
   private MockLogSink logSink;
   private MockTunableBackend tunableBackend;
-
-  private static final class WornTireSimIO implements DrivetrainIO {
-    final SwerveDriveKinematics kinematics;
-    final double trueRadiusRatio;
-    final SwerveModulePosition[] positions = {
-      new SwerveModulePosition(),
-      new SwerveModulePosition(),
-      new SwerveModulePosition(),
-      new SwerveModulePosition()
-    };
-    final SwerveModuleVelocity[] states = {
-      new SwerveModuleVelocity(),
-      new SwerveModuleVelocity(),
-      new SwerveModuleVelocity(),
-      new SwerveModuleVelocity()
-    };
-    Rotation2d yaw = Rotation2d.ZERO;
-    double lastSteerVolts = Double.NaN;
-
-    WornTireSimIO(SwerveChassisConfig cfg, double trueRadiusRatio) {
-      this.kinematics = new SwerveDriveKinematics(cfg.profile.moduleLocations());
-      this.trueRadiusRatio = trueRadiusRatio;
-    }
-
-    @Override
-    public void readInputs(Inputs out) {
-      for (int i = 0; i < 4; i++) {
-        out.modulePositions[i] =
-            new SwerveModulePosition(positions[i].distance, positions[i].angle);
-        out.moduleStates[i] = new SwerveModuleVelocity(states[i].velocity, states[i].angle);
-        out.driveStatorCurrentsA[i] = 0.0;
-        out.driveSupplyCurrentsA[i] = 0.0;
-        out.driveVoltagesV[i] = 0.0;
-        out.turnVoltagesV[i] = Double.isFinite(lastSteerVolts) ? lastSteerVolts : 0.0;
-        out.turnVelocitiesRadPerSec[i] = 0.0;
-        out.usesTorqueCurrentControl[i] = true;
-      }
-      out.yaw = yaw;
-      out.gyroOmegaRadPerSec = kinematics.toChassisVelocities(states).omega * trueRadiusRatio;
-      out.linearAccelRobot = new Translation2d();
-      out.batteryVoltageV = 12.2;
-      out.odometrySamples.clear();
-    }
-
-    @Override
-    public void setModuleCommands(ModuleCommand[] commands, boolean forceAngleAndBrake) {
-      for (int i = 0; i < 4; i++) {
-        states[i] =
-            new SwerveModuleVelocity(
-                commands[i].targetState().velocity, commands[i].targetState().angle);
-      }
-    }
-
-    void advance(double dt) {
-      for (int i = 0; i < 4; i++) {
-        positions[i] =
-            new SwerveModulePosition(
-                positions[i].distance + states[i].velocity * dt, states[i].angle);
-      }
-      // Physical robot rotates proportionally to true tire radius (smaller worn tire -> less yaw).
-      double trueOmega = kinematics.toChassisVelocities(states).omega * trueRadiusRatio;
-      yaw = yaw.plus(Rotation2d.fromRadians(trueOmega * dt));
-    }
-
-    @Override
-    public void setVoltageDriveStraight(double volts) {}
-
-    @Override
-    public void setVoltageTurn(double volts) {
-      lastSteerVolts = volts;
-    }
-
-    @Override
-    public void updateConnectionAlerts() {}
-  }
 
   @BeforeAll
   static void initHal() {
@@ -152,7 +71,7 @@ class WheelRadiusCharacterizationTest {
                 new ModuleWiring("Back Left", 2, 1, 9, 0.0),
                 new ModuleWiring("Back Right", 6, 5, 10, 0.0))
             .build();
-    WornTireSimIO io = new WornTireSimIO(cfg, trueRadiusRatio);
+    InMemoryDrivetrainIO io = InMemoryDrivetrainIO.kinematic(cfg, trueRadiusRatio);
     double[] now = {1.0};
     try (SwerveChassis chassis = new SwerveChassis(cfg, io, () -> now[0], () -> true)) {
       WheelRadiusCharacterizationCommand cmd =
@@ -178,7 +97,7 @@ class WheelRadiusCharacterizationTest {
           1e-9);
 
       chassis.steerSysIdVoltage(3.5);
-      assertEquals(3.5, io.lastSteerVolts, 1e-9);
+      assertEquals(3.5, io.lastTurnSysIdVolts(), 1e-9);
     }
   }
 }

@@ -18,6 +18,10 @@ _Avoid_: Late callback, deferred update
 The recording seam behind telemetry logging that writes to on-robot signal logs in production and to an in-memory adapter in tests.
 _Avoid_: Telemetry wrapper, logger backend
 
+**Hardware Config Queue**:
+The single robot-wide serialized background queue for blocking vendor hardware configuration writes (such as current-limit or neutral-mode changes), preventing concurrent native races and main-loop stalls.
+_Avoid_: Async config executor, CAN thread pool
+
 ### Swerve Drivetrain
 
 **Chassis**:
@@ -53,7 +57,7 @@ The background 200/250 Hz sampling pipeline (`OdometrySampler` + `OdometryQueue`
 _Avoid_: Background thread, polling task
 
 **High-Rate Control Loop**:
-The 100 Hz `Notifier` inner swerve loop (`HighRateControlLoop`) that evaluates active `SpeedModifier`s, `DriveToPoseCommand`, and `HighRateChassisController` callbacks against fresh high-rate odometry.
+The 100 Hz `Notifier` inner swerve loop owned by the **Chassis** control loop that evaluates active **Speed Modifiers**, **Drive-To-Pose**, and high-rate controller callbacks against fresh high-rate odometry.
 _Avoid_: Fast loop, async drive loop
 
 **Breaker Model**:

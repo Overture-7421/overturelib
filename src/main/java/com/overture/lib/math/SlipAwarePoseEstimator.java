@@ -4,6 +4,18 @@
 
 package com.overture.lib.math;
 
+import com.overture.lib.math.PoseEstimatorConfigGroups.CameraOffsetSettings;
+import com.overture.lib.math.PoseEstimatorConfigGroups.GateSettings;
+import com.overture.lib.math.PoseEstimatorConfigGroups.ImuBlendSettings;
+import com.overture.lib.math.PoseEstimatorConfigGroups.InitSettings;
+import com.overture.lib.math.PoseEstimatorConfigGroups.OdometrySettings;
+import com.overture.lib.math.PoseEstimatorConfigGroups.SlipSettings;
+import com.overture.lib.math.PoseEstimatorConfigGroups.TiltSettings;
+import com.overture.lib.math.PoseEstimatorConfigGroups.VisionSettings;
+import com.overture.lib.math.PoseEstimatorParam.BoolParam;
+import com.overture.lib.math.PoseEstimatorParam.DoubleParam;
+import com.overture.lib.math.PoseEstimatorParam.IntParam;
+import java.util.Arrays;
 import java.util.Objects;
 import java.util.Optional;
 import org.wpilib.math.geometry.Pose2d;
@@ -35,7 +47,7 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
    * Learned planar mounting offset for one camera in the robot coordinate frame.
    *
    * <p>Represents the systematic bias observed between this camera's measurements and the fused
-   * robot pose. When {@link Config#applyCameraOffsets} is enabled, the estimator subtracts the
+   * robot pose. When {@link CameraOffsetSettings#apply()} is enabled, the estimator subtracts the
    * effect of this offset from incoming measurements for that camera.
    *
    * @param xMeters forward (+X) offset in robot coordinates, in meters
@@ -48,241 +60,181 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   }
 
   /**
-   * Configuration for {@link SlipAwarePoseEstimator}.
+   * Descriptor-backed configuration for {@link SlipAwarePoseEstimator}.
    *
-   * <p>All defaults come from Monte Carlo simulation benchmarks and are copied by value when the
-   * estimator is constructed.
+   * <p>All defaults, clamping bounds, cross-field invariants, defensive copying, and dashboard
+   * tunable bindings derive from {@link PoseEstimatorParam}. Construct with {@link #defaults()} or
+   * {@link #builder()}, and inspect snapshots through grouped accessors ({@link #odometry()},
+   * {@link #tilt()}, {@link #slip()}, {@link #imuBlend()}, {@link #vision()}, {@link #gates()},
+   * {@link #cameraOffsets()}, {@link #init()}).
    */
-  public static class Config {
-    /* -------------------- Construction / reset settings (not live-tunable) -------------------- */
+  public static final class Config {
+    private final double[] doubles;
+    private final int[] ints;
+    private final boolean[] bools;
 
-    /** Duration of snapshot history retained for latency compensation and replay, in seconds. */
-    public double historyWindowSeconds = 1.5;
-
-    /** Initial 1-sigma X/Y position uncertainty on startup and full pose reset, in meters. */
-    public double initialPositionStdDevMeters = 0.02;
-
-    /** Initial 1-sigma heading uncertainty on startup and full pose reset, in radians. */
-    public double initialHeadingStdDevRadians = 0.008;
-
-    /** 1-sigma heading uncertainty applied by {@link #resetRotation(Rotation2d)}, in radians. */
-    public double resetHeadingStdDevRadians = 0.005;
-
-    /** Initial 1-sigma prior on each camera's X/Y mounting offset, in meters. */
-    public double initialCameraOffsetStdDevMeters = 0.04;
-
-    /** Initial 1-sigma prior on each camera's yaw mounting offset, in radians. */
-    public double initialCameraYawOffsetStdDevRadians = 0.035;
-
-    /** Initial number of preallocated camera offset slots (expands automatically if exceeded). */
-    public int initialCameraSlots = 8;
-
-    /* ----------------------------------- Odometry noise ----------------------------------- */
-
-    /** Base 1-sigma X/Y wheel odometry noise added every loop, in meters. */
-    public double odometryPositionNoiseMeters = 0.003;
-
-    /** Additional 1-sigma X/Y wheel odometry noise per meter driven, dimensionless fraction. */
-    public double odometryDistanceNoise = 0.022;
-
-    /** Base 1-sigma gyro heading noise added every loop, in radians. */
-    public double odometryHeadingNoiseRadians = 0.0004;
-
-    /** Additional 1-sigma gyro heading noise per radian turned, dimensionless fraction. */
-    public double odometryTurnNoise = 0.004;
-
-    /* ----------------------------------- Tilt de-weighting ----------------------------------- */
-
-    /** Combined chassis tilt (pitch/roll) above which planar odometry begins de-weighting, deg. */
-    public double tiltDeweightStartDegrees = 4.0;
-
-    /** Combined chassis tilt at which planar wheel translation is fully zeroed, in degrees. */
-    public double tiltDeweightMaxDegrees = 25.0;
-
-    /** Maximum 1-sigma odometry position noise multiplier reached at max tilt ({@code >= 1.0}). */
-    public double tiltMaxNoiseMultiplier = 4.0;
+    /** Constructs a validated configuration populated with simulation-tuned defaults. */
+    public Config() {
+      this(
+          PoseEstimatorParam.defaultDoubles(),
+          PoseEstimatorParam.defaultInts(),
+          PoseEstimatorParam.defaultBools());
+    }
 
     /**
-     * 1-sigma odometry noise multiplier applied while the robot is disabled so AprilTag vision
-     * converges the starting-line pose rapidly ({@code >= 1.0}; default {@code 5.0}).
-     */
-    public double disabledOdometryNoiseMultiplier = 5.0;
-
-    /* ----------------------------------- Slip detection ----------------------------------- */
-
-    /**
-     * Filtered accelerometer-vs-wheel residual magnitude above which wheel uncertainty is inflated,
-     * in meters per second squared.
-     */
-    public double slipReactionThresholdMetersPerSecondSquared = 5.5;
-
-    /**
-     * Filtered 4-module rigid-body kinematic velocity mismatch above which encoder-only wheelspin
-     * is flagged, in meters per second.
-     */
-    public double slipKinematicThresholdMetersPerSecond = 0.45;
-
-    /**
-     * Filtered wheel-vs-gyro angular velocity mismatch above which asymmetric wheelspin is flagged,
-     * in radians per second.
-     */
-    public double slipGyroOmegaThresholdRadPerSec = 0.75;
-
-    /** Multiplier scaling directional covariance inflation along the detected slip vector. */
-    public double slipAlongGain = 1.4;
-
-    /** Low-pass smoothing factor on the IMU-minus-wheel residual in {@code [0, 0.95]}. */
-    public double slipFilterSmoothing = 0.72;
-
-    /**
-     * Isotropic 1-sigma position noise added per {@code m/s^2} of residual above {@link
-     * #slipReactionThresholdMetersPerSecondSquared}, in meters per {@code (m/s^2)}.
-     */
-    public double slipIsotropicNoiseMeters = 0.012;
-
-    /**
-     * 1-sigma heading noise added per {@code m/s^2} of residual above {@link
-     * #slipReactionThresholdMetersPerSecondSquared}, in radians per {@code (m/s^2)}.
-     */
-    public double slipHeadingNoiseRadians = 0.0015;
-
-    /* ------------------------------ Optional IMU velocity blend ------------------------------ */
-
-    /**
-     * Whether to blend integrated accelerometer velocity into odometry during detected slip. Off by
-     * default because sensor tilt on field bumps can leak gravity into X/Y.
-     */
-    public boolean imuVelocityBlendEnabled = false;
-
-    /**
-     * Residual magnitude above which IMU velocity blending activates when {@link
-     * #imuVelocityBlendEnabled} is true, in meters per second squared.
-     */
-    public double imuBlendThresholdMetersPerSecondSquared = 3.0;
-
-    /** Rate at which wheel velocity weight drops above the blend threshold. */
-    public double imuBlendWheelTrustFalloff = 0.85;
-
-    /** Minimum weight given to wheel velocity during severe slip in {@code [0, 1]}. */
-    public double imuBlendMinWheelTrust = 0.12;
-
-    /** Maximum weight given to wheel velocity once blending activates in {@code [0, 1]}. */
-    public double imuBlendMaxWheelTrust = 0.90;
-
-    /* ----------------------------------- Vision noise ----------------------------------- */
-
-    /**
-     * Global vision trust multiplier applied across all cameras ({@code 1.0} = nominal, {@code >
-     * 1.0} trusts vision more, {@code < 1.0} trusts vision less).
-     */
-    public double visionTrustScale = 1.0;
-
-    /**
-     * Hard maximum distance for single-tag observations, in meters ({@code 0.0} disables the hard
-     * cutoff and relies on the noise model and outlier gates).
-     */
-    public double maxSingleTagDistanceMeters = 0.0;
-
-    /** Base 1-sigma vision noise along the camera-to-tag line of sight, in meters. */
-    public double visionRangeNoiseBaseMeters = 0.025;
-
-    /** Distance-squared coefficient for line-of-sight vision noise, in meters per {@code m^2}. */
-    public double visionRangeNoisePerMeterSquared = 0.015;
-
-    /** Base 1-sigma vision noise perpendicular to the line of sight, in meters. */
-    public double visionCrossNoiseBaseMeters = 0.018;
-
-    /** Distance-squared coefficient for cross-range vision noise, in meters per {@code m^2}. */
-    public double visionCrossNoisePerMeterSquared = 0.009;
-
-    /** Base 1-sigma vision heading noise when 2+ tags provide 3D rotation, in radians. */
-    public double visionHeadingNoiseBaseRadians = 0.08;
-
-    /** Distance-squared coefficient for vision heading noise, in radians per {@code m^2}. */
-    public double visionHeadingNoisePerMeterSquared = 0.025;
-
-    /** Minimum effective camera-to-tag distance used in noise calculations, in meters. */
-    public double visionMinDistanceMeters = 0.4;
-
-    /* ----------------------------------- Outlier gates ----------------------------------- */
-
-    /** Hard Mahalanobis-squared gate above which a vision frame is rejected. */
-    public double maxMahalanobisSquared = 22.0;
-
-    /** Minimum innovation distance gate floor, in meters. */
-    public double positionGateMinMeters = 0.70;
-
-    /** Mahalanobis-squared threshold above which Huber-like soft noise inflation begins. */
-    public double softMahalanobisSquared = 3.24;
-
-    /** Linear slope of measurement covariance inflation above {@link #softMahalanobisSquared}. */
-    public double softMahalanobisInflation = 0.85;
-
-    /** Multiplier on current position std-dev in the Euclidean position gate. */
-    public double positionGateSigmas = 4.5;
-
-    /** Additive margin on the Euclidean position gate, in meters. */
-    public double positionGateMarginMeters = 0.35;
-
-    /**
-     * Consecutive clean vision frames rejected by the Euclidean position gate before covariance is
-     * inflated to allow post-crash relocalization.
-     */
-    public int recoveryConsecutiveRejects = 3;
-
-    /** Maximum PnP ambiguity allowed for a rejected frame to count toward crash recovery. */
-    public double recoveryMaxAmbiguity = 0.25;
-
-    /* ------------------------------ Online camera offset learning ------------------------------ */
-
-    /** Whether online learning of per-camera mounting offsets is active (false freezes offsets). */
-    public boolean learnCameraOffsets = true;
-
-    /** Whether learned per-camera mounting offsets are subtracted from vision measurements. */
-    public boolean applyCameraOffsets = true;
-
-    /** Step-size damping factor on Kalman updates to the camera offset state in {@code [0, 1]}. */
-    public double cameraOffsetLearningGain = 0.25;
-
-    /** Symmetric clamp on learned camera X and Y offsets, in meters. */
-    public double cameraMaxOffsetMeters = 0.09;
-
-    /** Symmetric clamp on learned camera yaw offsets, in radians. */
-    public double cameraMaxYawOffsetRadians = 0.08;
-
-    /**
-     * Maximum robot position variance trace {@code (P_xx + P_yy)} allowed when updating camera
-     * offsets, in {@code m^2}. Ensures offsets are learned only while well localized.
-     */
-    public double cameraLearnMaxPositionVarianceMetersSquared = 0.012;
-
-    /** Maximum Mahalanobis-squared innovation allowed when updating camera offsets. */
-    public double cameraLearnMaxMahalanobisSquared = 4.5;
-
-    /** Maximum PnP ambiguity allowed when updating camera offsets. */
-    public double cameraLearnMaxAmbiguity = 0.22;
-
-    /**
-     * Maximum robot yaw rate magnitude allowed when updating camera offsets, in radians per second.
-     */
-    public double cameraLearnMaxTurnRateRadiansPerSecond = 1.5;
-
-    /**
-     * Constructs a configuration with simulation-tuned defaults. Use this when customizing pose
-     * estimator noise, outlier gates, or camera-offset learning before passing it to {@code
-     * SwerveChassisConfig.Builder#estimatorConfig(Config)}.
-     */
-    public Config() {}
-
-    /**
-     * Copies another configuration by value and clamps fields into valid ranges. Used internally to
-     * snapshot settings at construction time.
+     * Copies another configuration by value and validates all bounds and cross-field invariants.
      *
-     * @param other configuration to copy
+     * @param other configuration to snapshot
      */
     public Config(Config other) {
       Objects.requireNonNull(other, "other");
-      PoseEstimatorConfigCopier.copyInto(other, this);
+      this.doubles = Arrays.copyOf(other.doubles, other.doubles.length);
+      this.ints = Arrays.copyOf(other.ints, other.ints.length);
+      this.bools = Arrays.copyOf(other.bools, other.bools.length);
+      PoseEstimatorParam.clampAll(this.doubles, this.ints);
+    }
+
+    /** Constructs a validated config directly from newly allocated backing arrays. */
+    Config(double[] doubles, int[] ints, boolean[] bools) {
+      this.doubles = doubles;
+      this.ints = ints;
+      this.bools = bools;
+      PoseEstimatorParam.clampAll(this.doubles, this.ints);
+    }
+
+    /**
+     * Returns a configuration with simulation-tuned defaults.
+     *
+     * @return default estimator configuration
+     */
+    public static Config defaults() {
+      return new Config();
+    }
+
+    /**
+     * Starts a fluent grouped builder initialized to simulation-tuned defaults.
+     *
+     * @return new configuration builder
+     */
+    public static PoseEstimatorConfigBuilder builder() {
+      return new PoseEstimatorConfigBuilder();
+    }
+
+    /**
+     * Starts a fluent builder seeded with this configuration's current values.
+     *
+     * @return builder initialized from this configuration
+     */
+    public PoseEstimatorConfigBuilder toBuilder() {
+      return new PoseEstimatorConfigBuilder(doubles, ints, bools);
+    }
+
+    /**
+     * Returns construction and reset prior settings.
+     *
+     * @return immutable init settings view
+     */
+    public InitSettings init() {
+      return PoseEstimatorConfigGroups.initOf(doubles, ints);
+    }
+
+    /**
+     * Returns wheel and gyro odometry process-noise settings.
+     *
+     * @return immutable odometry settings view
+     */
+    public OdometrySettings odometry() {
+      return PoseEstimatorConfigGroups.odometryOf(doubles);
+    }
+
+    /**
+     * Returns tilt de-weighting and disabled noise-inflation settings.
+     *
+     * @return immutable tilt settings view
+     */
+    public TiltSettings tilt() {
+      return PoseEstimatorConfigGroups.tiltOf(doubles);
+    }
+
+    /**
+     * Returns wheel-slip detection thresholds and process-noise inflation gains.
+     *
+     * @return immutable slip settings view
+     */
+    public SlipSettings slip() {
+      return PoseEstimatorConfigGroups.slipOf(doubles);
+    }
+
+    /**
+     * Returns optional IMU velocity blending settings.
+     *
+     * @return immutable IMU blend settings view
+     */
+    public ImuBlendSettings imuBlend() {
+      return PoseEstimatorConfigGroups.imuBlendOf(doubles, bools);
+    }
+
+    /**
+     * Returns AprilTag vision measurement noise and range settings.
+     *
+     * @return immutable vision settings view
+     */
+    public VisionSettings vision() {
+      return PoseEstimatorConfigGroups.visionOf(doubles);
+    }
+
+    /**
+     * Returns Mahalanobis and Euclidean outlier-gate and crash-recovery settings.
+     *
+     * @return immutable gate settings view
+     */
+    public GateSettings gates() {
+      return PoseEstimatorConfigGroups.gatesOf(doubles, ints);
+    }
+
+    /**
+     * Returns online per-camera mounting offset learning and clamping settings.
+     *
+     * @return immutable camera-offset settings view
+     */
+    public CameraOffsetSettings cameraOffsets() {
+      return PoseEstimatorConfigGroups.cameraOffsetsOf(doubles, bools);
+    }
+
+    /** Package-private fast indexed read for one double parameter. */
+    double get(DoubleParam param) {
+      return doubles[param.ordinal()];
+    }
+
+    /** Package-private fast indexed read for one integer parameter. */
+    int get(IntParam param) {
+      return ints[param.ordinal()];
+    }
+
+    /** Package-private fast indexed read for one boolean parameter. */
+    boolean get(BoolParam param) {
+      return bools[param.ordinal()];
+    }
+
+    /**
+     * Package-private live tunable write: ignores non-finite values, clamps, and enforces rules.
+     */
+    void setLive(DoubleParam param, double value) {
+      if (!Double.isFinite(value)) {
+        return;
+      }
+      doubles[param.ordinal()] = param.clamp(value);
+      PoseEstimatorParam.enforceInvariants(doubles);
+    }
+
+    /** Package-private live tunable write for one integer parameter with clamping. */
+    void setLive(IntParam param, int value) {
+      ints[param.ordinal()] = param.clamp(value);
+    }
+
+    /** Package-private live tunable write for one boolean parameter. */
+    void setLive(BoolParam param, boolean value) {
+      bools[param.ordinal()] = value;
     }
   }
 
@@ -361,17 +313,19 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
 
     this.biasLearner =
         new CameraBiasLearner(
-            this.config.initialCameraSlots,
-            this.config.initialCameraOffsetStdDevMeters,
-            this.config.initialCameraYawOffsetStdDevRadians);
+            this.config.get(IntParam.INITIAL_CAMERA_SLOTS),
+            this.config.get(DoubleParam.INITIAL_CAMERA_OFFSET_STD_DEV_M),
+            this.config.get(DoubleParam.INITIAL_CAMERA_YAW_OFFSET_STD_DEV_RAD));
   }
 
   /** Resets the 3x3 pose covariance matrix to the configured initial diagonal prior. */
   private void resetStateCovariance() {
+    double posStd = config.get(DoubleParam.INITIAL_POSITION_STD_DEV_M);
+    double hdgStd = config.get(DoubleParam.INITIAL_HEADING_STD_DEV_RAD);
     Mat3.setZero(P);
-    P[0] = config.initialPositionStdDevMeters * config.initialPositionStdDevMeters;
-    P[4] = config.initialPositionStdDevMeters * config.initialPositionStdDevMeters;
-    P[8] = config.initialHeadingStdDevRadians * config.initialHeadingStdDevRadians;
+    P[0] = posStd * posStd;
+    P[4] = posStd * posStd;
+    P[8] = hdgStd * hdgStd;
   }
 
   /**
@@ -521,18 +475,15 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
   /** Scales planar twist translation and inflates planar process noise when chassis is tilted. */
   private void applyTiltDeweighting(double pitchDegrees, double rollDegrees) {
     double tiltDeg = TiltMath.totalTiltDegrees(pitchDegrees, rollDegrees);
-    double scale =
-        TiltMath.translationScale(
-            tiltDeg, config.tiltDeweightStartDegrees, config.tiltDeweightMaxDegrees);
+    double startDeg = config.get(DoubleParam.TILT_DEWEIGHT_START_DEG);
+    double maxDeg = config.get(DoubleParam.TILT_DEWEIGHT_MAX_DEG);
+    double scale = TiltMath.translationScale(tiltDeg, startDeg, maxDeg);
     if (scale < 1.0) {
       slipStepOut.fusedDx *= scale;
       slipStepOut.fusedDy *= scale;
       double noiseScale =
           TiltMath.noiseInflationFactor(
-              tiltDeg,
-              config.tiltDeweightStartDegrees,
-              config.tiltDeweightMaxDegrees,
-              config.tiltMaxNoiseMultiplier);
+              tiltDeg, startDeg, maxDeg, config.get(DoubleParam.TILT_MAX_NOISE_MULTIPLIER));
       double varScale = noiseScale * noiseScale;
       stepQBody[0] *= varScale;
       stepQBody[1] *= varScale;
@@ -543,11 +494,11 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
 
   /** Inflates odometry process noise while disabled so vision snaps the starting-line pose. */
   private void applyDisabledNoiseInflation() {
-    if (!disabled || config.disabledOdometryNoiseMultiplier <= 1.0) {
+    double mult = config.get(DoubleParam.DISABLED_ODOMETRY_NOISE_MULTIPLIER);
+    if (!disabled || mult <= 1.0) {
       return;
     }
-    double varScale =
-        config.disabledOdometryNoiseMultiplier * config.disabledOdometryNoiseMultiplier;
+    double varScale = mult * mult;
     for (int i = 0; i < 9; i++) {
       stepQBody[i] *= varScale;
     }
@@ -633,7 +584,7 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     snap.twistDtheta = dtheta;
     snap.omegaRadPerSec = omega;
     Mat3.copy(stepQBody, snap.QBody);
-    history.trimExpired(timestampSec, config.historyWindowSeconds);
+    history.trimExpired(timestampSec, config.get(DoubleParam.HISTORY_WINDOW_SECONDS));
   }
 
   /**
@@ -765,8 +716,9 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     poseX = translation.getX();
     poseY = translation.getY();
     poseEstimate = new Pose2d(poseX, poseY, new Rotation2d(poseThetaRad));
-    P[0] = config.initialPositionStdDevMeters * config.initialPositionStdDevMeters;
-    P[4] = config.initialPositionStdDevMeters * config.initialPositionStdDevMeters;
+    double posStd = config.get(DoubleParam.INITIAL_POSITION_STD_DEV_M);
+    P[0] = posStd * posStd;
+    P[4] = posStd * posStd;
     P[1] = 0.0;
     P[2] = 0.0;
     P[3] = 0.0;
@@ -789,7 +741,8 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     Objects.requireNonNull(rotation, "rotation");
     poseThetaRad = rotation.getRadians();
     poseEstimate = new Pose2d(poseX, poseY, rotation);
-    P[8] = config.resetHeadingStdDevRadians * config.resetHeadingStdDevRadians;
+    double resetHdg = config.get(DoubleParam.RESET_HEADING_STD_DEV_RAD);
+    P[8] = resetHdg * resetHdg;
     P[2] = 0.0;
     P[5] = 0.0;
     P[6] = 0.0;

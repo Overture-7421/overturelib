@@ -14,7 +14,7 @@ import org.wpilib.math.util.MathUtil;
 
 /**
  * Pure stateless ballistic lead-iteration, release-latency lookahead, and predicted-miss math for
- * shoot-on-the-move targeting ({@link ShotSolver} and {@link TargetingWhileMoving}).
+ * shoot-on-the-move targeting ({@link ShotSolver}).
  *
  * <p>All quantities are SI in the WPILib field frame (meters, m/s, m/s^2, seconds, radians).
  */

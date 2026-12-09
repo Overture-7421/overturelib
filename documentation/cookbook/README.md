@@ -110,7 +110,8 @@ SwerveChassisConfig.builder()
     .mainBreakerRatingAmps(120.0)
     // ...
 
-// Register mechanism consumers in RobotContainer (lower number = higher priority):
+// Register mechanism consumers in RobotContainer (lower number = higher priority).
+// Inside each setter, dispatch blocking Phoenix apply(...) writes via HardwareConfigQueue.enqueue(...):
 chassis.getEnergyBudget().registerConsumer(
     "Intake", EnergyBudget.kPriorityAuxiliary, 15.0, 60.0, intake::setSupplyLimitAmps);
 chassis.getEnergyBudget().registerConsumer(

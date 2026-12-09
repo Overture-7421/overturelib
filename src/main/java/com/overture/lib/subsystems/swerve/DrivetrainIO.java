@@ -4,7 +4,6 @@
 
 package com.overture.lib.subsystems.swerve;
 
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import java.util.ArrayList;
 import java.util.List;
 import org.wpilib.math.geometry.Rotation2d;
@@ -13,12 +12,15 @@ import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
 
 /**
- * Package-private drivetrain I/O seam between {@link SwerveChassis} and physical or simulated
- * swerve hardware. Satisfied by {@link PhoenixDrivetrainIO} on robots and an in-memory adapter in
- * JUnit orchestration tests.
+ * Package-private drivetrain I/O seam between {@link ChassisControlLoop} and physical, replayed, or
+ * simulated swerve hardware.
+ *
+ * <p>Only {@link #readInputs(Inputs)} is required so read-only adapters like {@link
+ * ReplayDrivetrainIO} need no empty actuation stubs; production and test adapters override {@link
+ * #applyOutput(DrivetrainCommand)} and optional high-rate or hardware-config capabilities.
  */
 interface DrivetrainIO {
-  /** Reusable per-loop sensor snapshot populated by value inside {@link #readInputs(Inputs)}. */
+  /** Reusable zero-allocation sensor snapshot populated in place by {@link #readInputs(Inputs)}. */
   final class Inputs {
     final SwerveModulePosition[] modulePositions = {
       new SwerveModulePosition(),
@@ -56,17 +58,11 @@ interface DrivetrainIO {
    */
   void readInputs(Inputs out);
 
-  /** Dispatches the four resolved per-module commands to hardware (or X-mode lock when flagged). */
-  void setModuleCommands(ModuleCommand[] commands, boolean forceAngleAndBrake);
-
-  /** Locks all four wheels straight forward and applies open-loop {@code volts} for SysId. */
-  void setVoltageDriveStraight(double volts);
-
-  /** Applies open-loop steer {@code volts} across all four modules for steer SysId. */
-  default void setVoltageTurn(double volts) {}
+  /** Dispatches a closed-loop or SysId actuator command to hardware. */
+  default void applyOutput(DrivetrainCommand command) {}
 
   /** Updates Driver Station disconnection alerts for the Pigeon 2 and all four swerve modules. */
-  void updateConnectionAlerts();
+  default void updateConnectionAlerts() {}
 
   /** Asynchronously applies Coast ({@code true}) or Brake ({@code false}) neutral mode. */
   default void setNeutralCoast(boolean coast) {}

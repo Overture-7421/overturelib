@@ -4,6 +4,8 @@
 
 package com.overture.lib.math;
 
+import com.overture.lib.math.PoseEstimatorParam.BoolParam;
+import com.overture.lib.math.PoseEstimatorParam.DoubleParam;
 import org.wpilib.math.geometry.Twist2d;
 
 /**
@@ -101,7 +103,8 @@ final class SlipDetector {
     double wheelVx = rawTwist.dx / safeDt;
     double wheelVy = rawTwist.dy / safeDt;
     double omega = dtheta / safeDt;
-    double stepAlpha = SlipMath.dtScaledSmoothing(cfg.slipFilterSmoothing, safeDt);
+    double stepAlpha =
+        SlipMath.dtScaledSmoothing(cfg.get(DoubleParam.SLIP_FILTER_SMOOTHING), safeDt);
 
     filtKinematicSlipMps =
         SlipMath.lowPass(
@@ -148,7 +151,7 @@ final class SlipDetector {
       imuInitialized = true;
       return;
     }
-    double alpha = SlipMath.dtScaledSmoothing(cfg.slipFilterSmoothing, imuDt);
+    double alpha = SlipMath.dtScaledSmoothing(cfg.get(DoubleParam.SLIP_FILTER_SMOOTHING), imuDt);
     double nuAx = SlipMath.clampedAccelResidual(imuAx, wheelAx);
     double nuAy = SlipMath.clampedAccelResidual(imuAy, wheelAy);
     filtNuAx = SlipMath.lowPass(filtNuAx, nuAx, alpha);
@@ -178,8 +181,8 @@ final class SlipDetector {
       double safeDt,
       StepOutput out) {
     if (!hasImu
-        || !cfg.imuVelocityBlendEnabled
-        || slipMagnitude < cfg.imuBlendThresholdMetersPerSecondSquared) {
+        || !cfg.get(BoolParam.IMU_VELOCITY_BLEND_ENABLED)
+        || slipMagnitude < cfg.get(DoubleParam.IMU_BLEND_THRESHOLD_MPS2)) {
       imuFusedVx = wheelVx;
       imuFusedVy = wheelVy;
       out.fusedDx = rawTwist.dx;
@@ -191,10 +194,10 @@ final class SlipDetector {
     double wheelTrust =
         SlipMath.computeWheelBlendTrust(
             slipMagnitude,
-            cfg.imuBlendThresholdMetersPerSecondSquared,
-            cfg.imuBlendWheelTrustFalloff,
-            cfg.imuBlendMinWheelTrust,
-            cfg.imuBlendMaxWheelTrust);
+            cfg.get(DoubleParam.IMU_BLEND_THRESHOLD_MPS2),
+            cfg.get(DoubleParam.IMU_BLEND_WHEEL_TRUST_FALLOFF),
+            cfg.get(DoubleParam.IMU_BLEND_MIN_WHEEL_TRUST),
+            cfg.get(DoubleParam.IMU_BLEND_MAX_WHEEL_TRUST));
     imuFusedVx = wheelTrust * wheelVx + (1.0 - wheelTrust) * imuPredVx;
     imuFusedVy = wheelTrust * wheelVy + (1.0 - wheelTrust) * imuPredVy;
     out.fusedDx = imuFusedVx * safeDt;
@@ -215,10 +218,10 @@ final class SlipDetector {
         fusedDx,
         fusedDy,
         dtheta,
-        cfg.odometryPositionNoiseMeters * dtScale,
-        cfg.odometryDistanceNoise,
-        cfg.odometryHeadingNoiseRadians * dtScale,
-        cfg.odometryTurnNoise,
+        cfg.get(DoubleParam.ODOMETRY_POSITION_NOISE_M) * dtScale,
+        cfg.get(DoubleParam.ODOMETRY_DISTANCE_NOISE),
+        cfg.get(DoubleParam.ODOMETRY_HEADING_NOISE_RAD) * dtScale,
+        cfg.get(DoubleParam.ODOMETRY_TURN_NOISE),
         outQBody);
     applySlipInflation(cfg, hasImu, safeDt, outQBody);
   }
@@ -228,15 +231,15 @@ final class SlipDetector {
       SlipAwarePoseEstimator.Config cfg, boolean hasImu, double safeDt, double[] outQBody) {
     double imuExcess =
         hasImu
-            ? Math.max(0.0, slipMagnitude - cfg.slipReactionThresholdMetersPerSecondSquared)
+            ? Math.max(0.0, slipMagnitude - cfg.get(DoubleParam.SLIP_REACTION_THRESHOLD_MPS2))
             : 0.0;
     double excess =
         SlipMath.computeCombinedSlipExcess(
             imuExcess,
             filtKinematicSlipMps,
-            cfg.slipKinematicThresholdMetersPerSecond,
+            cfg.get(DoubleParam.SLIP_KINEMATIC_THRESHOLD_MPS),
             filtOmegaSlipRadPerSec,
-            cfg.slipGyroOmegaThresholdRadPerSec);
+            cfg.get(DoubleParam.SLIP_GYRO_OMEGA_THRESHOLD_RPS));
     slipping = excess > 0.0;
     if (slipping) {
       PoseFilterMath.addSlipProcessNoise(
@@ -244,10 +247,10 @@ final class SlipDetector {
           filtNuAx,
           filtNuAy,
           safeDt,
-          cfg.slipAlongGain,
+          cfg.get(DoubleParam.SLIP_ALONG_GAIN),
           imuExcess,
-          cfg.slipIsotropicNoiseMeters * excess,
-          cfg.slipHeadingNoiseRadians * excess);
+          cfg.get(DoubleParam.SLIP_ISOTROPIC_NOISE_M) * excess,
+          cfg.get(DoubleParam.SLIP_HEADING_NOISE_RAD) * excess);
     }
   }
 }

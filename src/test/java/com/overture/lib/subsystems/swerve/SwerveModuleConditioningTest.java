@@ -8,8 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.overture.lib.subsystems.swerve.DrivetrainCommand.WheelTarget;
 import com.overture.lib.subsystems.swerve.SwerveModule.ConditionedCommand;
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import org.junit.jupiter.api.Test;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
@@ -18,8 +18,8 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
 class SwerveModuleConditioningTest {
   @Test
   void optimizesAngleFlipsFeedforwardSignAndAppliesCosCubedScaling() {
-    ModuleCommand cmd =
-        new ModuleCommand(
+    WheelTarget cmd =
+        new WheelTarget(
             new SwerveModuleVelocity(2.0, Rotation2d.fromDegrees(150.0)), 0.5, 4.0, 40.0, 2.0);
     SwerveModuleVelocity measured = new SwerveModuleVelocity(0.5, Rotation2d.ZERO);
 
@@ -37,8 +37,8 @@ class SwerveModuleConditioningTest {
 
   @Test
   void holdsZeroVoltsInsideTurnDeadbandUnlessForceAngleIsSet() {
-    ModuleCommand restCmd =
-        new ModuleCommand(
+    WheelTarget restCmd =
+        new WheelTarget(
             new SwerveModuleVelocity(0.0, Rotation2d.fromDegrees(0.2)), 0.0, 0.0, 0.0, 0.0);
     SwerveModuleVelocity measured = new SwerveModuleVelocity(0.0, Rotation2d.ZERO);
 

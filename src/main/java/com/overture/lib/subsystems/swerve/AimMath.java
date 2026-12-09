@@ -4,7 +4,7 @@
 
 package com.overture.lib.subsystems.swerve;
 
-import com.overture.lib.math.TargetingWhileMoving;
+import com.overture.lib.math.AimRateMath;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
@@ -63,11 +63,9 @@ final class AimMath {
     if (Math.hypot(fieldVel.vx, fieldVel.vy) < minSpeedForFfMps) {
       return new AimTarget(true, targetHeading, 0.0, 0.0);
     }
-    double omegaFf =
-        TargetingWhileMoving.getFieldAimRate(pos, fieldVel, fieldTargetMeters, rangeFloorMeters);
+    double omegaFf = AimRateMath.fieldAimRate(pos, fieldVel, fieldTargetMeters, rangeFloorMeters);
     double alphaFf =
-        TargetingWhileMoving.getFieldAimAccel(
-            pos, fieldVel, null, fieldTargetMeters, rangeFloorMeters);
+        AimRateMath.fieldAimAccel(pos, fieldVel, null, fieldTargetMeters, rangeFloorMeters);
     return new AimTarget(true, targetHeading, omegaFf, alphaFf);
   }
 }

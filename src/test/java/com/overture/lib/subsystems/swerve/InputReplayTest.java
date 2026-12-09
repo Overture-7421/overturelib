@@ -9,7 +9,6 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 import com.overture.lib.math.VisionMeasurement;
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import com.overture.lib.utils.Logging;
 import com.overture.lib.utils.MockLogSink;
 import java.io.BufferedReader;
@@ -18,6 +17,7 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -30,8 +30,6 @@ import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Transform2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
-import org.wpilib.math.kinematics.SwerveModulePosition;
-import org.wpilib.math.kinematics.SwerveModuleVelocity;
 import org.wpilib.math.system.DCMotor;
 import org.wpilib.math.util.Units;
 import org.wpilib.tunable.MockTunableBackend;
@@ -40,41 +38,6 @@ import org.wpilib.tunable.TunableRegistry;
 class InputReplayTest {
   private MockLogSink logSink;
   private MockTunableBackend tunableBackend;
-
-  private static final class SyntheticDriveIO implements DrivetrainIO {
-    double dist = 0.0;
-    double vel = 0.0;
-    Rotation2d yaw = Rotation2d.ZERO;
-    double omega = 0.0;
-
-    @Override
-    public void readInputs(Inputs out) {
-      out.odometrySamples.clear();
-      for (int i = 0; i < 4; i++) {
-        out.modulePositions[i] = new SwerveModulePosition(dist, Rotation2d.ZERO);
-        out.moduleStates[i] = new SwerveModuleVelocity(vel, Rotation2d.ZERO);
-        out.driveStatorCurrentsA[i] = 15.0;
-        out.driveSupplyCurrentsA[i] = 8.0;
-        out.driveVoltagesV[i] = 4.0;
-        out.usesTorqueCurrentControl[i] = true;
-      }
-      out.yaw = yaw;
-      out.gyroOmegaRadPerSec = omega;
-      out.pitchDegrees = 0.0;
-      out.rollDegrees = 0.0;
-      out.linearAccelRobot = new Translation2d(0.0, 0.0);
-      out.batteryVoltageV = 12.1;
-    }
-
-    @Override
-    public void setModuleCommands(ModuleCommand[] commands, boolean forceAngleAndBrake) {}
-
-    @Override
-    public void setVoltageDriveStraight(double volts) {}
-
-    @Override
-    public void updateConnectionAlerts() {}
-  }
 
   @BeforeAll
   static void initHal() {
@@ -100,7 +63,11 @@ class InputReplayTest {
   void recordSaveLoadAndReplayReproducesPosesWithinOneMicron(@TempDir Path tempDir)
       throws IOException {
     SwerveChassisConfig cfg = testConfig();
-    SyntheticDriveIO io = new SyntheticDriveIO();
+    InMemoryDrivetrainIO io = new InMemoryDrivetrainIO();
+    Arrays.fill(io.statorCurrentsA, 15.0);
+    Arrays.fill(io.supplyCurrentsA, 8.0);
+    Arrays.fill(io.driveVoltagesV, 4.0);
+    io.batteryVoltageV = 12.1;
     double[] now = {10.0};
     InputRecorder recorder = new InputRecorder();
 
@@ -108,9 +75,8 @@ class InputReplayTest {
       chassis.setInputRecorder(recorder);
       for (int step = 0; step < 30; step++) {
         now[0] = 10.0 + step * 0.02;
-        io.vel = 2.0;
-        io.dist = step * 0.04;
-        io.omega = 0.5;
+        io.setUniformStraightMotion(step * 0.04, 2.0);
+        io.gyroOmegaRadPerSec = 0.5;
         io.yaw = Rotation2d.fromRadians(step * 0.01);
         chassis.periodic();
         if (step == 10 || step == 20) {
