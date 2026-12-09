@@ -1009,6 +1009,26 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   }
 
   /**
+   * Registers a disabled-mode {@link StartPoseAlert} comparing the chassis's live pose against the
+   * selected autonomous routine's expected starting pose. Call once in {@code RobotContainer} so
+   * field crew immediately sees a Driver Station alert (and optional LED trigger via {@code
+   * isMismatchActive()}) if the robot is placed off-mark before autonomous.
+   *
+   * @param expectedStartPose supplier returning the expected starting field pose (may return {@code
+   *     null} when no routine is selected)
+   * @param positionToleranceMeters maximum allowed translation disagreement, in meters
+   * @param headingTolerance maximum allowed wrapped heading disagreement
+   * @return managed {@link StartPoseAlert} polled automatically during {@link #periodic()}
+   */
+  public StartPoseAlert startPoseAlert(
+      Supplier<Pose2d> expectedStartPose,
+      double positionToleranceMeters,
+      Rotation2d headingTolerance) {
+    return loop.registerStartPoseAlert(
+        expectedStartPose, positionToleranceMeters, headingTolerance);
+  }
+
+  /**
    * Returns a one-button in-place wheel-radius characterization command spinning at the default
    * {@code 1.0 rad/s} and publishing the measured wheel radius under {@code
    * /Swerve/Characterization/}. Bind temporarily in test/pit mode to measure tire tread wear.

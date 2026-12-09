@@ -53,7 +53,7 @@ final class ChassisLoopCoordinator {
   final CoastPolicy coastPolicy = new CoastPolicy();
   final HighRateControlLoop highRateLoop;
   private final ReentrantLock controlLock = new ReentrantLock();
-  private final List<OdometrySample> highRateSamples = new ArrayList<>(16);
+  private final OdometrySampleFeeder sampleFeeder = new OdometrySampleFeeder();
   private final double minDrivetrainBudgetAmps;
   private final double maxDrivetrainBudgetAmps;
   private boolean appliedNeutralCoast = false;
@@ -76,6 +76,7 @@ final class ChassisLoopCoordinator {
   private Translation2d pendingCenterOfRotation = kOrigin;
   volatile Translation2d activeCenterOfRotation = kOrigin;
   private final List<SpeedModifier> pendingModifiers = new ArrayList<>(4);
+  private final List<StartPoseAlert> startPoseAlerts = new ArrayList<>(2);
   private volatile HighRateChassisController activeHighRateController = null;
 
   volatile boolean acceptingVisionMeasurements = true;
@@ -83,10 +84,8 @@ final class ChassisLoopCoordinator {
   private ChassisState latestChassisState = null;
   private boolean outputsFlushed = true;
   private double lastPeriodicTimestamp;
-  private double lastOdometryTimestamp = Double.NaN;
   private double lastControlStepTimestamp = Double.NaN;
   private int lastOdometrySampleCount = 0;
-  private int midTickOdometrySamples = 0;
   private int controlStepsThisLoop = 0;
   private boolean wasEnabled = false;
 
@@ -188,6 +187,9 @@ final class ChassisLoopCoordinator {
       updateCoastState(dt);
     } finally {
       controlLock.unlock();
+    }
+    for (int i = 0; i < startPoseAlerts.size(); i++) {
+      startPoseAlerts.get(i).update();
     }
     loopTimer.mark("Odometry");
     outputsFlushed = false;
@@ -301,8 +303,28 @@ final class ChassisLoopCoordinator {
     highRateLoop.close();
     io.close();
     energyBudget.close();
+    for (int i = 0; i < startPoseAlerts.size(); i++) {
+      startPoseAlerts.get(i).close();
+    }
+    startPoseAlerts.clear();
     telemetry.close();
     loopTimer.close();
+  }
+
+  /** Registers a {@link StartPoseAlert} to be polled automatically on each periodic tick. */
+  StartPoseAlert registerStartPoseAlert(
+      java.util.function.Supplier<Pose2d> expectedStartPose,
+      double positionToleranceMeters,
+      Rotation2d headingTolerance) {
+    StartPoseAlert alert =
+        new StartPoseAlert(
+            () -> latestPose,
+            expectedStartPose,
+            enabledSupplier,
+            positionToleranceMeters,
+            headingTolerance);
+    startPoseAlerts.add(alert);
+    return alert;
   }
 
   /** Resolves {@code intent}, steps {@link DrivetrainDynamics}, and sends commands to hardware. */
@@ -373,11 +395,7 @@ final class ChassisLoopCoordinator {
 
   /** Drains buffered 200/250 Hz odometry samples on a 100 Hz mid-tick without CAN refreshAll. */
   private void drainMidTickOdometry() {
-    highRateSamples.clear();
-    if (io.drainHighRateSamples(highRateSamples) <= 0) {
-      return;
-    }
-    OdometrySample newest = applySampleBatch(highRateSamples);
+    OdometrySample newest = sampleFeeder.drainMidTick(io, odometry);
     if (newest != null) {
       latestPose = odometry.getEstimatedPosition();
       if (newest.moduleStates() != null) {
@@ -387,29 +405,6 @@ final class ChassisLoopCoordinator {
         ioInputs.gyroOmegaRadPerSec = newest.gyroOmegaRadPerSec();
       }
     }
-  }
-
-  /** Feeds chronological non-duplicate samples from {@code batch} and returns the latest one. */
-  private OdometrySample applySampleBatch(List<OdometrySample> batch) {
-    OdometrySample newest = null;
-    for (int i = 0; i < batch.size(); i++) {
-      OdometrySample s = batch.get(i);
-      if (SampleTimeMath.isDuplicateOrStale(s.timestampSeconds(), lastOdometryTimestamp)) {
-        continue;
-      }
-      odometry.updateWithTime(
-          s.timestampSeconds(),
-          s.yaw(),
-          s.modulePositions(),
-          s.accelXMps2(),
-          s.accelYMps2(),
-          s.pitchDegrees(),
-          s.rollDegrees());
-      lastOdometryTimestamp = s.timestampSeconds();
-      midTickOdometrySamples++;
-      newest = s;
-    }
-    return newest;
   }
 
   /** Measures elapsed loop period in seconds, clamping to nominal loop time on spikes. */
@@ -424,8 +419,7 @@ final class ChassisLoopCoordinator {
   private ChassisState updateOdometry(double dt) {
     double now = clockSeconds.getAsDouble();
     Translation2d imuAccel = ioInputs.linearAccelRobot;
-    lastOdometrySampleCount = midTickOdometrySamples + feedOdometrySamples(now, imuAccel);
-    midTickOdometrySamples = 0;
+    lastOdometrySampleCount = sampleFeeder.feedPeriodic(odometry, ioInputs, now, imuAccel);
     latestPose = odometry.getEstimatedPosition();
     currentSpeeds = kinematics.toChassisVelocities(ioInputs.moduleStates);
     currentAccels = new ChassisAccels(currentSpeeds, lastSpeeds, dt);
@@ -461,27 +455,6 @@ final class ChassisLoopCoordinator {
             dt,
             now);
     dynamics.setExternalCurrentBudgetCeilingAmps(combinedBudgetA);
-  }
-
-  /** Feeds all drained high-rate samples and the loop-time sample into the pose estimator. */
-  private int feedOdometrySamples(double now, Translation2d loopImuAccel) {
-    int before = midTickOdometrySamples;
-    applySampleBatch(ioInputs.odometrySamples);
-    int applied = midTickOdometrySamples - before;
-    midTickOdometrySamples = before;
-    if (applied == 0 || !SampleTimeMath.isDuplicateOrStale(now, lastOdometryTimestamp)) {
-      odometry.updateWithTime(
-          now,
-          ioInputs.yaw,
-          ioInputs.modulePositions,
-          loopImuAccel.getX(),
-          loopImuAccel.getY(),
-          ioInputs.pitchDegrees,
-          ioInputs.rollDegrees);
-      lastOdometryTimestamp = now;
-      applied++;
-    }
-    return applied;
   }
 
   /**
