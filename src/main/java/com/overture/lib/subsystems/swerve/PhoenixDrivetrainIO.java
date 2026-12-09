@@ -135,9 +135,11 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
       }
       Rotation2d yaw = pigeon.getLatencyCompensatedRotation2d();
       Translation2d accel = pigeon.getCachedLinearAccelerationMetersPerSecondSquared();
+      double pitchDeg = pigeon.getCachedPitchDegrees();
+      double rollDeg = pigeon.getCachedRollDegrees();
       double meanLatency = SampleTimeMath.averageLatencySeconds(latencyScratch);
       double ts = SampleTimeMath.latencyCompensatedTimestamp(Timer.getTimestamp(), meanLatency);
-      return new OdometrySample(ts, yaw, positions, accel.getX(), accel.getY());
+      return new OdometrySample(ts, yaw, positions, accel.getX(), accel.getY(), pitchDeg, rollDeg);
     }
   }
 
@@ -163,6 +165,8 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
       }
       out.yaw = pigeon.getLatencyCompensatedRotation2d();
       out.gyroOmegaRadPerSec = pigeon.getCachedAngularVelocityZRadiansPerSecond();
+      out.pitchDegrees = pigeon.getCachedPitchDegrees();
+      out.rollDegrees = pigeon.getCachedRollDegrees();
       out.linearAccelRobot = pigeon.getCachedLinearAccelerationMetersPerSecondSquared();
     }
     out.batteryVoltageV = RobotController.getBatteryVoltage();

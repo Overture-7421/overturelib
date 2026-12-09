@@ -46,7 +46,9 @@ class OdometrySamplerTest {
   void queuePreservesFifoOrderAndDropsOldestOnOverflow() {
     OdometryQueue q = new OdometryQueue(3);
     for (int i = 1; i <= 5; i++) {
-      q.offer(new OdometrySample(i * 0.004, Rotation2d.ZERO, uniformPositions(i * 0.01), 0.0, 0.0));
+      q.offer(
+          new OdometrySample(
+              i * 0.004, Rotation2d.ZERO, uniformPositions(i * 0.01), 0.0, 0.0, 0.0, 0.0));
     }
     assertEquals(3, q.size());
     assertEquals(2L, q.droppedCount());
@@ -71,7 +73,13 @@ class OdometrySamplerTest {
             () -> {
               t[0] += 0.004;
               return new OdometrySample(
-                  t[0], Rotation2d.ZERO, uniformPositions(refreshCount[0] * 0.01), 0.0, 0.0);
+                  t[0],
+                  Rotation2d.ZERO,
+                  uniformPositions(refreshCount[0] * 0.01),
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0);
             },
             queue,
             250.0)) {

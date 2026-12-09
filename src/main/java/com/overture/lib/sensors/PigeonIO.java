@@ -98,6 +98,24 @@ interface PigeonIO {
   double getPitchDegrees();
 
   /**
+   * Returns cached pitch angle in degrees from the most recent batched refresh.
+   *
+   * @return cached pitch angle in degrees
+   */
+  default double getCachedPitchDegrees() {
+    return 0.0;
+  }
+
+  /**
+   * Returns cached roll angle in degrees from the most recent batched refresh.
+   *
+   * @return cached roll angle in degrees
+   */
+  default double getCachedRollDegrees() {
+    return 0.0;
+  }
+
+  /**
    * Refreshes and returns current roll angle in degrees.
    *
    * @return refreshed roll angle in degrees

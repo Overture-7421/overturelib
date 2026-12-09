@@ -382,6 +382,28 @@ public class OverPigeon implements AutoCloseable {
   }
 
   /**
+   * Returns cached chassis pitch angle in degrees from the most recent batched refresh without
+   * performing an extra CAN read. Use this inside high-rate odometry loops after refreshing {@link
+   * #getChassisSignals()}.
+   *
+   * @return cached pitch angle in degrees
+   */
+  public double getCachedPitchDegrees() {
+    return io.getCachedPitchDegrees();
+  }
+
+  /**
+   * Returns cached chassis roll angle in degrees from the most recent batched refresh without
+   * performing an extra CAN read. Use this inside high-rate odometry loops after refreshing {@link
+   * #getChassisSignals()}.
+   *
+   * @return cached roll angle in degrees
+   */
+  public double getCachedRollDegrees() {
+    return io.getCachedRollDegrees();
+  }
+
+  /**
    * Refreshes and returns the current roll angle in degrees. Use this for sideways tip detection or
    * level-climb checks.
    *

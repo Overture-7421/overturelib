@@ -91,6 +91,17 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     /** Additional 1-sigma gyro heading noise per radian turned, dimensionless fraction. */
     public double odometryTurnNoise = 0.004;
 
+    /* ----------------------------------- Tilt de-weighting ----------------------------------- */
+
+    /** Combined chassis tilt (pitch/roll) above which planar odometry begins de-weighting, deg. */
+    public double tiltDeweightStartDegrees = 4.0;
+
+    /** Combined chassis tilt at which planar wheel translation is fully zeroed, in degrees. */
+    public double tiltDeweightMaxDegrees = 25.0;
+
+    /** Maximum 1-sigma odometry position noise multiplier reached at max tilt ({@code >= 1.0}). */
+    public double tiltMaxNoiseMultiplier = 4.0;
+
     /* ----------------------------------- Slip detection ----------------------------------- */
 
     /**
@@ -430,6 +441,40 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
       SwerveModulePosition[] modulePositions,
       double imuAxMetersPerSecondSquared,
       double imuAyMetersPerSecondSquared) {
+    return updateWithTime(
+        currentTimeSeconds,
+        gyroAngle,
+        modulePositions,
+        imuAxMetersPerSecondSquared,
+        imuAyMetersPerSecondSquared,
+        0.0,
+        0.0);
+  }
+
+  /**
+   * Updates the estimator at an explicit timestamp with wheel/gyro odometry, robot-frame linear
+   * acceleration, and chassis pitch/roll angles for tilt-aware ramp/bump de-weighting. Called each
+   * tick by {@code SwerveChassis}; use this directly in offline replays that include tilt data.
+   *
+   * @param currentTimeSeconds current timestamp, in seconds
+   * @param gyroAngle current gyro heading
+   * @param modulePositions current swerve module positions
+   * @param imuAxMetersPerSecondSquared forward (+X) gravity-compensated IMU acceleration in {@code
+   *     m/s^2}, or {@link Double#NaN} when unavailable
+   * @param imuAyMetersPerSecondSquared leftward (+Y) gravity-compensated IMU acceleration in {@code
+   *     m/s^2}, or {@link Double#NaN} when unavailable
+   * @param pitchDegrees chassis pitch angle from the IMU, in degrees
+   * @param rollDegrees chassis roll angle from the IMU, in degrees
+   * @return updated pose estimate
+   */
+  public Pose2d updateWithTime(
+      double currentTimeSeconds,
+      Rotation2d gyroAngle,
+      SwerveModulePosition[] modulePositions,
+      double imuAxMetersPerSecondSquared,
+      double imuAyMetersPerSecondSquared,
+      double pitchDegrees,
+      double rollDegrees) {
     Objects.requireNonNull(gyroAngle, "gyroAngle");
     Objects.requireNonNull(modulePositions, "modulePositions");
 
@@ -457,11 +502,35 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
         safeDt,
         stepQBody,
         slipStepOut);
+    applyTiltDeweighting(pitchDegrees, rollDegrees);
 
     propagateLivePose(dtheta);
     recordSnapshot(timestampSec, slipStepOut.fusedDx, slipStepOut.fusedDy, dtheta, dtheta / safeDt);
     poseEstimate = new Pose2d(poseX, poseY, new Rotation2d(poseThetaRad));
     return poseEstimate;
+  }
+
+  /** Scales planar twist translation and inflates planar process noise when chassis is tilted. */
+  private void applyTiltDeweighting(double pitchDegrees, double rollDegrees) {
+    double tiltDeg = TiltMath.totalTiltDegrees(pitchDegrees, rollDegrees);
+    double scale =
+        TiltMath.translationScale(
+            tiltDeg, config.tiltDeweightStartDegrees, config.tiltDeweightMaxDegrees);
+    if (scale < 1.0) {
+      slipStepOut.fusedDx *= scale;
+      slipStepOut.fusedDy *= scale;
+      double noiseScale =
+          TiltMath.noiseInflationFactor(
+              tiltDeg,
+              config.tiltDeweightStartDegrees,
+              config.tiltDeweightMaxDegrees,
+              config.tiltMaxNoiseMultiplier);
+      double varScale = noiseScale * noiseScale;
+      stepQBody[0] *= varScale;
+      stepQBody[1] *= varScale;
+      stepQBody[3] *= varScale;
+      stepQBody[4] *= varScale;
+    }
   }
 
   /**

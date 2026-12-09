@@ -44,6 +44,10 @@ final class PoseEstimatorConfigCopier {
     dst.odometryHeadingNoiseRadians =
         clampFinite(src.odometryHeadingNoiseRadians, 0.0, 0.02, 0.0004);
     dst.odometryTurnNoise = clampFinite(src.odometryTurnNoise, 0.0, 0.1, 0.004);
+    dst.tiltDeweightStartDegrees = clampFinite(src.tiltDeweightStartDegrees, 0.5, 20.0, 4.0);
+    dst.tiltDeweightMaxDegrees =
+        clampFinite(src.tiltDeweightMaxDegrees, dst.tiltDeweightStartDegrees + 1.0, 60.0, 25.0);
+    dst.tiltMaxNoiseMultiplier = clampFinite(src.tiltMaxNoiseMultiplier, 1.0, 20.0, 4.0);
   }
 
   /** Copies wheel-slip detection and optional IMU velocity blending fields with clamping. */

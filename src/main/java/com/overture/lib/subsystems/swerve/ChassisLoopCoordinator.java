@@ -275,13 +275,21 @@ final class ChassisLoopCoordinator {
           sample.yaw(),
           sample.modulePositions(),
           sample.accelXMps2(),
-          sample.accelYMps2());
+          sample.accelYMps2(),
+          sample.pitchDegrees(),
+          sample.rollDegrees());
       lastOdometryTimestamp = sample.timestampSeconds();
       applied++;
     }
     if (applied == 0 || !SampleTimeMath.isDuplicateOrStale(now, lastOdometryTimestamp)) {
       odometry.updateWithTime(
-          now, ioInputs.yaw, ioInputs.modulePositions, loopImuAccel.getX(), loopImuAccel.getY());
+          now,
+          ioInputs.yaw,
+          ioInputs.modulePositions,
+          loopImuAccel.getX(),
+          loopImuAccel.getY(),
+          ioInputs.pitchDegrees,
+          ioInputs.rollDegrees);
       lastOdometryTimestamp = now;
       applied++;
     }

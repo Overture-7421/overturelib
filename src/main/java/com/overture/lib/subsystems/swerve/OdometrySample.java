@@ -16,10 +16,14 @@ import org.wpilib.math.kinematics.SwerveModulePosition;
  * @param modulePositions 4-element array of wheel positions (FL, FR, BL, BR)
  * @param accelXMps2 gravity-compensated robot-frame +X linear acceleration, in m/s^2 (or NaN)
  * @param accelYMps2 gravity-compensated robot-frame +Y linear acceleration, in m/s^2 (or NaN)
+ * @param pitchDegrees chassis pitch angle from the IMU, in degrees
+ * @param rollDegrees chassis roll angle from the IMU, in degrees
  */
 record OdometrySample(
     double timestampSeconds,
     Rotation2d yaw,
     SwerveModulePosition[] modulePositions,
     double accelXMps2,
-    double accelYMps2) {}
+    double accelYMps2,
+    double pitchDegrees,
+    double rollDegrees) {}

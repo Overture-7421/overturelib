@@ -42,6 +42,8 @@ interface DrivetrainIO {
     final List<OdometrySample> odometrySamples = new ArrayList<>(16);
     Rotation2d yaw = Rotation2d.ZERO;
     double gyroOmegaRadPerSec = 0.0;
+    double pitchDegrees = 0.0;
+    double rollDegrees = 0.0;
     Translation2d linearAccelRobot = new Translation2d(Double.NaN, Double.NaN);
     double batteryVoltageV = 12.0;
   }
