@@ -215,6 +215,16 @@ final class SwerveModule {
     return inputs.driveSupplyCurrentA;
   }
 
+  /** Returns the latest measured drive motor temperature in degrees Celsius, or {@code NaN}. */
+  double getDriveTempCelsius() {
+    return inputs.driveTempC;
+  }
+
+  /** Returns the latest measured turn motor temperature in degrees Celsius, or {@code NaN}. */
+  double getTurnTempCelsius() {
+    return inputs.turnTempC;
+  }
+
   /** Updates Driver Station disconnection alerts for this module's motors and encoder. */
   void updateConnectionAlerts() {
     io.updateConnectionAlerts();

@@ -35,6 +35,8 @@ interface DrivetrainIO {
     final double[] driveVoltagesV = new double[4];
     final double[] driveClosedLoopFeedForward = new double[4];
     final boolean[] usesTorqueCurrentControl = new boolean[4];
+    final double[] driveTempsC = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
+    final double[] turnTempsC = {Double.NaN, Double.NaN, Double.NaN, Double.NaN};
     Rotation2d yaw = Rotation2d.ZERO;
     double gyroOmegaRadPerSec = 0.0;
     Translation2d linearAccelRobot = new Translation2d(Double.NaN, Double.NaN);

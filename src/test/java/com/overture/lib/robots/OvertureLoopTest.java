@@ -6,6 +6,8 @@ package com.overture.lib.robots;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.overture.lib.utils.Logging;
+import com.overture.lib.utils.MockLogSink;
 import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
@@ -21,6 +23,7 @@ class OvertureLoopTest {
   @BeforeEach
   void setUp() {
     HAL.initialize();
+    Logging.registerSink(new MockLogSink());
     DriverStationSim.setEnabled(true);
     DriverStationSim.notifyNewData();
     CommandScheduler.getInstance().cancelAll();
@@ -33,6 +36,7 @@ class OvertureLoopTest {
     OvertureLoop.clearPostFlushes();
     CommandScheduler.getInstance().cancelAll();
     CommandScheduler.getInstance().unregisterAllSubsystems();
+    Logging.resetSink();
   }
 
   @Test

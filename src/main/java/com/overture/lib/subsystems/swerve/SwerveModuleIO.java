@@ -24,6 +24,8 @@ interface SwerveModuleIO {
     double driveFeedForward;
     double driveStatorCurrentA;
     double driveSupplyCurrentA;
+    double driveTempC = Double.NaN;
+    double turnTempC = Double.NaN;
   }
 
   /** Returns Phoenix status signals to include in batched CAN refreshes (empty in tests). */

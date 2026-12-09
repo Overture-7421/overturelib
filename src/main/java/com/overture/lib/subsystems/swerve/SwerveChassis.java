@@ -105,6 +105,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   @Override
   public void close() {
     OvertureLoop.unregisterPostFlush(flushHook);
+    loop.close();
   }
 
   /**

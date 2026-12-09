@@ -4,6 +4,7 @@
 
 package com.overture.lib.robots;
 
+import com.overture.lib.utils.LoopTimer;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -25,9 +26,18 @@ import org.wpilib.tunable.TunableRegistry;
  */
 public final class OvertureLoop {
   private static final List<Runnable> postFlushHooks = new CopyOnWriteArrayList<>();
+  private static LoopTimer loopTimer;
 
   /** Utility class; not instantiable. */
   private OvertureLoop() {}
+
+  /** Lazily initializes the shared loop timer so static class loading never touches HAL alerts. */
+  private static LoopTimer timer() {
+    if (loopTimer == null) {
+      loopTimer = new LoopTimer("/OvertureLoop");
+    }
+    return loopTimer;
+  }
 
   /**
    * Registers a post-scheduler flush hook executed at the end of every {@link #run()} call,
@@ -72,10 +82,16 @@ public final class OvertureLoop {
    * so commands take effect on the same 20 ms tick.
    */
   public static void run() {
+    LoopTimer timer = timer();
+    timer.begin();
     TunableRegistry.update();
+    timer.mark("Tunables");
     CommandScheduler.getInstance().run();
+    timer.mark("Scheduler");
     for (Runnable hook : postFlushHooks) {
       hook.run();
     }
+    timer.mark("PostFlush");
+    timer.end();
   }
 }

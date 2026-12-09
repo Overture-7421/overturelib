@@ -290,6 +290,9 @@ public final class SwerveChassisConfig {
   /** Drive Slot 1 viscous current (A per wheel rps) cancelled during active braking. */
   public final double brakeDragKVAmpsPerWheelRps;
 
+  /** Motor temperature warning alert threshold in degrees Celsius (default {@code 80.0 C}). */
+  public final double motorTempWarnC;
+
   /** Resolves the chassis profile, CAN bus, four corners, and controllers from {@code b}. */
   private SwerveChassisConfig(Builder b) {
     this.profile = b.profileBuilder.build();
@@ -330,6 +333,7 @@ public final class SwerveChassisConfig {
     this.batteryVoltageFloorV = b.batteryVoltageFloorV;
     this.minDrivetrainBudgetAmps = b.minDrivetrainBudgetAmps;
     this.maxDrivetrainBudgetAmps = b.maxDrivetrainBudgetAmps;
+    this.motorTempWarnC = b.motorTempWarnC;
   }
 
   /**
@@ -389,6 +393,7 @@ public final class SwerveChassisConfig {
     double batteryVoltageFloorV = 9.4;
     double minDrivetrainBudgetAmps = 55.0;
     double maxDrivetrainBudgetAmps = 115.0;
+    double motorTempWarnC = 80.0;
 
     /**
      * Sets the drivetrain CAN bus by name (e.g. {@code "OverCANivore"} or {@code "rio"}). Use this
@@ -792,6 +797,22 @@ public final class SwerveChassisConfig {
      */
     public Builder dodgeConfig(SwerveDodge.Config config) {
       this.dodgeConfig = Objects.requireNonNull(config, "config");
+      return this;
+    }
+
+    /**
+     * Sets the temperature threshold above which swerve drive and turn motors raise a Driver
+     * Station overheat warning alert. Use this to alert pit crew early during back-to-back playoff
+     * matches; defaults to {@code 80.0 C}.
+     *
+     * @param warnTempCelsius warning threshold in degrees Celsius (must be positive and finite)
+     * @return this builder for chaining
+     */
+    public Builder motorTempWarnC(double warnTempCelsius) {
+      if (!Double.isFinite(warnTempCelsius) || warnTempCelsius <= 0.0) {
+        throw new IllegalArgumentException("motorTempWarnC must be finite and > 0");
+      }
+      this.motorTempWarnC = warnTempCelsius;
       return this;
     }
 

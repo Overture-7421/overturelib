@@ -17,28 +17,53 @@ import org.wpilib.tunable.TunableConfig;
 import org.wpilib.tunable.TunableOption;
 import org.wpilib.tunable.TunableTable;
 import org.wpilib.tunable.Tunables;
+import org.wpilib.util.Alert;
 
 /**
  * Package-private telemetry publisher, connection-alert scheduler, and dashboard tunable binder for
  * {@link SwerveChassis}.
  */
-final class ChassisTelemetry {
+final class ChassisTelemetry implements AutoCloseable {
   private static final double kAlertPeriodSeconds = 0.25;
+  private static final double kTempAlertHysteresisC = 5.0;
 
   private final String[] moduleFeedForwardPaths = new String[4];
   private final String[] moduleAppliedVoltagePaths = new String[4];
+  private final String[] moduleDriveTempPaths = new String[4];
+  private final String[] moduleTurnTempPaths = new String[4];
+  private final Alert[] driveTempAlerts = new Alert[4];
+  private final Alert[] turnTempAlerts = new Alert[4];
+  private final boolean[] driveTempHigh = new boolean[4];
+  private final boolean[] turnTempHigh = new boolean[4];
+  private final double motorTempWarnC;
   private double lastAlertTimestamp = 0.0;
 
   /**
-   * Precomputes per-module telemetry paths from resolved module names.
+   * Precomputes per-module telemetry paths and overheat alerts from resolved module configs.
    *
    * @param resolvedMods four resolved module configurations (FL, FR, BL, BR)
+   * @param motorTempWarnC motor overheat warning threshold in degrees Celsius
    */
-  ChassisTelemetry(ResolvedModuleConfig[] resolvedMods) {
+  ChassisTelemetry(ResolvedModuleConfig[] resolvedMods, double motorTempWarnC) {
+    this.motorTempWarnC = motorTempWarnC;
     for (int i = 0; i < 4; i++) {
       String name = resolvedMods[i].moduleName();
       moduleFeedForwardPaths[i] = "/Swerve/Modules/" + name + "/FeedForward";
       moduleAppliedVoltagePaths[i] = "/Swerve/Modules/" + name + "/AppliedVoltage";
+      moduleDriveTempPaths[i] = "/Swerve/Modules/" + name + "/DriveTempC";
+      moduleTurnTempPaths[i] = "/Swerve/Modules/" + name + "/TurnTempC";
+      driveTempAlerts[i] =
+          new Alert(
+              "Thermal",
+              name + " Drive Temp",
+              name + " drive motor exceeded " + motorTempWarnC + " C",
+              Alert.Level.MEDIUM);
+      turnTempAlerts[i] =
+          new Alert(
+              "Thermal",
+              name + " Turn Temp",
+              name + " turn motor exceeded " + motorTempWarnC + " C",
+              Alert.Level.MEDIUM);
     }
   }
 
@@ -103,7 +128,7 @@ final class ChassisTelemetry {
     publishChassisAndDynamics(latestPose, currentSpeeds, activeCor, dynamics);
     publishPoseEstimator(odometry);
     publishModules(ioInputs, lastCommandedStates);
-    updateAlertsIfDue(now, io);
+    updateAlertsIfDue(now, io, ioInputs);
   }
 
   /** Logs robot pose, desired/measured speeds, active pivot, and online dynamics estimates. */
@@ -191,14 +216,67 @@ final class ChassisTelemetry {
           ioInputs.driveVoltagesV[i],
           "V",
           Logging.Destination.LOG_ONLY);
+      if (Double.isFinite(ioInputs.driveTempsC[i])) {
+        Logging.logDouble(
+            moduleDriveTempPaths[i], ioInputs.driveTempsC[i], "C", Logging.Destination.LOG_ONLY);
+      }
+      if (Double.isFinite(ioInputs.turnTempsC[i])) {
+        Logging.logDouble(
+            moduleTurnTempPaths[i], ioInputs.turnTempsC[i], "C", Logging.Destination.LOG_ONLY);
+      }
     }
   }
 
-  /** Refreshes CAN disconnection alerts at 4 Hz to avoid per-tick overhead. */
-  private void updateAlertsIfDue(double now, DrivetrainIO io) {
+  /** Refreshes CAN disconnection and motor overheat alerts at 4 Hz. */
+  private void updateAlertsIfDue(double now, DrivetrainIO io, DrivetrainIO.Inputs ioInputs) {
     if (now - lastAlertTimestamp >= kAlertPeriodSeconds) {
       lastAlertTimestamp = now;
       io.updateConnectionAlerts();
+      updateTempAlerts(ioInputs);
+    }
+  }
+
+  /** Updates hysteretic overheat warning alerts for all eight drive and turn motors (NaN-safe). */
+  private void updateTempAlerts(DrivetrainIO.Inputs ioInputs) {
+    double clearThreshold = motorTempWarnC - kTempAlertHysteresisC;
+    for (int i = 0; i < 4; i++) {
+      driveTempHigh[i] =
+          evaluateTempFlag(
+              ioInputs.driveTempsC[i], driveTempHigh[i], motorTempWarnC, clearThreshold);
+      driveTempAlerts[i].set(driveTempHigh[i]);
+      turnTempHigh[i] =
+          evaluateTempFlag(ioInputs.turnTempsC[i], turnTempHigh[i], motorTempWarnC, clearThreshold);
+      turnTempAlerts[i].set(turnTempHigh[i]);
+    }
+  }
+
+  /**
+   * Computes the next hysteretic overheat state, returning {@code false} when temp is non-finite.
+   */
+  static boolean evaluateTempFlag(
+      double tempC, boolean wasHigh, double warnThresholdC, double clearThresholdC) {
+    if (!Double.isFinite(tempC)) {
+      return false;
+    }
+    return wasHigh ? tempC > clearThresholdC : tempC >= warnThresholdC;
+  }
+
+  /** Returns whether any drive or turn motor overheat alert is currently active. */
+  boolean isAnyMotorOverheating() {
+    for (int i = 0; i < 4; i++) {
+      if (driveTempHigh[i] || turnTempHigh[i]) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Releases all per-module thermal alert resources. */
+  @Override
+  public void close() {
+    for (int i = 0; i < 4; i++) {
+      driveTempAlerts[i].close();
+      turnTempAlerts[i].close();
     }
   }
 }

@@ -16,6 +16,7 @@ import com.overture.lib.subsystems.swerve.SwerveChassisConfig.ResolvedModuleConf
 import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 import org.wpilib.units.measure.Current;
+import org.wpilib.units.measure.Temperature;
 import org.wpilib.units.measure.Voltage;
 
 /**
@@ -35,6 +36,8 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   private final StatusSignal<Current> driveSupplyCurrentSignal;
   private final StatusSignal<Angle> turnAngleSignal;
   private final StatusSignal<AngularVelocity> turnVelocitySignal;
+  private final StatusSignal<Temperature> driveTempSignal;
+  private final StatusSignal<Temperature> turnTempSignal;
   private final BaseStatusSignal[] inputSignals;
 
   private final PositionVoltage turnVoltage = new PositionVoltage(0);
@@ -63,7 +66,14 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     this.driveSupplyCurrentSignal = driveMotor.getSupplyCurrent(false);
     this.turnAngleSignal = turnMotor.getPosition(false);
     this.turnVelocitySignal = turnMotor.getVelocity(false);
+    this.driveTempSignal = driveMotor.getDeviceTemp(false);
+    this.turnTempSignal = turnMotor.getDeviceTemp(false);
+    this.inputSignals = configureAndCollectSignals();
+    BaseStatusSignal.refreshAll(inputSignals);
+  }
 
+  /** Sets Phoenix CAN update frequencies for all module signals and returns the batched array. */
+  private BaseStatusSignal[] configureAndCollectSignals() {
     BaseStatusSignal.setUpdateFrequencyForAll(
         200.0, drivePositionSignal, driveVelocitySignal, turnAngleSignal, turnVelocitySignal);
     BaseStatusSignal.setUpdateFrequencyForAll(
@@ -72,20 +82,19 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
         driveSupplyCurrentSignal,
         driveVoltageSignal,
         driveFeedForwardSignal);
-
-    this.inputSignals =
-        new BaseStatusSignal[] {
-          drivePositionSignal,
-          driveVelocitySignal,
-          driveVoltageSignal,
-          driveFeedForwardSignal,
-          driveStatorCurrentSignal,
-          driveSupplyCurrentSignal,
-          turnAngleSignal,
-          turnVelocitySignal
-        };
-
-    BaseStatusSignal.refreshAll(inputSignals);
+    BaseStatusSignal.setUpdateFrequencyForAll(4.0, driveTempSignal, turnTempSignal);
+    return new BaseStatusSignal[] {
+      drivePositionSignal,
+      driveVelocitySignal,
+      driveVoltageSignal,
+      driveFeedForwardSignal,
+      driveStatorCurrentSignal,
+      driveSupplyCurrentSignal,
+      turnAngleSignal,
+      turnVelocitySignal,
+      driveTempSignal,
+      turnTempSignal
+    };
   }
 
   @Override
@@ -105,6 +114,17 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     out.driveFeedForward = driveFeedForwardSignal.getValueAsDouble();
     out.driveStatorCurrentA = driveStatorCurrentSignal.getValueAsDouble();
     out.driveSupplyCurrentA = driveSupplyCurrentSignal.getValueAsDouble();
+    out.driveTempC = readOptionalTempC(driveTempSignal);
+    out.turnTempC = readOptionalTempC(turnTempSignal);
+  }
+
+  /** Returns device temperature in Celsius when the signal is OK and finite, else {@code NaN}. */
+  private static double readOptionalTempC(StatusSignal<Temperature> signal) {
+    if (!signal.getStatus().isOK()) {
+      return Double.NaN;
+    }
+    double val = signal.getValueAsDouble();
+    return Double.isFinite(val) ? val : Double.NaN;
   }
 
   @Override

@@ -12,6 +12,7 @@ import com.overture.lib.subsystems.swerve.dynamics.ChassisProfile;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.StepResult;
+import com.overture.lib.utils.LoopTimer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -43,6 +44,7 @@ final class ChassisLoopCoordinator {
   final SlipAwarePoseEstimator odometry;
   final DrivetrainDynamics dynamics;
   final ChassisTelemetry telemetry;
+  final LoopTimer loopTimer;
 
   private final SwerveModuleVelocity[] lastCommandedStates = {
     new SwerveModuleVelocity(),
@@ -88,7 +90,8 @@ final class ChassisLoopCoordinator {
     this.clockSeconds = clockSeconds;
     this.enabledSupplier = enabledSupplier;
     this.lastPeriodicTimestamp = clockSeconds.getAsDouble();
-    this.telemetry = new ChassisTelemetry(config.modules());
+    this.telemetry = new ChassisTelemetry(config.modules(), config.motorTempWarnC);
+    this.loopTimer = new LoopTimer("/Swerve/LoopTime");
     this.kinematics = new SwerveDriveKinematics(profile.moduleLocations());
 
     io.readInputs(ioInputs);
@@ -134,9 +137,12 @@ final class ChassisLoopCoordinator {
     if (!outputsFlushed && latestChassisState != null) {
       flushOutputs();
     }
+    loopTimer.begin();
     io.readInputs(ioInputs);
+    loopTimer.mark("Sensors");
     double dt = measurePeriod();
     latestChassisState = updateOdometry(dt);
+    loopTimer.mark("Odometry");
     outputsFlushed = false;
   }
 
@@ -178,6 +184,7 @@ final class ChassisLoopCoordinator {
     if (!characterizing) {
       dispatchDynamicsStep(state);
     }
+    loopTimer.mark("Dynamics");
     telemetry.publishAll(
         state.timestampSeconds(),
         latestPose,
@@ -188,8 +195,16 @@ final class ChassisLoopCoordinator {
         ioInputs,
         lastCommandedStates,
         io);
+    loopTimer.mark("Telemetry");
+    loopTimer.end();
     clearLoopIntents();
     outputsFlushed = true;
+  }
+
+  /** Releases internal telemetry alerts and loop-timer resources. */
+  void close() {
+    telemetry.close();
+    loopTimer.close();
   }
 
   /** Resolves desired velocity intent, steps {@link DrivetrainDynamics}, and sends commands. */

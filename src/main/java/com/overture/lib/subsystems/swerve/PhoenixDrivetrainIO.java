@@ -69,6 +69,8 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
       out.driveVoltagesV[i] = modules[i].getVoltageDrive();
       out.driveClosedLoopFeedForward[i] = modules[i].getClosedLoopFeedForward();
       out.usesTorqueCurrentControl[i] = modules[i].usesTorqueCurrentControl();
+      out.driveTempsC[i] = modules[i].getDriveTempCelsius();
+      out.turnTempsC[i] = modules[i].getTurnTempCelsius();
     }
     out.yaw = pigeon.getLatencyCompensatedRotation2d();
     out.gyroOmegaRadPerSec = pigeon.getCachedAngularVelocityZRadiansPerSecond();
