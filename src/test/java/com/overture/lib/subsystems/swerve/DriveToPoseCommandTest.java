@@ -62,6 +62,12 @@ class DriveToPoseCommandTest {
     assertEquals(0.0, PoseProfileMath.ffScale(0.05, 0.10, 0.80), 1e-9);
     assertEquals(0.5, PoseProfileMath.ffScale(0.45, 0.10, 0.80), 1e-9);
     assertEquals(1.0, PoseProfileMath.ffScale(1.20, 0.10, 0.80), 1e-9);
+
+    // 100 Hz stale mid-tick velocity must never pull the profile backward, while wall stalls
+    // (measured == 0) must still hold without winding up.
+    assertEquals(0.08, PoseProfileMath.stepApproachSpeed(0.0, 0.0, 3.0, 4.0, 0.02), 1e-9);
+    assertEquals(0.08, PoseProfileMath.stepApproachSpeed(0.08, 0.0, 3.0, 4.0, 0.02), 1e-9);
+    assertEquals(0.445, PoseProfileMath.stepApproachSpeed(0.445, 0.332, 3.5, 5.65, 0.01), 1e-9);
   }
 
   @Test
@@ -97,9 +103,17 @@ class DriveToPoseCommandTest {
         ChassisSpeeds sp = chassis.getCurrentSpeeds();
         double speed = Math.hypot(sp.vxMetersPerSecond, sp.vyMetersPerSecond);
         if (step > 0 && speed > prevSpeed) {
+          double accel = (speed - prevSpeed) / 0.02;
           assertTrue(
-              (speed - prevSpeed) / 0.02 <= constraints.maxAccelMps2() + 0.6,
-              "upward accel exceeded constraint");
+              accel <= constraints.maxAccelMps2() + 0.6,
+              "upward accel exceeded constraint at step="
+                  + step
+                  + " prev="
+                  + prevSpeed
+                  + " speed="
+                  + speed
+                  + " accel="
+                  + accel);
         }
         prevSpeed = speed;
       }
