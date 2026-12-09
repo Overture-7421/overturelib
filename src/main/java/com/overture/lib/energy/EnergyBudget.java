@@ -13,6 +13,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.function.DoubleConsumer;
 import java.util.function.DoubleSupplier;
 
@@ -38,8 +40,30 @@ public final class EnergyBudget implements AutoCloseable {
 
   private static final double kBaselineElectronicsAmps = 4.0;
   private static final double kMaxUnconstrainedTotalAmps = 240.0;
-  private static final double kQuantizeStepAmps = 5.0;
-  private static final double kHardwareUpdateCooldownSeconds = 0.50;
+  private static final double kQuantizeStepAmps = 10.0;
+  private static final double kHardwareUpdateCooldownSeconds = 2.5;
+  private static final ExecutorService kConfigExecutor =
+      Executors.newSingleThreadExecutor(
+          r -> {
+            Thread t = new Thread(r, "OvertureHardwareConfig");
+            t.setDaemon(true);
+            return t;
+          });
+
+  /**
+   * Queues a non-blocking hardware configuration update (such as a Phoenix 6 current-limit or
+   * neutral-mode {@code apply(...)} call) on the single shared background config thread. Using one
+   * serialized thread across the drivetrain and all mechanisms prevents concurrent native config
+   * races and keeps the main robot loop unblocked.
+   *
+   * @param configTask blocking vendor configuration action to execute asynchronously
+   */
+  public static void executeConfigAsync(Runnable configTask) {
+    Objects.requireNonNull(configTask, "configTask");
+    if (!kConfigExecutor.isShutdown()) {
+      kConfigExecutor.execute(configTask);
+    }
+  }
 
   private static final class ConsumerEntry {
     final String name;
