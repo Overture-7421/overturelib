@@ -125,6 +125,48 @@ class DriveToPoseCommandTest {
     }
   }
 
+  @Test
+  void aimAtMovingTargetWithOffCenterRearShooterDoesNotTwitch() {
+    SwerveChassisConfig config = testConfig();
+    InMemoryDrivetrainIO io = InMemoryDrivetrainIO.kinematic(config);
+    io.batteryVoltageV = 12.4;
+    double[] now = {1.0};
+    try (SwerveChassis chassis = new SwerveChassis(config, io, () -> now[0], () -> true)) {
+      chassis.resetPose(new Pose2d(2.55, 4.30, Rotation2d.fromDegrees(165.0)));
+      com.overture.lib.math.ShotSolver solver =
+          new com.overture.lib.math.ShotSolver(
+              new com.overture.lib.math.InterpolatingTable(1.0, 1.06, 5.0, 1.08),
+              new edu.wpi.first.math.geometry.Translation2d(-0.30, 0.0),
+              Rotation2d.kPi,
+              0.02);
+      AimAtMovingTargetCommand aim =
+          chassis.aimAtMovingTarget(
+              solver, () -> new edu.wpi.first.math.geometry.Translation2d(4.626, 4.035));
+      aim.initialize();
+
+      int signFlips = 0;
+      int prevSign = 0;
+      for (int i = 0; i < 40; i++) {
+        now[0] += 0.02;
+        io.advance(0.02);
+        chassis.periodic();
+        chassis.setTargetSpeeds(new ChassisSpeeds());
+        aim.execute();
+        chassis.flushOutputs();
+        double om = chassis.getCurrentSpeeds().omegaRadiansPerSecond;
+        if (Math.abs(om) > 0.08) {
+          int s = om > 0 ? 1 : -1;
+          if (prevSign != 0 && s != prevSign) {
+            signFlips++;
+          }
+          prevSign = s;
+        }
+      }
+      assertEquals(0, signFlips, "Off-center fixed shooter twitched while aiming");
+      assertTrue(aim.isWithinMissRadius(0.05), "Expected settled aim within 5 cm miss radius");
+    }
+  }
+
   private static SwerveChassisConfig testConfig() {
     return SwerveChassisConfig.builder()
         .canBus("rio")
