@@ -8,14 +8,20 @@ import com.overture.lib.sensors.CanCoderConfig;
 import java.util.Objects;
 
 /**
- * Immutable single-CANcoder feedback configuration for an arm, wrist, pivot, hood, elevator, or
- * turret mechanism.
+ * Settings for attaching a single external <em>absolute encoder</em> (a magnetic CANcoder that
+ * always remembers its shaft angle even after the robot is powered off) to an arm, wrist, intake
+ * pivot, hood, elevator, or turret.
  *
- * @param canCoder CANcoder ID, magnet offset, direction, and discontinuity point
- * @param mode how the CANcoder integrates with the TalonFX feedback loop
- * @param rotorToSensorRatio motor rotor rotations per CANcoder shaft rotation (used for {@link
- *     FeedbackMode#FUSED_CANCODER})
- * @param sensorToMechanismRatio CANcoder shaft rotations per mechanism output rotation
+ * <p>Unlike the motor's built-in sensor (which starts at 0 every time the robot turns on), an
+ * absolute encoder knows the mechanism's real angle immediately on boot so students do not have to
+ * manually zero the mechanism before every match.
+ *
+ * @param canCoder CANcoder CAN ID, zeroing magnet offset, direction, and wrap-around point
+ * @param mode how the TalonFX uses the CANcoder (fused, remote, or startup-seed only)
+ * @param rotorToSensorRatio how many turns the motor shaft spins per 1 turn of the CANcoder shaft
+ *     (needed only for {@link FeedbackMode#FUSED_CANCODER})
+ * @param sensorToMechanismRatio how many turns the CANcoder shaft spins per 1 turn of the mechanism
+ *     itself (use {@code 1.0} if the CANcoder is mounted directly on the pivot axle)
  */
 public record AbsoluteEncoderConfig(
     CanCoderConfig canCoder,
@@ -23,23 +29,39 @@ public record AbsoluteEncoderConfig(
     double rotorToSensorRatio,
     double sensorToMechanismRatio) {
 
-  /** Selects how a single {@link com.overture.lib.sensors.OverCANCoder} couples to the leader. */
+  /**
+   * Chooses how a single {@link com.overture.lib.sensors.OverCANCoder} connects to the leader
+   * TalonFX motor controller.
+   */
   public enum FeedbackMode {
-    /** Phoenix Pro {@code FusedCANcoder} combining rotor speed with absolute CANcoder position. */
+    /**
+     * Phoenix Pro <em>FusedCANcoder</em> mode: combines the fast, high-resolution motor rotor
+     * sensor with the drift-free absolute CANcoder inside the TalonFX. Best choice when you have a
+     * Phoenix Pro license and a CANcoder mounted on the mechanism shaft.
+     */
     FUSED_CANCODER,
 
-    /** {@code RemoteCANcoder} closing position directly on the CANcoder signal. */
+    /**
+     * <em>RemoteCANcoder</em> mode: tells the TalonFX to run its position control loop directly off
+     * the CANcoder's CAN messages instead of the internal rotor sensor (does not require Phoenix
+     * Pro, slightly slower feedback rate than fused).
+     */
     REMOTE_CANCODER,
 
-    /** Reads the CANcoder once at startup to seed the TalonFX internal rotor sensor. */
+    /**
+     * Reads the CANcoder once when the robot turns on to set (<em>seed</em>) the motor's starting
+     * angle, then runs closed-loop control on the fast built-in motor sensor. Works without Phoenix
+     * Pro and avoids CAN latency during the match.
+     */
     SEED_ON_STARTUP
   }
 
   /**
-   * Defensively copies {@code canCoder} and validates positive gear ratios.
+   * Copies {@code canCoder} defensively and verifies that the CAN ID and gear ratios are valid.
    *
    * @throws NullPointerException if {@code canCoder} or {@code mode} is {@code null}
-   * @throws IllegalArgumentException if {@code canCoder.CanCoderId < 0} or ratios are invalid
+   * @throws IllegalArgumentException if {@code canCoder.CanCoderId < 0} or any ratio is
+   *     non-positive
    */
   public AbsoluteEncoderConfig {
     Objects.requireNonNull(canCoder, "canCoder");
@@ -61,7 +83,8 @@ public record AbsoluteEncoderConfig(
   }
 
   /**
-   * Returns a defensive copy of the underlying {@link CanCoderConfig}.
+   * Returns a safe copy of the underlying {@link CanCoderConfig} so callers cannot accidentally
+   * mutate this immutable record.
    *
    * @return defensive copy of {@link CanCoderConfig}
    */
@@ -71,12 +94,14 @@ public record AbsoluteEncoderConfig(
   }
 
   /**
-   * Creates a {@link FeedbackMode#FUSED_CANCODER} configuration.
+   * Creates a {@link FeedbackMode#FUSED_CANCODER} config (Phoenix Pro): blends the CANcoder's true
+   * angle with the motor's fast internal rotor sensor for smooth, drift-free control.
    *
-   * @param canCoder CANcoder wiring and magnet offset configuration
-   * @param rotorToSensorRatio motor rotor rotations per CANcoder shaft rotation
-   * @param sensorToMechanismRatio CANcoder shaft rotations per mechanism output rotation (typically
-   *     {@code 1.0} when mounted directly on the pivot shaft)
+   * @param canCoder CANcoder wiring and magnet zero-offset configuration
+   * @param rotorToSensorRatio motor turns per 1 turn of the CANcoder (for example, {@code 40.0} if
+   *     a 40:1 gearbox sits between motor and CANcoder)
+   * @param sensorToMechanismRatio CANcoder turns per 1 turn of the mechanism (typically {@code 1.0}
+   *     when the CANcoder sits right on the arm/wrist pivot shaft)
    * @return immutable {@code AbsoluteEncoderConfig}
    */
   public static AbsoluteEncoderConfig fused(
@@ -86,10 +111,12 @@ public record AbsoluteEncoderConfig(
   }
 
   /**
-   * Creates a {@link FeedbackMode#REMOTE_CANCODER} configuration.
+   * Creates a {@link FeedbackMode#REMOTE_CANCODER} config that closes the motor's position loop
+   * directly on the CANcoder over CAN (no Phoenix Pro required).
    *
-   * @param canCoder CANcoder wiring and magnet offset configuration
-   * @param sensorToMechanismRatio CANcoder shaft rotations per mechanism output rotation
+   * @param canCoder CANcoder wiring and magnet zero-offset configuration
+   * @param sensorToMechanismRatio CANcoder turns per 1 turn of the mechanism ({@code 1.0} if
+   *     mounted 1:1 on the pivot shaft)
    * @return immutable {@code AbsoluteEncoderConfig}
    */
   public static AbsoluteEncoderConfig remote(
@@ -99,11 +126,12 @@ public record AbsoluteEncoderConfig(
   }
 
   /**
-   * Creates a {@link FeedbackMode#SEED_ON_STARTUP} configuration that reads the CANcoder on boot to
-   * initialize the TalonFX rotor sensor and then runs closed-loop on the rotor encoder.
+   * Creates a {@link FeedbackMode#SEED_ON_STARTUP} config that reads the CANcoder once at robot
+   * boot to initialize the motor's angle, then runs closed-loop control on the motor's built-in
+   * rotor encoder.
    *
-   * @param canCoder CANcoder wiring and magnet offset configuration
-   * @param sensorToMechanismRatio CANcoder shaft rotations per mechanism output rotation
+   * @param canCoder CANcoder wiring and magnet zero-offset configuration
+   * @param sensorToMechanismRatio CANcoder turns per 1 turn of the mechanism
    * @return immutable {@code AbsoluteEncoderConfig}
    */
   public static AbsoluteEncoderConfig seedOnStartup(

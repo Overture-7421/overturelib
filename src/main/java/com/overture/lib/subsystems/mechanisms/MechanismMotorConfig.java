@@ -23,26 +23,33 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
- * Immutable resolved motor, feedback, current-limit, profile, and energy configuration shared by
- * all default OvertureLib mechanisms.
+ * Immutable (read-only) snapshot of all motor, sensor, PID/feedforward, Motion Magic, soft-limit,
+ * current-limit, and energy-budget settings built by {@link MechanismBuilder}.
+ *
+ * <p>Students do not construct this directly; each mechanism's {@code Config.builder(...).build()}
+ * creates one and passes it to the hardware layer so leader and follower motors always share the
+ * exact same configuration.
  */
 public final class MechanismMotorConfig {
-  /** Default stator current limit per motor, in amps. */
+  /** Default per-motor stator (torque/heat) current limit, in amps. */
   public static final double kDefaultStatorCurrentLimitAmps = 60.0;
 
-  /** Default supply current limit per motor, in amps. */
+  /** Default per-motor supply (battery) current limit, in amps. */
   public static final double kDefaultSupplyCurrentLimitAmps = 40.0;
 
-  /** Default minimum per-motor supply current floor during thermal/sag shedding, in amps. */
+  /**
+   * Default lowest per-motor supply current floor allowed when {@link EnergyBudget} throttles a
+   * mechanism under battery sag or breaker heat, in amps.
+   */
   public static final double kDefaultMinSupplyCurrentPerMotorAmps = 15.0;
 
-  /** Default motor temperature warning threshold, in degrees Celsius. */
+  /** Default motor temperature threshold (in degrees Celsius) that raises an overheat alert. */
   public static final double kDefaultTempWarningCelsius = 70.0;
 
-  /** Default position status signal update frequency, in Hz. */
+  /** Default rate (in Hz) at which motor position readings are published over CAN. */
   public static final double kDefaultPositionUpdateHz = 100.0;
 
-  /** Default velocity status signal update frequency, in Hz. */
+  /** Default rate (in Hz) at which motor velocity readings are published over CAN. */
   public static final double kDefaultVelocityUpdateHz = 100.0;
 
   private final String name;
@@ -108,9 +115,12 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Builds a fresh Phoenix 6 {@link TalonFXConfiguration} reflecting every setting in this config.
+   * Builds a fresh Phoenix 6 {@link TalonFXConfiguration} containing every motor, sensor ratio,
+   * current-limit, PID/feedforward, Motion Magic, and soft-limit setting from this config (plus any
+   * customizer callback). Useful for inspecting or unit-testing the exact settings sent to
+   * hardware.
    *
-   * @return configured {@link TalonFXConfiguration} ready to apply to leader and followers
+   * @return ready-to-apply {@link TalonFXConfiguration}
    */
   public TalonFXConfiguration toTalonFXConfiguration() {
     TalonFXConfiguration cfg =
@@ -248,7 +258,8 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Returns the human-readable mechanism name used for logging, alerts, and {@link EnergyBudget}.
+   * Returns the mechanism's display name (used in {@code /<Name>/...} telemetry logs, Driver
+   * Station alerts, and {@link EnergyBudget}).
    *
    * @return mechanism display name
    */
@@ -257,7 +268,7 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Returns the leader TalonFX CAN ID.
+   * Returns the CAN bus ID of the main (leader) TalonFX motor.
    *
    * @return leader CAN device ID
    */
@@ -266,7 +277,7 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Returns the CAN bus hosting this mechanism's motors and encoders.
+   * Returns the CAN bus where this mechanism's motors and encoders are wired.
    *
    * @return CAN bus handle
    */
@@ -275,16 +286,16 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Returns the immutable list of mechanically linked follower motors.
+   * Returns the read-only list of extra follower motors bolted to the same shaft/gearbox.
    *
-   * @return follower configurations
+   * @return immutable list of follower configurations
    */
   public List<FollowerConfig> followers() {
     return followers;
   }
 
   /**
-   * Returns the total number of motors (leader plus all followers).
+   * Returns the total number of motors driving this mechanism (1 leader plus all followers).
    *
    * @return total motor count
    */
@@ -293,7 +304,8 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Returns whether Phoenix Pro FOC is enabled on control requests.
+   * Returns whether Phoenix Pro <em>FOC</em> (<em>Field-Oriented Control</em>, higher peak torque
+   * and efficiency) is turned on for control requests.
    *
    * @return {@code true} if FOC is enabled
    */
@@ -302,7 +314,8 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Returns the configured sensor-to-mechanism ratio.
+   * Returns how many sensor rotations equal 1 mechanism unit (for example, gear ratio on an arm or
+   * rotor rotations per meter on an elevator).
    *
    * @return sensor rotations per mechanism unit
    */
@@ -311,7 +324,7 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Returns the nominal per-motor supply current limit, in amps.
+   * Returns the normal per-motor <em>supply current</em> (battery draw) limit, in amps.
    *
    * @return nominal per-motor supply limit in amps
    */
@@ -320,8 +333,8 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Returns the minimum per-motor supply current floor used when {@link EnergyBudget} throttles
-   * this mechanism, in amps.
+   * Returns the lowest per-motor supply current floor that {@link EnergyBudget} will ever throttle
+   * this mechanism down to when the battery sags or the breaker heats up, in amps.
    *
    * @return minimum per-motor supply floor in amps
    */
@@ -330,7 +343,8 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Returns the configured Motion Magic cruise velocity in mechanism units per second.
+   * Returns the Motion Magic top cruising speed in mechanism units per second (m/s for elevators,
+   * mechanism rotations/s for angular axes).
    *
    * @return Motion Magic cruise velocity
    */
@@ -339,7 +353,8 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Returns the configured Motion Magic acceleration in mechanism units per second squared.
+   * Returns the Motion Magic ramp-up and slowdown acceleration in mechanism units per second
+   * squared.
    *
    * @return Motion Magic acceleration
    */
@@ -348,16 +363,18 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Returns the configured Motion Magic jerk in mechanism units per second cubed.
+   * Returns the Motion Magic <em>jerk</em> (how fast acceleration changes for S-curve smoothing;
+   * {@code 0.0} means a standard trapezoidal ramp).
    *
-   * @return Motion Magic jerk
+   * @return Motion Magic jerk in mechanism units per second cubed
    */
   public double motionMagicJerk() {
     return motionMagic.MotionMagicJerk;
   }
 
   /**
-   * Returns the optional single-CANcoder configuration, or {@code null} if none is attached.
+   * Returns the optional single absolute CANcoder configuration, or {@code null} if this mechanism
+   * does not use one.
    *
    * @return optional {@link AbsoluteEncoderConfig}, or {@code null}
    */
@@ -366,8 +383,8 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Returns the optional {@link EnergyBudget} to auto-register with at construction, or {@code
-   * null}.
+   * Returns the optional {@link EnergyBudget} power manager to register with automatically on
+   * startup, or {@code null} if registering later in {@code RobotContainer}.
    *
    * @return optional {@link EnergyBudget}, or {@code null}
    */
@@ -376,16 +393,18 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Returns the priority tier used when auto-registering with {@link EnergyBudget}.
+   * Returns the {@link EnergyBudget} priority tier (lower number = higher priority, protected
+   * longer during battery sag or breaker heat).
    *
-   * @return energy priority tier (lower value = higher priority)
+   * @return energy priority tier
    */
   public int energyPriority() {
     return energyPriority;
   }
 
   /**
-   * Returns the initial disabled neutral-mode {@link CoastRequest} policy.
+   * Returns the starting disabled-mode {@link CoastRequest} policy (whether motors stay in Brake or
+   * Coast while disabled).
    *
    * @return disabled coast policy request
    */
@@ -394,33 +413,33 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Returns the motor temperature warning threshold in degrees Celsius.
+   * Returns the motor temperature (in degrees Celsius) that raises an overheat warning alert.
    *
-   * @return temperature warning threshold in C
+   * @return temperature warning threshold in degrees Celsius
    */
   public double tempWarningCelsius() {
     return tempWarningCelsius;
   }
 
   /**
-   * Returns the configured CAN update frequency for position feedback signals, in Hz.
+   * Returns how often (in Hz) motor position readings are requested over CAN.
    *
-   * @return position signal update frequency in Hz
+   * @return position signal publish rate in Hz
    */
   public double positionUpdateHz() {
     return positionUpdateHz;
   }
 
   /**
-   * Returns the configured CAN update frequency for velocity feedback signals, in Hz.
+   * Returns how often (in Hz) motor velocity readings are requested over CAN.
    *
-   * @return velocity signal update frequency in Hz
+   * @return velocity signal publish rate in Hz
    */
   public double velocityUpdateHz() {
     return velocityUpdateHz;
   }
 
-  /** Validates that a positive numeric ratio or parameter is finite and greater than zero. */
+  /** Ensures a gear ratio or physical parameter is finite and strictly greater than zero. */
   private static double validatePositive(String label, double value) {
     if (!Double.isFinite(value) || value <= 0.0) {
       throw new IllegalArgumentException(label + " must be positive: " + value);

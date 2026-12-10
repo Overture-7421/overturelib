@@ -19,17 +19,30 @@ import org.wpilib.command2.Command;
 import org.wpilib.math.geometry.Rotation2d;
 
 /**
- * Ready-to-use bounded angular mechanism subsystem for single-jointed arms, wrists, intake pivots,
- * and shooter hoods.
+ * Ready-to-use pivoting angle mechanism subsystem for single-jointed arms, wrists, folding intake
+ * pivots, and adjustable shooter hoods.
  *
- * <p>Supports optional {@code Arm_Cosine} gravity compensation (0 deg = horizontal forward), single
- * absolute CANcoders (fused, remote, or startup-seeded), soft angular limits, hard-stop homing,
- * non-blocking dynamic Motion Magic slow moves, live trim offsets, {@link ShotSolution} hood
- * tracking, and automatic {@link com.overture.lib.energy.EnergyBudget}, {@link Logging}, and SysId
- * wiring.
+ * <p>Command angles directly in <strong>degrees</strong>. Automatically handles:
+ *
+ * <ul>
+ *   <li><strong>Gravity compensation ({@code Arm_Cosine}):</strong> enabled by default so the motor
+ *       applies {@code kG * cos(angle)} to hold up the arm's weight (strongest when sticking
+ *       straight out at {@code 0 deg} horizontal, zero when pointing straight up at {@code 90
+ *       deg}). Turn off for lightweight shooter hoods or horizontal pivots.
+ *   <li><strong>Optional single absolute CANcoder:</strong> fused, remote, or boot-seeded so the
+ *       arm remembers its angle after power-off.
+ *   <li><strong>Soft travel limits &amp; hard-stop homing:</strong> clamps targets inside {@code
+ *       [minAngleDegrees, maxAngleDegrees]} and stops the motor in firmware at both ends.
+ *   <li><strong>Slow dynamic moves &amp; shooter hood tracking:</strong> includes non-blocking
+ *       <em>Dynamic Motion Magic</em> slow moves ({@link #goToDegreesSlow}) for gentle game-piece
+ *       compression, plus {@link #trackShotSolution} for aiming shooter hoods from {@link
+ *       ShotSolution}.
+ *   <li><strong>Full OvertureLib wiring:</strong> {@link com.overture.lib.energy.EnergyBudget},
+ *       batched CAN reads, alerts, {@link Logging}, and SysId.
+ * </ul>
  */
 public class ArmMechanism extends BaseMechanism {
-  /** Immutable declarative configuration for {@link ArmMechanism}. */
+  /** Read-only configuration bundle for {@link ArmMechanism}, built via {@link #builder}. */
   public static final class Config {
     private final MechanismMotorConfig motorConfig;
     private final double minAngleDegrees;
@@ -38,7 +51,7 @@ public class ArmMechanism extends BaseMechanism {
     private final double toleranceDegrees;
     private final HomingConfig homingConfig;
 
-    /** Constructs a resolved {@link ArmMechanism} configuration. */
+    /** Creates an immutable {@link ArmMechanism} configuration. */
     private Config(
         MechanismMotorConfig motorConfig,
         double minAngleDegrees,
@@ -55,11 +68,13 @@ public class ArmMechanism extends BaseMechanism {
     }
 
     /**
-     * Starts a fluent builder for an {@link ArmMechanism}.
+     * Starts a fluent builder for configuring an {@link ArmMechanism}.
      *
-     * @param name unique mechanism display name (used for telemetry, alerts, and EnergyBudget)
-     * @param leaderCanId CAN ID of the leader TalonFX
-     * @param canBus CAN bus hosting the mechanism's motors and optional CANcoder
+     * @param name unique display name (for example {@code "Wrist"}, {@code "IntakePivot"}, or
+     *     {@code "Hood"}, used for telemetry logs, alerts, and {@link
+     *     com.overture.lib.energy.EnergyBudget})
+     * @param leaderCanId CAN bus ID of the main (leader) TalonFX motor
+     * @param canBus CAN bus where the motors and optional CANcoder are wired
      * @return new fluent {@link Builder}
      */
     public static Builder builder(String name, int leaderCanId, CANBus canBus) {
@@ -67,16 +82,16 @@ public class ArmMechanism extends BaseMechanism {
     }
 
     /**
-     * Returns the resolved shared motor configuration.
+     * Returns the resolved shared motor, current-limit, PID, and Motion Magic configuration.
      *
-     * @return motor configuration
+     * @return shared motor configuration
      */
     public MechanismMotorConfig motorConfig() {
       return motorConfig;
     }
 
     /**
-     * Returns the reverse angular soft limit, in degrees.
+     * Returns the lowest allowed angle (reverse soft limit), in degrees.
      *
      * @return minimum angle in degrees
      */
@@ -85,7 +100,7 @@ public class ArmMechanism extends BaseMechanism {
     }
 
     /**
-     * Returns the forward angular soft limit, in degrees.
+     * Returns the highest allowed angle (forward soft limit), in degrees.
      *
      * @return maximum angle in degrees
      */
@@ -94,18 +109,20 @@ public class ArmMechanism extends BaseMechanism {
     }
 
     /**
-     * Returns the optional startup seed angle in degrees, or {@code NaN} if not explicitly seeded.
+     * Returns the angle (in degrees) used to initialize the motor sensor at startup, or {@code NaN}
+     * if boot position is left untouched (or supplied by an absolute CANcoder).
      *
-     * @return starting angle in degrees or {@code NaN}
+     * @return starting angle in degrees, or {@code NaN}
      */
     public double startingAngleDegrees() {
       return startingAngleDegrees;
     }
 
     /**
-     * Returns the closed-loop arrival tolerance, in degrees.
+     * Returns how close (in degrees) the arm must be to its setpoint for {@link
+     * ArmMechanism#isAtTarget()} to report {@code true}.
      *
-     * @return angular tolerance in degrees
+     * @return arrival tolerance in degrees
      */
     public double toleranceDegrees() {
       return toleranceDegrees;
@@ -120,7 +137,11 @@ public class ArmMechanism extends BaseMechanism {
       return homingConfig;
     }
 
-    /** Fluent builder for {@link ArmMechanism.Config}. */
+    /**
+     * Fluent builder for {@link ArmMechanism.Config}. Inherits shared follower, PID, feedforward,
+     * Motion Magic, current-limit, and {@link com.overture.lib.energy.EnergyBudget} methods from
+     * {@link MechanismBuilder}.
+     */
     public static final class Builder extends MechanismBuilder<Builder> {
       private double gearRatio = 1.0;
       private double minAngleDegrees = 0.0;
@@ -132,7 +153,7 @@ public class ArmMechanism extends BaseMechanism {
       private AbsoluteEncoderConfig absoluteEncoder = null;
       private HomingConfig homingConfig = null;
 
-      /** Creates a builder defaulting to Brake mode and {@link CoastRequest#ALWAYS_BRAKE}. */
+      /** Starts an arm builder defaulting to Brake mode so the arm will not sag when idle. */
       private Builder(String name, int leaderCanId, CANBus canBus) {
         super(name, leaderCanId, canBus, NeutralModeValue.Brake, CoastRequest.ALWAYS_BRAKE);
       }
@@ -143,9 +164,11 @@ public class ArmMechanism extends BaseMechanism {
       }
 
       /**
-       * Sets the motor-to-mechanism gear ratio (motor rotor rotations per mechanism rotation).
+       * Sets the total gearbox/chain reduction ratio from motor shaft to pivot axle (how many full
+       * turns the motor spins for 1 full 360-degree turn of the arm -- for example, {@code 40.0}
+       * for a 40:1 reduction).
        *
-       * @param gearRatio positive gear reduction ratio
+       * @param gearRatio positive motor-to-arm gear ratio
        * @return this builder
        */
       public Builder gearRatio(double gearRatio) {
@@ -154,11 +177,13 @@ public class ArmMechanism extends BaseMechanism {
       }
 
       /**
-       * Sets the physical angular travel bounds {@code [minDegrees, maxDegrees]} for clamping and
-       * TalonFX software limits.
+       * Sets the safe angular travel range {@code [minDegrees, maxDegrees]}. Every commanded angle
+       * is clamped inside these bounds, and TalonFX <em>software limit switches</em> (soft limits)
+       * automatically stop the motor at both ends so the arm cannot crash into the robot frame.
        *
-       * @param minDegrees reverse angle limit in degrees
-       * @param maxDegrees forward angle limit in degrees
+       * @param minDegrees reverse (lowest) angle limit, in degrees
+       * @param maxDegrees forward (highest) angle limit, in degrees (must exceed {@code
+       *     minDegrees})
        * @return this builder
        */
       public Builder rangeDegrees(double minDegrees, double maxDegrees) {
@@ -174,8 +199,10 @@ public class ArmMechanism extends BaseMechanism {
       }
 
       /**
-       * Seeds the motor encoder to {@code angleDegrees} at startup when no absolute encoder is
-       * attached.
+       * Tells the arm what angle (in degrees) it physically starts at when the robot turns on (for
+       * example, {@code 0.0} when horizontal or {@code 80.0} when stowed upright). Ignored if an
+       * absolute CANcoder is attached; if omitted, keeps whatever position the motor already
+       * reports.
        *
        * @param angleDegrees initial known angle in degrees
        * @return this builder
@@ -186,9 +213,11 @@ public class ArmMechanism extends BaseMechanism {
       }
 
       /**
-       * Sets the angular tolerance for {@link ArmMechanism#isAtTarget()}, in degrees.
+       * Sets the arrival <em>tolerance</em> (in degrees) -- how close the arm must get to its
+       * target angle before {@link ArmMechanism#isAtTarget()} returns {@code true} and {@link
+       * ArmMechanism#goToDegrees(double)} finishes (default {@code 2.0 deg}).
        *
-       * @param toleranceDegrees non-negative tolerance in degrees
+       * @param toleranceDegrees non-negative angular tolerance in degrees
        * @return this builder
        */
       public Builder toleranceDegrees(double toleranceDegrees) {
@@ -197,10 +226,14 @@ public class ArmMechanism extends BaseMechanism {
       }
 
       /**
-       * Toggles Phoenix 6 {@code Arm_Cosine} gravity compensation (enabled by default; disable for
-       * gravity-free mechanisms such as lightweight shooter hoods or horizontal pivots).
+       * Turns Phoenix 6 {@code Arm_Cosine} <em>gravity compensation</em> on or off (on by default).
+       * When on, the controller multiplies your {@code kG} gain by {@code cos(angle)} so it pushes
+       * hardest against gravity when the arm is sticking straight out horizontally ({@code 0 deg})
+       * and zero when pointing straight up ({@code 90 deg}). Set {@code false} for lightweight
+       * shooter hoods or horizontal pivots where gravity does not pull against the shaft.
        *
-       * @param enabled {@code true} for {@code Arm_Cosine}, {@code false} for no gravity type
+       * @param enabled {@code true} for {@code Arm_Cosine} gravity compensation, {@code false} for
+       *     gravity-free mechanisms
        * @return this builder
        */
       public Builder gravityCompensation(boolean enabled) {
@@ -209,11 +242,12 @@ public class ArmMechanism extends BaseMechanism {
       }
 
       /**
-       * Configures Motion Magic cruise velocity and acceleration in degrees per second (convenience
-       * alternative to {@link #motionMagic(double, double)} in rotations per second).
+       * Configures <em>Motion Magic</em> smooth speed profiling in degrees per second (easier to
+       * read than {@link #motionMagic(double, double)}, which takes full rotations per second).
        *
-       * @param cruiseDegPerSec cruise speed in degrees per second
-       * @param accelDegPerSec2 acceleration in degrees per second squared
+       * @param cruiseDegPerSec top cruising speed in degrees per second (for example, {@code 360} =
+       *     1 full turn/sec)
+       * @param accelDegPerSec2 ramp-up and slowdown acceleration in degrees per second squared
        * @return this builder
        */
       public Builder motionMagicDegrees(double cruiseDegPerSec, double accelDegPerSec2) {
@@ -223,10 +257,10 @@ public class ArmMechanism extends BaseMechanism {
       }
 
       /**
-       * Enables or disables TalonFX software limit switches at {@code [minAngleDegrees,
-       * maxAngleDegrees]} (enabled by default).
+       * Enables or disables TalonFX <em>software limit switches</em> (soft limits) at {@code
+       * [minAngleDegrees, maxAngleDegrees]} (enabled by default).
        *
-       * @param enabled {@code true} to enable TalonFX soft limits
+       * @param enabled {@code true} to enforce soft limits in motor firmware
        * @return this builder
        */
       public Builder softLimitsEnabled(boolean enabled) {
@@ -235,9 +269,10 @@ public class ArmMechanism extends BaseMechanism {
       }
 
       /**
-       * Attaches an optional single absolute CANcoder (fused, remote, or startup-seeded).
+       * Attaches an optional single absolute CANcoder (fused, remote, or startup-seeded) so the
+       * pivot knows its real angle immediately on power-up without homing.
        *
-       * @param absoluteEncoder absolute encoder configuration
+       * @param absoluteEncoder absolute CANcoder configuration
        * @return this builder
        */
       public Builder absoluteEncoder(AbsoluteEncoderConfig absoluteEncoder) {
@@ -246,9 +281,10 @@ public class ArmMechanism extends BaseMechanism {
       }
 
       /**
-       * Configures hard-stop velocity/current homing for {@link ArmMechanism#homeCommand()}.
+       * Configures <em>hard-stop homing</em> (gently driving into a physical zero stop and
+       * resetting angle) for {@link ArmMechanism#homeCommand()} (commonly used on shooter hoods).
        *
-       * @param homingConfig hard-stop homing configuration
+       * @param homingConfig hard-stop homing thresholds and settle time
        * @return this builder
        */
       public Builder homing(HomingConfig homingConfig) {
@@ -257,9 +293,9 @@ public class ArmMechanism extends BaseMechanism {
       }
 
       /**
-       * Resolves and validates the immutable {@link Config}.
+       * Validates all settings and creates the immutable {@link Config}.
        *
-       * @return immutable arm configuration
+       * @return validated arm configuration
        */
       public Config build() {
         GravityTypeValue gravity = gravityCompensation ? GravityTypeValue.Arm_Cosine : null;
@@ -290,9 +326,9 @@ public class ArmMechanism extends BaseMechanism {
   private double manualOffsetDegrees = 0.0;
 
   /**
-   * Constructs an {@code ArmMechanism} wired to live Phoenix 6 hardware.
+   * Creates an {@code ArmMechanism} wired to real Phoenix 6 motors and optional CANcoder.
    *
-   * @param config declarative arm configuration built via {@link Config#builder}
+   * @param config arm configuration built via {@link Config#builder}
    */
   public ArmMechanism(Config config) {
     this(
@@ -302,7 +338,7 @@ public class ArmMechanism extends BaseMechanism {
         defaultEnabledSupplier());
   }
 
-  /** Package-private constructor injecting IO, clock, and enabled status for unit tests. */
+  /** Internal test constructor injecting fake IO, clock, and robot-enabled supplier. */
   ArmMechanism(
       Config config, MechanismIO io, DoubleSupplier clockSeconds, BooleanSupplier enabledSupplier) {
     super(
@@ -325,19 +361,21 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Commands the arm to {@code degrees} using profiled Motion Magic.
+   * Commands the arm to pivot smoothly to {@code degrees} using <em>Motion Magic</em> profiling
+   * (clamped inside the configured limits and shifted by any live trim offset).
    *
-   * @param degrees desired mechanism angle in degrees (clamped to configured range)
+   * @param degrees desired mechanism angle in degrees
    */
   public void setTargetDegrees(double degrees) {
     setTargetDegrees(degrees, 0.0);
   }
 
   /**
-   * Commands the arm to {@code degrees} with an extra arbitrary voltage feedforward.
+   * Commands the arm to {@code degrees} using Motion Magic while adding an extra <em>arbitrary
+   * feedforward</em> voltage (for example, extra lift volts when holding a heavy game piece).
    *
    * @param degrees desired mechanism angle in degrees (clamped to configured range)
-   * @param arbitraryFeedForwardVolts extra feedforward in volts
+   * @param arbitraryFeedForwardVolts extra voltage added on top of PID and normal feedforward
    */
   public void setTargetDegrees(double degrees, double arbitraryFeedForwardVolts) {
     targetDegrees =
@@ -351,12 +389,13 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Commands the arm to {@code degrees} with dynamically scaled Motion Magic cruise speed and
-   * acceleration (zero CAN config writes; ideal for gentle game-piece compression).
+   * Moves the arm to {@code degrees} at a temporarily slower speed and gentler acceleration using
+   * Phoenix 6 <em>Dynamic Motion Magic</em> (for example, gently compressing a game piece or
+   * folding an intake slowly) with zero blocking CAN configuration writes.
    *
    * @param degrees desired mechanism angle in degrees
-   * @param velocityScale positive multiplier applied to configured cruise velocity
-   * @param accelerationScale positive multiplier applied to configured acceleration
+   * @param velocityScale fraction/multiplier of configured cruise speed (e.g. {@code 0.3} = 30%)
+   * @param accelerationScale fraction/multiplier of configured acceleration (e.g. {@code 0.3})
    */
   public void setTargetDegreesSlow(double degrees, double velocityScale, double accelerationScale) {
     targetDegrees =
@@ -376,7 +415,8 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Commands the arm to {@code angle} using profiled Motion Magic.
+   * Commands the arm to pivot smoothly to {@code angle} (WPILib {@link Rotation2d} convenience
+   * overload of {@link #setTargetDegrees(double)}).
    *
    * @param angle desired mechanism angle
    */
@@ -385,7 +425,7 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns the latest measured mechanism angle, in degrees.
+   * Returns the arm's current measured angle, in degrees.
    *
    * @return measured angle in degrees
    */
@@ -394,7 +434,7 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns the latest measured mechanism angle as a {@link Rotation2d}.
+   * Returns the arm's current measured angle as a WPILib {@link Rotation2d}.
    *
    * @return measured angle
    */
@@ -403,25 +443,25 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns the latest measured angular velocity, in degrees per second.
+   * Returns how fast the arm is currently pivoting, in degrees per second.
    *
-   * @return measured velocity in degrees per second
+   * @return measured angular speed in deg/s
    */
   public double getVelocityDegreesPerSec() {
     return MechanismMath.rpsToDegreesPerSec(inputs.velocityMechanismUnitsPerSec);
   }
 
   /**
-   * Returns the active clamped angular setpoint, in degrees.
+   * Returns the angle setpoint the arm is currently trying to reach, in degrees.
    *
-   * @return target angle in degrees
+   * @return active target angle in degrees
    */
   public double getTargetDegrees() {
     return targetDegrees;
   }
 
   /**
-   * Returns the absolute angular error {@code |target - actual|}, in degrees.
+   * Returns how far the arm still is from its target ({@code |target - actual|}), in degrees.
    *
    * @return absolute angular error in degrees
    */
@@ -430,8 +470,8 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns normalized position in {@code [0.0, 1.0]} across {@code [minAngleDegrees,
-   * maxAngleDegrees]}.
+   * Returns where the arm sits across its full travel as a 0-to-1 fraction ({@code 0.0} at {@code
+   * minAngleDegrees}, {@code 1.0} at {@code maxAngleDegrees}).
    *
    * @return normalized fraction in {@code [0.0, 1.0]}
    */
@@ -441,22 +481,23 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns normalized progress in {@code [0.0, 1.0]} from {@code startDegrees} ({@code 0.0}) to
-   * {@code endDegrees} ({@code 1.0}), supporting reversed endpoints (for example, {@code stow = 80
-   * deg} to {@code deploy = 4 deg}).
+   * Returns 0-to-1 progress between any two custom angles {@code startDegrees} ({@code 0.0}) and
+   * {@code endDegrees} ({@code 1.0}), even when {@code startDegrees > endDegrees} (for example, an
+   * intake pivot stowed upright at {@code 80 deg} and deployed to the floor at {@code 4 deg} gives
+   * {@code 0.0} stowed and {@code 1.0} deployed for dynamic chassis center-of-mass tracking).
    *
-   * @param startDegrees angle representing {@code 0.0}
-   * @param endDegrees angle representing {@code 1.0}
-   * @return normalized fraction in {@code [0.0, 1.0]}
+   * @param startDegrees angle that should report {@code 0.0}
+   * @param endDegrees angle that should report {@code 1.0}
+   * @return normalized fraction clamped to {@code [0.0, 1.0]}
    */
   public double getFractionBetween(double startDegrees, double endDegrees) {
     return MechanismMath.normalizedFraction(getAngleDegrees(), startDegrees, endDegrees);
   }
 
   /**
-   * Returns {@code true} when homed and within configured tolerance of the active angle setpoint.
+   * Returns {@code true} when homed and within configured angular tolerance of the active setpoint.
    *
-   * @return {@code true} when settled at target
+   * @return {@code true} when settled at target angle
    */
   public boolean isAtTarget() {
     return homing.isHomed()
@@ -465,7 +506,8 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns {@code true} when homed and within configured tolerance of {@code angleDegrees}.
+   * Returns {@code true} when homed and within tolerance of {@code angleDegrees} (clamped inside
+   * travel limits).
    *
    * @param angleDegrees angle to compare against, in degrees
    * @return {@code true} when within tolerance of {@code angleDegrees}
@@ -478,12 +520,13 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns {@code true} when {@code solution} is valid and this mechanism (for example, a shooter
-   * hood) is within tolerance of the angle looked up from {@code distanceToDegreesTable}.
+   * Returns {@code true} when {@code solution} is valid and this hood/pivot is within tolerance of
+   * the angle looked up from {@code distanceToDegreesTable} for the shot's motion-adjusted virtual
+   * distance. Use this inside your shooter readiness gate before feeding the indexer.
    *
-   * @param solution active {@link ShotSolution} (nullable)
-   * @param distanceToDegreesTable lookup table mapping virtual shot distance (m) to angle (deg)
-   * @return {@code true} when within tolerance of the solved hood angle
+   * @param solution current shoot-on-the-move {@link ShotSolution} (may be {@code null})
+   * @param distanceToDegreesTable lookup table mapping shot distance (meters) to hood angle (deg)
+   * @return {@code true} when hood angle matches the active shot solution
    */
   public boolean isAtAngleFor(ShotSolution solution, InterpolatingTable distanceToDegreesTable) {
     Objects.requireNonNull(distanceToDegreesTable, "distanceToDegreesTable");
@@ -494,7 +537,8 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns whether this mechanism has been homed.
+   * Returns {@code true} if the mechanism's zero angle is trusted (always {@code true} unless
+   * {@link HomingConfig} requires homing before moving).
    *
    * @return {@code true} if homed
    */
@@ -503,9 +547,9 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Resets the internal sensor angle to {@code degrees} and marks the mechanism homed.
+   * Manually tells the arm "you are currently at {@code degrees}" and marks it homed.
    *
-   * @param degrees known physical angle in degrees
+   * @param degrees known physical angle right now, in degrees
    */
   public void resetPositionDegrees(double degrees) {
     double clamped =
@@ -518,9 +562,10 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Adds a live match trim offset to subsequent setpoints, in degrees.
+   * Shifts all future angle targets by {@code deltaDegrees} (live <em>trim offset</em> so an
+   * operator can nudge a shooter hood or wrist angle by +/-1 degree during a match).
    *
-   * @param deltaDegrees incremental trim offset in degrees
+   * @param deltaDegrees incremental angle trim in degrees
    */
   public void addOffsetDegrees(double deltaDegrees) {
     if (Double.isFinite(deltaDegrees)) {
@@ -528,35 +573,37 @@ public class ArmMechanism extends BaseMechanism {
     }
   }
 
-  /** Clears any accumulated live trim offset back to {@code 0.0} degrees. */
+  /** Resets any live operator trim offset back to {@code 0.0} degrees. */
   public void clearOffset() {
     manualOffsetDegrees = 0.0;
   }
 
   /**
-   * Returns the current live trim offset, in degrees.
+   * Returns the current live operator trim offset, in degrees.
    *
-   * @return live offset in degrees
+   * @return active trim offset in degrees
    */
   public double getOffsetDegrees() {
     return manualOffsetDegrees;
   }
 
   /**
-   * Returns a command that continuously holds {@code degrees} until interrupted.
+   * Returns a command that moves the arm to {@code degrees} and holds it there continuously until
+   * interrupted (ideal for button holds and default stow commands).
    *
    * @param degrees target angle in degrees
-   * @return hold command requiring this subsystem
+   * @return continuous hold command requiring this subsystem
    */
   public Command holdDegrees(double degrees) {
     return run(() -> setTargetDegrees(degrees));
   }
 
   /**
-   * Returns a command that continuously tracks {@code degreesSupplier} until interrupted.
+   * Returns a command that continuously tracks a changing angle from {@code degreesSupplier} until
+   * interrupted.
    *
-   * @param degreesSupplier supplier of target angle in degrees
-   * @return tracking command requiring this subsystem
+   * @param degreesSupplier supplier returning desired angle in degrees every 20 ms tick
+   * @return continuous tracking command requiring this subsystem
    */
   public Command holdDegrees(DoubleSupplier degreesSupplier) {
     Objects.requireNonNull(degreesSupplier, "degreesSupplier");
@@ -564,10 +611,10 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns a command that continuously holds {@code angle} until interrupted.
+   * Returns a command that holds {@code angle} continuously until interrupted.
    *
    * @param angle target angle
-   * @return hold command requiring this subsystem
+   * @return continuous hold command requiring this subsystem
    */
   public Command holdAngle(Rotation2d angle) {
     Objects.requireNonNull(angle, "angle");
@@ -575,23 +622,24 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns a command that moves to {@code degrees} and finishes once {@link #isAtTarget()} holds.
+   * Returns a command that pivots to {@code degrees} and automatically finishes once {@link
+   * #isAtTarget()} becomes {@code true} (ideal for autonomous sequences).
    *
    * @param degrees target angle in degrees
-   * @return go-to command requiring this subsystem
+   * @return go-to command that finishes on arrival
    */
   public Command goToDegrees(double degrees) {
     return holdDegrees(degrees).until(this::isAtTarget);
   }
 
   /**
-   * Returns a command that moves to {@code degrees} at scaled cruise speed/acceleration and
-   * finishes once {@link #isAtTarget()} holds.
+   * Returns a command that pivots gently to {@code degrees} using scaled Dynamic Motion Magic speed
+   * and acceleration, finishing once {@link #isAtTarget()} becomes {@code true}.
    *
    * @param degrees target angle in degrees
-   * @param velocityScale positive multiplier applied to configured cruise velocity
-   * @param accelerationScale positive multiplier applied to configured acceleration
-   * @return slow go-to command requiring this subsystem
+   * @param velocityScale fraction/multiplier of configured cruise speed (e.g. {@code 0.3})
+   * @param accelerationScale fraction/multiplier of configured acceleration (e.g. {@code 0.3})
+   * @return slow go-to command that finishes on arrival
    */
   public Command goToDegreesSlow(double degrees, double velocityScale, double accelerationScale) {
     return run(() -> setTargetDegreesSlow(degrees, velocityScale, accelerationScale))
@@ -599,10 +647,10 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns a command that moves to {@code angle} and finishes once {@link #isAtTarget()} holds.
+   * Returns a command that pivots to {@code angle} and finishes once {@link #isAtTarget()} holds.
    *
    * @param angle target angle
-   * @return go-to command requiring this subsystem
+   * @return go-to command that finishes on arrival
    */
   public Command goToAngle(Rotation2d angle) {
     Objects.requireNonNull(angle, "angle");
@@ -610,12 +658,13 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns a command that continuously tracks a shooter hood elevation from live {@link
-   * ShotSolution} distances using {@code distanceToDegreesTable}.
+   * Returns a command that continuously adjusts a shooter hood's angle from live {@link
+   * ShotSolution} distances looked up in {@code distanceToDegreesTable} (holding the last valid
+   * angle if the solution briefly becomes invalid).
    *
-   * @param solutionSupplier supplier of the active {@link ShotSolution}
-   * @param distanceToDegreesTable lookup table mapping virtual distance (m) to hood angle (deg)
-   * @return tracking command requiring this subsystem
+   * @param solutionSupplier supplier providing the latest {@link ShotSolution}
+   * @param distanceToDegreesTable lookup table mapping shot distance (meters) to hood angle (deg)
+   * @return continuous hood-tracking command requiring this subsystem
    */
   public Command trackShotSolution(
       Supplier<ShotSolution> solutionSupplier, InterpolatingTable distanceToDegreesTable) {
@@ -632,11 +681,12 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns a command that drives this mechanism gently into its hard stop, zeroes its angle, and
-   * marks it homed on clean completion.
+   * Returns a command that runs <em>hard-stop homing</em>: gently drives the arm/hood into its
+   * physical zero stop (temporarily ignoring soft limits), waits until contact settles, stops the
+   * motor, resets angle to {@code homedPositionUnits}, and marks it homed.
    *
    * @return hard-stop homing command
-   * @throws IllegalStateException if no {@link HomingConfig} was configured
+   * @throws IllegalStateException if {@link Config.Builder#homing(HomingConfig)} was not called
    */
   public Command homeCommand() {
     return homing.createHomeCommand(

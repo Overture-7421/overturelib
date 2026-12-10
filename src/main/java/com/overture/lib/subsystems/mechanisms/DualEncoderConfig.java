@@ -8,24 +8,29 @@ import com.overture.lib.sensors.CanCoderConfig;
 import java.util.Objects;
 
 /**
- * Immutable Vernier / Chinese Remainder Theorem (CRT) dual-CANcoder configuration for multi-turn
- * absolute turret positioning (as used on v1 turreted Shelby and Overture Katana).
+ * Configuration for reading a turret's exact multi-turn absolute angle from two absolute CANcoders
+ * mounted on differently sized gears -- called <em>Vernier gearing</em> or <em>Chinese Remainder
+ * Theorem (CRT)</em> sensing (used on v1 turreted Shelby and Overture Katana).
  *
- * <p>Supply the two {@link CanCoderConfig} descriptors and CAD gear tooth counts; {@link
- * TurretMechanism} automatically solves the absolute turret angle on startup, seeds the motor
- * encoder, and optionally monitors encoder-2 residual every periodic tick to raise a Driver Station
- * alert if a gear slips or a sensor disconnects.
+ * <p>Because the two encoder gears have different tooth counts, their readings drift apart at a
+ * known rate as the turret spins, letting {@link TurretMechanism} determine the turret's exact
+ * unwrapped angle on power-up (even if the turret was left twisted past +/-180 deg) without ever
+ * needing manual zeroing. It also continuously checks the <em>residual</em> (how much encoder 2
+ * disagrees with encoder 1) and raises a Driver Station alert if a gear skips teeth or a sensor
+ * unplugs.
  *
- * @param encoder1 configuration of the primary absolute CANcoder
- * @param encoder2 configuration of the secondary absolute CANcoder
- * @param turretGearTeeth tooth count (or pitch diameter) of the turret ring gear
+ * @param encoder1 wiring and magnet offset of the first absolute CANcoder
+ * @param encoder2 wiring and magnet offset of the second absolute CANcoder
+ * @param turretGearTeeth tooth count (or pitch diameter) of the main turret ring gear
  * @param encoder1GearTeeth tooth count (or pitch diameter) of encoder 1's meshing gear
- * @param encoder2GearTeeth tooth count (or pitch diameter) of encoder 2's meshing gear
- * @param maxResidualDegrees maximum acceptable encoder-2 disagreement in degrees before flagging a
- *     fault
- * @param maxConsecutiveFaults consecutive faulty reads before declaring dual-encoder unhealthy
- * @param verifyContinuously {@code true} to keep refreshing and checking both CANcoders in {@code
- *     periodic()} after startup seeding
+ * @param encoder2GearTeeth tooth count (or pitch diameter) of encoder 2's meshing gear (must differ
+ *     from {@code encoder1GearTeeth})
+ * @param maxResidualDegrees largest allowed disagreement (<em>residual</em>) between encoder 2 and
+ *     the angle predicted from encoder 1, in degrees, before flagging a gear-slip/offset fault
+ * @param maxConsecutiveFaults how many bad reads in a row must occur before latching the unhealthy
+ *     alert (prevents a single noisy CAN glitch from triggering a false alarm)
+ * @param verifyContinuously {@code true} to keep reading both CANcoders every 20 ms tick after
+ *     startup so slipped gears are caught live during a match
  */
 public record DualEncoderConfig(
     CanCoderConfig encoder1,
@@ -37,18 +42,18 @@ public record DualEncoderConfig(
     int maxConsecutiveFaults,
     boolean verifyContinuously) {
 
-  /** Default maximum acceptable encoder-2 disagreement before faulting, in degrees. */
+  /** Default maximum allowed encoder-2 disagreement (residual) before faulting, in degrees. */
   public static final double kDefaultMaxResidualDegrees = 20.0;
 
-  /** Default consecutive bad reads required before latching a dual-encoder health alert. */
+  /** Default number of consecutive bad reads before raising a dual-encoder health alert. */
   public static final int kDefaultMaxConsecutiveFaults = 5;
 
   /**
-   * Validates encoder IDs, distinct positive gear tooth counts, and fault thresholds, and
-   * defensively copies both {@link CanCoderConfig} objects.
+   * Validates that both CANcoder IDs are non-negative, gear tooth counts are positive and distinct,
+   * and fault thresholds are sensible, while defensively copying both CANcoder configs.
    *
    * @throws NullPointerException if {@code encoder1} or {@code encoder2} is {@code null}
-   * @throws IllegalArgumentException if any ID, gear tooth count, or threshold is invalid
+   * @throws IllegalArgumentException if any ID, gear tooth count, or fault threshold is invalid
    */
   public DualEncoderConfig {
     Objects.requireNonNull(encoder1, "encoder1");
@@ -74,9 +79,9 @@ public record DualEncoderConfig(
   }
 
   /**
-   * Returns a defensive copy of encoder 1's {@link CanCoderConfig}.
+   * Returns a safe copy of encoder 1's {@link CanCoderConfig}.
    *
-   * @return defensive copy of encoder 1 config
+   * @return defensive copy of encoder 1's configuration
    */
   @Override
   public CanCoderConfig encoder1() {
@@ -84,9 +89,9 @@ public record DualEncoderConfig(
   }
 
   /**
-   * Returns a defensive copy of encoder 2's {@link CanCoderConfig}.
+   * Returns a safe copy of encoder 2's {@link CanCoderConfig}.
    *
-   * @return defensive copy of encoder 2 config
+   * @return defensive copy of encoder 2's configuration
    */
   @Override
   public CanCoderConfig encoder2() {
@@ -94,15 +99,15 @@ public record DualEncoderConfig(
   }
 
   /**
-   * Creates a {@code DualEncoderConfig} with standard residual ({@value
-   * #kDefaultMaxResidualDegrees} deg), fault count ({@value #kDefaultMaxConsecutiveFaults}), and
-   * continuous verification enabled.
+   * Creates a {@code DualEncoderConfig} with battle-tested defaults ({@value
+   * #kDefaultMaxResidualDegrees} deg maximum residual, {@value #kDefaultMaxConsecutiveFaults}
+   * consecutive bad reads before alerting, and continuous health checking turned on).
    *
-   * @param encoder1 configuration of the primary absolute CANcoder
-   * @param encoder2 configuration of the secondary absolute CANcoder
-   * @param turretGearTeeth tooth count of the turret ring gear
-   * @param encoder1GearTeeth tooth count of encoder 1's gear
-   * @param encoder2GearTeeth tooth count of encoder 2's gear
+   * @param encoder1 configuration of the first absolute CANcoder
+   * @param encoder2 configuration of the second absolute CANcoder
+   * @param turretGearTeeth tooth count of the main turret ring gear (for example, {@code 100.0})
+   * @param encoder1GearTeeth tooth count of encoder 1's gear (for example, {@code 28.0})
+   * @param encoder2GearTeeth tooth count of encoder 2's gear (for example, {@code 26.0})
    * @return immutable {@code DualEncoderConfig}
    */
   public static DualEncoderConfig of(
@@ -123,9 +128,11 @@ public record DualEncoderConfig(
   }
 
   /**
-   * Returns a copy with a custom maximum encoder-2 residual threshold in degrees.
+   * Returns a copy with a custom maximum encoder-2 <em>residual</em> (disagreement) limit in
+   * degrees. Lower this if your gears have very tight backlash and you want faster slipped-gear
+   * warnings; raise it slightly if gear play causes false warnings.
    *
-   * @param residualDegrees maximum acceptable residual in degrees
+   * @param residualDegrees maximum acceptable disagreement between encoders, in degrees
    * @return updated {@code DualEncoderConfig}
    */
   public DualEncoderConfig withMaxResidualDegrees(double residualDegrees) {
@@ -141,9 +148,10 @@ public record DualEncoderConfig(
   }
 
   /**
-   * Returns a copy with a custom consecutive-fault count threshold.
+   * Returns a copy changing how many consecutive faulty reads are needed before declaring the
+   * dual-encoder pair unhealthy. Higher values ignore brief glitches; lower values alert faster.
    *
-   * @param count consecutive faulty reads before flagging unhealthy
+   * @param count number of consecutive bad reads before flagging unhealthy (at least 1)
    * @return updated {@code DualEncoderConfig}
    */
   public DualEncoderConfig withMaxConsecutiveFaults(int count) {
@@ -159,9 +167,12 @@ public record DualEncoderConfig(
   }
 
   /**
-   * Returns a copy toggling continuous periodic dual-encoder verification.
+   * Returns a copy enabling or disabling continuous periodic health checks after startup seeding.
+   * Keep {@code true} (default) to catch slipped gears during matches; set {@code false} to only
+   * read the two CANcoders on boot (or when {@link TurretMechanism#reseedFromEncoders()} is
+   * called).
    *
-   * @param verify {@code true} to refresh and monitor both encoders every periodic tick
+   * @param verify {@code true} to check both CANcoders every periodic tick
    * @return updated {@code DualEncoderConfig}
    */
   public DualEncoderConfig withVerifyContinuously(boolean verify) {
@@ -177,8 +188,9 @@ public record DualEncoderConfig(
   }
 
   /**
-   * Returns the total unambiguous turret travel range provided by these gear tooth counts, in
-   * degrees.
+   * Returns the total unique turret rotation range (in degrees) this gear pair can tell apart
+   * before repeating. Must be at least as large as the turret's total travel span ({@code
+   * maxAngleDeg - minAngleDeg}).
    *
    * @return unique unambiguous angular span in degrees
    */

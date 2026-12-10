@@ -8,11 +8,13 @@ import com.overture.lib.subsystems.swerve.CoastRequest;
 import java.util.Objects;
 
 /**
- * Package-private disabled auto-coast state machine for single-axis mechanisms.
+ * Internal state machine that decides when a disabled mechanism should switch between Brake mode
+ * (resists movement) and Coast mode (spins freely by hand in the pit).
  *
- * <p>Guarantees mechanisms never switch to Coast while enabled and latches Coast while disabled
- * once standstill dwell completes so moving a mechanism by hand in the pit does not re-engage
- * Brake.
+ * <p>Safety rules: while the robot is enabled, Coast mode is NEVER allowed so mechanisms keep full
+ * holding strength during a match. In {@link CoastRequest#AUTOMATIC} mode, once the robot is
+ * disabled and the mechanism stays stopped for 0.5 seconds (standstill <em>dwell</em>), Coast mode
+ * latches on so moving it by hand in the pit does not fight you by turning Brake back on.
  */
 final class MechanismCoastPolicy {
   static final double kDefaultStopVelocityThreshold = 0.05;
@@ -23,34 +25,34 @@ final class MechanismCoastPolicy {
   private boolean coasting = false;
 
   /**
-   * Creates a mechanism coast policy initialized to {@code initialRequest}.
+   * Creates a coast policy starting in Brake mode with the given operator preference.
    *
-   * @param initialRequest initial operator coast policy
+   * @param initialRequest starting disabled coast mode preference
    */
   MechanismCoastPolicy(CoastRequest initialRequest) {
     this.request = Objects.requireNonNull(initialRequest, "initialRequest");
   }
 
   /**
-   * Updates the operator coast request.
+   * Changes the operator's disabled coast preference (takes effect on the next loop tick).
    *
-   * @param request non-null desired disabled neutral-mode policy
+   * @param request non-null disabled coast mode preference
    */
   void setRequest(CoastRequest request) {
     this.request = Objects.requireNonNull(request, "request");
   }
 
   /**
-   * Returns the active operator coast request.
+   * Returns the currently selected disabled coast preference.
    *
-   * @return current {@link CoastRequest}
+   * @return active {@link CoastRequest}
    */
   CoastRequest getRequest() {
     return request;
   }
 
   /**
-   * Returns whether Coast mode is currently active.
+   * Returns {@code true} if Coast mode is currently active.
    *
    * @return {@code true} when coasting while disabled
    */
@@ -59,12 +61,12 @@ final class MechanismCoastPolicy {
   }
 
   /**
-   * Advances the coast state machine by one loop period.
+   * Steps the disabled coast state machine forward by one robot loop tick.
    *
    * @param enabled {@code true} when the robot is enabled (always forces active neutral mode)
    * @param velocityUnitsPerSec current mechanism speed in mechanism units per second
-   * @param dtSeconds elapsed loop period in seconds
-   * @return {@code true} when Coast mode should be engaged, {@code false} for active neutral mode
+   * @param dtSeconds time elapsed since the last loop tick, in seconds
+   * @return {@code true} to put motors in Coast mode, {@code false} to keep normal neutral mode
    */
   boolean update(boolean enabled, double velocityUnitsPerSec, double dtSeconds) {
     if (enabled || request == CoastRequest.ALWAYS_BRAKE) {

@@ -5,100 +5,111 @@
 package com.overture.lib.subsystems.mechanisms;
 
 /**
- * Package-private hardware seam between OvertureLib's default mechanisms and physical/simulated
- * TalonFX actuators and optional single absolute CANcoders.
+ * Internal hardware abstraction (an <em>IO seam</em>) sitting between OvertureLib's mechanism logic
+ * and real Phoenix 6 TalonFX / CANcoder hardware.
  *
- * <p>All Phoenix 6 vendor calls live behind {@link PhoenixMechanismIO}, allowing unit tests to
- * exercise every mechanism with deterministic in-memory fakes without loading Phoenix desktop
- * natives.
+ * <p>On the real robot and in full simulator runs, {@link PhoenixMechanismIO} implements this
+ * interface. In fast desktop unit tests, an in-memory fake implements it instead so every mechanism
+ * can be tested without real motors or vendor native libraries.
  */
 interface MechanismIO extends AutoCloseable {
-  /** Mutable per-loop sensor snapshot populated by {@link #updateInputs(Inputs)}. */
+  /**
+   * Reusable bundle of sensor readings filled in once every 20 ms tick by {@link #updateInputs}.
+   */
   final class Inputs {
     /**
-     * Current mechanism position in mechanism units (meters for elevators, rotations otherwise).
+     * Current mechanism position in mechanism units (meters for elevators, full rotations for arms,
+     * turrets, flywheels, and rollers).
      */
     public double positionMechanismUnits;
 
-    /** Current mechanism velocity in mechanism units per second. */
+    /** Current mechanism speed in mechanism units per second (m/s or rotations/s). */
     public double velocityMechanismUnitsPerSec;
 
-    /** Applied leader motor voltage, in volts. */
+    /** Voltage currently being sent to the leader motor, in volts. */
     public double appliedVolts;
 
-    /** Summed supply current across leader and all follower motors, in amps. */
+    /**
+     * Total battery (supply) current drawn by leader plus all follower motors combined, in amps.
+     */
     public double totalSupplyCurrentAmps;
 
-    /** Peak stator current across leader and all follower motors, in amps. */
+    /** Highest motor-winding (stator) current among leader and follower motors, in amps. */
     public double maxStatorCurrentAmps;
 
-    /** Peak device temperature across leader and all follower motors, in degrees Celsius. */
+    /** Highest controller temperature among leader and follower motors, in degrees Celsius. */
     public double maxTempCelsius;
 
-    /** Whether the leader motor is responding on CAN. */
+    /** {@code true} while the leader motor is talking normally over the CAN bus. */
     public boolean leaderConnected = true;
 
-    /** Whether every follower motor is responding on CAN. */
+    /** {@code true} while every follower motor is talking normally over the CAN bus. */
     public boolean allFollowersConnected = true;
 
-    /** Whether the optional single absolute encoder (if present) is responding on CAN. */
+    /** {@code true} while the optional single absolute CANcoder (if wired) is talking on CAN. */
     public boolean absoluteEncoderConnected = true;
 
-    /** Optional single absolute encoder position in mechanism units ({@code NaN} if absent). */
+    /** Optional single CANcoder angle in mechanism units ({@code NaN} when none is attached). */
     public double absoluteEncoderPositionUnits = Double.NaN;
 
-    /** Creates an empty inputs snapshot with connected defaults. */
+    /** Creates a blank sensor snapshot defaulting all devices to connected. */
     Inputs() {}
   }
 
   /**
-   * Refreshes all hardware status signals in a single batched call and populates {@code inputs}.
+   * Reads all motor and encoder signals in one batched CAN call and copies them into {@code
+   * inputs}.
    *
-   * @param inputs reusable snapshot object to populate
+   * @param inputs reusable snapshot object to fill in
    */
   void updateInputs(Inputs inputs);
 
   /**
-   * Commands open-loop voltage on the leader motor (followers track automatically).
+   * Commands <em>open-loop</em> voltage (sends raw volts directly without PID feedback) to the
+   * leader motor; followers mirror automatically.
    *
    * @param volts desired voltage output in volts
    */
   void setVoltage(double volts);
 
   /**
-   * Commands open-loop voltage while bypassing software limits (used strictly during hard-stop
-   * homing so a mechanism that booted above its physical zero stop can still reach the stop).
+   * Commands open-loop voltage while temporarily bypassing <em>software limit switches</em> (used
+   * only during hard-stop homing so a mechanism that booted above its physical zero stop can still
+   * reach the stop).
    *
-   * @param volts desired homing voltage output in volts
+   * @param volts gentle homing voltage in volts
    */
   void setVoltageIgnoringSoftLimits(double volts);
 
   /**
-   * Commands direct closed-loop position with optional velocity and arbitrary voltage feedforwards.
+   * Commands direct <em>closed-loop</em> position control (PID + optional target velocity and extra
+   * arbitrary feedforward volts) without a Motion Magic ramp.
    *
    * @param mechanismUnits target position in mechanism units
    * @param velocityUnitsPerSec target velocity feedforward in mechanism units per second
-   * @param arbitraryFeedForwardVolts extra arbitrary feedforward in volts
+   * @param arbitraryFeedForwardVolts extra voltage added on top of PID and normal feedforward
    */
   void setPosition(
       double mechanismUnits, double velocityUnitsPerSec, double arbitraryFeedForwardVolts);
 
   /**
-   * Commands profiled Motion Magic position with optional arbitrary voltage feedforward.
+   * Commands <em>Motion Magic</em> smooth speed-profiled position control with optional extra
+   * arbitrary feedforward volts.
    *
    * @param mechanismUnits target position in mechanism units
-   * @param arbitraryFeedForwardVolts extra arbitrary feedforward in volts
+   * @param arbitraryFeedForwardVolts extra voltage added on top of the Motion Magic output
    */
   void setMotionMagicPosition(double mechanismUnits, double arbitraryFeedForwardVolts);
 
   /**
-   * Commands dynamically scaled Motion Magic position without writing CAN configuration frames.
+   * Commands <em>Dynamic Motion Magic</em> position control with custom speed, acceleration, and
+   * jerk limits for this move only -- without sending slow blocking CAN configuration writes.
    *
    * @param mechanismUnits target position in mechanism units
-   * @param cruiseVelocityUnitsPerSec dynamic cruise velocity in mechanism units per second
-   * @param accelerationUnitsPerSec2 dynamic acceleration in mechanism units per second squared
-   * @param jerkUnitsPerSec3 dynamic jerk in mechanism units per second cubed
-   * @param arbitraryFeedForwardVolts extra arbitrary feedforward in volts
+   * @param cruiseVelocityUnitsPerSec temporary top cruising speed in mechanism units per second
+   * @param accelerationUnitsPerSec2 temporary acceleration in mechanism units per second squared
+   * @param jerkUnitsPerSec3 temporary jerk (S-curve smoothing) in mechanism units per second cubed
+   * @param arbitraryFeedForwardVolts extra voltage added on top of the profile output
    */
   void setDynamicMotionMagicPosition(
       double mechanismUnits,
@@ -108,52 +119,55 @@ interface MechanismIO extends AutoCloseable {
       double arbitraryFeedForwardVolts);
 
   /**
-   * Commands closed-loop velocity voltage with optional arbitrary voltage feedforward.
+   * Commands direct <em>closed-loop</em> velocity control (holds a target spin speed using PID and
+   * velocity feedforward).
    *
-   * @param velocityUnitsPerSec target velocity in mechanism units per second
-   * @param arbitraryFeedForwardVolts extra arbitrary feedforward in volts
+   * @param velocityUnitsPerSec target speed in mechanism units per second
+   * @param arbitraryFeedForwardVolts extra voltage added on top of the velocity controller
    */
   void setVelocity(double velocityUnitsPerSec, double arbitraryFeedForwardVolts);
 
   /**
-   * Commands Motion Magic ramped velocity voltage with optional arbitrary voltage feedforward.
+   * Commands <em>Motion Magic Velocity</em> control, which ramps smoothly up or down to {@code
+   * velocityUnitsPerSec} at the configured acceleration limit to reduce belt/gear shock.
    *
-   * @param velocityUnitsPerSec target velocity in mechanism units per second
-   * @param arbitraryFeedForwardVolts extra arbitrary feedforward in volts
+   * @param velocityUnitsPerSec target speed in mechanism units per second
+   * @param arbitraryFeedForwardVolts extra voltage added on top of the ramped velocity output
    */
   void setMotionMagicVelocity(double velocityUnitsPerSec, double arbitraryFeedForwardVolts);
 
   /**
-   * Seeds or resets the leader motor's internal sensor position in mechanism units.
+   * Tells the leader motor controller to treat its current physical shaft angle as {@code
+   * mechanismUnits} (used when zeroing, homing, or seeding from absolute encoders).
    *
-   * @param mechanismUnits known physical position in mechanism units
+   * @param mechanismUnits known true physical position in mechanism units
    */
   void setSensorPosition(double mechanismUnits);
 
   /**
-   * Asynchronously applies a new total subsystem supply-current ceiling split evenly across all
-   * motors in this mechanism.
+   * Queues a non-blocking update to the total battery (supply) current limit split evenly across
+   * all motors in this mechanism.
    *
-   * @param totalSubsystemAmps total subsystem supply current allowance in amps
+   * @param totalSubsystemAmps total supply current budget for the whole mechanism, in amps
    */
   void setSupplyCurrentLimitAmps(double totalSubsystemAmps);
 
   /**
-   * Asynchronously switches neutral mode across all motors ({@code true} = Coast, {@code false} =
-   * configured active neutral mode).
+   * Queues a non-blocking switch between Coast mode ({@code true}, free-spinning while disabled)
+   * and the mechanism's normal active neutral mode ({@code false}).
    *
-   * @param coast {@code true} to enable Coast mode, {@code false} to restore active neutral mode
+   * @param coast {@code true} for Coast mode, {@code false} to restore configured neutral mode
    */
   void setNeutralCoast(boolean coast);
 
   /**
-   * Returns the total number of motors managed by this IO (leader plus followers).
+   * Returns how many motors (leader plus followers) this IO controls.
    *
    * @return total motor count
    */
   int getMotorCount();
 
-  /** Releases any hardware resources or alerts owned by this IO. */
+  /** Closes owned motors, encoders, and alerts cleanly. */
   @Override
   void close();
 }

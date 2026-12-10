@@ -29,10 +29,14 @@ import org.wpilib.units.measure.Temperature;
 import org.wpilib.units.measure.Voltage;
 
 /**
- * Production Phoenix 6 implementation of {@link MechanismIO}, owning leader and follower {@link
- * OverTalonFX} controllers, an optional {@link OverCANCoder}, batched CAN status signals, reusable
- * zero-allocation control requests, {@link MechanismCurrentLimiter}, and serialized neutral-mode
- * updates through {@link HardwareConfigQueue}.
+ * Real-hardware Phoenix 6 implementation of {@link MechanismIO}.
+ *
+ * <p>Creates and configures the leader and follower {@link OverTalonFX} motors and optional {@link
+ * OverCANCoder}, bundles every CAN status signal into one fast <em>batched read</em> per 20 ms
+ * tick, reuses control request objects to avoid Java garbage-collection pauses, splits {@link
+ * com.overture.lib.energy.EnergyBudget} supply current caps evenly via {@link
+ * MechanismCurrentLimiter}, and runs slow CAN config writes (like Brake/Coast switching) on the
+ * background {@link HardwareConfigQueue} thread so the main robot loop never stalls.
  */
 final class PhoenixMechanismIO implements MechanismIO {
   private static final double kSlowSignalHz = 4.0;
@@ -63,10 +67,11 @@ final class PhoenixMechanismIO implements MechanismIO {
   private final MotionMagicVelocityVoltage motionMagicVelocityReq;
 
   /**
-   * Constructs Phoenix 6 devices, applies configurations, binds followers, seeds startup absolute
-   * position when configured, and prepares batched CAN status signals.
+   * Creates the Phoenix 6 TalonFX motors and optional CANcoder, applies all settings, links every
+   * follower to the leader, seeds startup position if using {@code SEED_ON_STARTUP}, and configures
+   * batched CAN status signals.
    *
-   * @param config resolved immutable mechanism motor configuration
+   * @param config resolved read-only mechanism motor configuration
    */
   @SuppressWarnings("unchecked")
   PhoenixMechanismIO(MechanismMotorConfig config) {
@@ -107,7 +112,10 @@ final class PhoenixMechanismIO implements MechanismIO {
     BaseStatusSignal.refreshAll(batchedSignals);
   }
 
-  /** Constructs the leader TalonFX and binds all mechanically linked followers. */
+  /**
+   * Creates the leader TalonFX plus every mechanically linked follower motor, configuring each
+   * follower to mirror (aligned or opposed) the leader's output.
+   */
   private static OverTalonFX[] createMotors(
       MechanismMotorConfig config, TalonFXConfiguration talonConfig) {
     List<FollowerConfig> followerConfigs = config.followers();
@@ -122,7 +130,11 @@ final class PhoenixMechanismIO implements MechanismIO {
     return motors;
   }
 
-  /** Subscribes status signals at tailored CAN publish frequencies and returns one batch array. */
+  /**
+   * Sets CAN bus publish rates for every sensor signal (fast for position/velocity, medium 50 Hz
+   * for voltage/currents, slow 4 Hz for temperature) and returns them in one array for a single
+   * batched refresh each tick.
+   */
   private BaseStatusSignal[] collectAndConfigureSignals(MechanismMotorConfig config) {
     List<BaseStatusSignal> all = new ArrayList<>(4 + allMotors.length * 3);
     positionSignal.setUpdateFrequency(config.positionUpdateHz());
@@ -150,7 +162,10 @@ final class PhoenixMechanismIO implements MechanismIO {
     return all.toArray(BaseStatusSignal[]::new);
   }
 
-  /** Seeds the leader rotor sensor once at boot when using {@code SEED_ON_STARTUP} mode. */
+  /**
+   * Reads the absolute CANcoder once at robot startup and copies that true angle into the leader's
+   * internal rotor sensor when {@code SEED_ON_STARTUP} mode is active.
+   */
   private void seedStartupAbsoluteEncoderIfNeeded(AbsoluteEncoderConfig absCfg) {
     if (absCfg == null
         || absCfg.mode() != AbsoluteEncoderConfig.FeedbackMode.SEED_ON_STARTUP

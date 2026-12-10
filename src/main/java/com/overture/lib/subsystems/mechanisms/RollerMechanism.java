@@ -14,32 +14,36 @@ import java.util.function.DoubleSupplier;
 import org.wpilib.command2.Command;
 
 /**
- * Ready-to-use roller subsystem for intake bars, indexers, feeders, kickers, conveyors, and
- * end-effector grabbers.
+ * Ready-to-use spinning roller subsystem for intake bars, indexers, hopper feeders, kickers,
+ * conveyors, and end-effector grabbers.
  *
- * <p>Supports both open-loop voltage control and closed-loop velocity control, gated feeding
- * ({@link #runVoltsWhen(BooleanSupplier, double)}), optional current/velocity game-piece stall
- * detection ({@link StallDetectionConfig}), and automatic {@link
+ * <p>Supports both simple <em>open-loop voltage</em> control (pushing raw volts like {@code 9 V}
+ * for intake or {@code -8 V} for eject) and <em>closed-loop velocity</em> control (holding an exact
+ * speed in RPS even when grabbing game pieces), conditional feeding ({@link
+ * #runVoltsWhen(BooleanSupplier, double)} so an indexer fires only when aim and flywheel are
+ * ready), optional current/velocity <em>stall detection</em> ({@link StallDetectionConfig}) to
+ * sense when a game piece has been grabbed, and automatic {@link
  * com.overture.lib.energy.EnergyBudget}, {@link Logging}, and SysId wiring.
  */
 public class RollerMechanism extends BaseMechanism {
-  /** Immutable declarative configuration for {@link RollerMechanism}. */
+  /** Read-only configuration bundle for {@link RollerMechanism}, built via {@link #builder}. */
   public static final class Config {
     private final MechanismMotorConfig motorConfig;
     private final StallDetectionConfig stallDetectionConfig;
 
-    /** Constructs a resolved {@link RollerMechanism} configuration. */
+    /** Creates an immutable {@link RollerMechanism} configuration. */
     private Config(MechanismMotorConfig motorConfig, StallDetectionConfig stallDetectionConfig) {
       this.motorConfig = motorConfig;
       this.stallDetectionConfig = stallDetectionConfig;
     }
 
     /**
-     * Starts a fluent builder for a {@link RollerMechanism}.
+     * Starts a fluent builder for configuring a {@link RollerMechanism}.
      *
-     * @param name unique mechanism display name (used for telemetry, alerts, and EnergyBudget)
-     * @param leaderCanId CAN ID of the leader TalonFX
-     * @param canBus CAN bus hosting the roller motors
+     * @param name unique display name (for example {@code "IntakeRoller"} or {@code "Indexer"},
+     *     used for telemetry logs, alerts, and {@link com.overture.lib.energy.EnergyBudget})
+     * @param leaderCanId CAN bus ID of the main (leader) TalonFX motor
+     * @param canBus CAN bus where the roller motors are wired
      * @return new fluent {@link Builder}
      */
     public static Builder builder(String name, int leaderCanId, CANBus canBus) {
@@ -47,16 +51,17 @@ public class RollerMechanism extends BaseMechanism {
     }
 
     /**
-     * Returns the resolved shared motor configuration.
+     * Returns the resolved shared motor, current-limit, and optional velocity PID configuration.
      *
-     * @return motor configuration
+     * @return shared motor configuration
      */
     public MechanismMotorConfig motorConfig() {
       return motorConfig;
     }
 
     /**
-     * Returns the optional stall / game-piece detection config, or {@code null} if disabled.
+     * Returns the optional game-piece / jam stall detection configuration, or {@code null} if
+     * disabled.
      *
      * @return optional {@link StallDetectionConfig}
      */
@@ -64,12 +69,16 @@ public class RollerMechanism extends BaseMechanism {
       return stallDetectionConfig;
     }
 
-    /** Fluent builder for {@link RollerMechanism.Config}. */
+    /**
+     * Fluent builder for {@link RollerMechanism.Config}. Inherits shared follower, neutral-mode,
+     * PID/feedforward, current-limit, and {@link com.overture.lib.energy.EnergyBudget} methods from
+     * {@link MechanismBuilder}.
+     */
     public static final class Builder extends MechanismBuilder<Builder> {
       private double gearRatio = 1.0;
       private StallDetectionConfig stallDetection = null;
 
-      /** Creates a builder defaulting to Coast mode and {@link CoastRequest#ALWAYS_COAST}. */
+      /** Starts a roller builder defaulting to Coast mode (switch to Brake for indexers). */
       private Builder(String name, int leaderCanId, CANBus canBus) {
         super(name, leaderCanId, canBus, NeutralModeValue.Coast, CoastRequest.ALWAYS_COAST);
       }
@@ -80,9 +89,10 @@ public class RollerMechanism extends BaseMechanism {
       }
 
       /**
-       * Sets the motor-to-roller gear reduction ratio (motor rotor rotations per roller rotation).
+       * Sets the gear or pulley ratio from motor shaft to roller shaft (motor turns per 1 roller
+       * turn; default {@code 1.0}).
        *
-       * @param gearRatio positive gear ratio
+       * @param gearRatio positive motor-to-roller ratio
        * @return this builder
        */
       public Builder gearRatio(double gearRatio) {
@@ -91,9 +101,12 @@ public class RollerMechanism extends BaseMechanism {
       }
 
       /**
-       * Configures debounced stator-current and velocity stall / game-piece detection.
+       * Enables debounced <em>stall detection</em> (sensing when the roller slows down while motor
+       * stator current spikes) so {@link RollerMechanism#isStalled()} and {@link
+       * RollerMechanism#intakeUntilStalled(double, double)} can detect grabbed game pieces without
+       * needing a separate beam-break sensor.
        *
-       * @param stallDetection stall detection thresholds and debounce time
+       * @param stallDetection stator current, speed, and debounce wait thresholds
        * @return this builder
        */
       public Builder stallDetection(StallDetectionConfig stallDetection) {
@@ -102,9 +115,9 @@ public class RollerMechanism extends BaseMechanism {
       }
 
       /**
-       * Resolves and validates the immutable {@link Config}.
+       * Validates all settings and creates the immutable {@link Config}.
        *
-       * @return immutable roller configuration
+       * @return validated roller configuration
        */
       public Config build() {
         MechanismMotorConfig motor =
@@ -121,9 +134,9 @@ public class RollerMechanism extends BaseMechanism {
   private boolean stalled = false;
 
   /**
-   * Constructs a {@code RollerMechanism} wired to live Phoenix 6 hardware.
+   * Creates a {@code RollerMechanism} wired to real Phoenix 6 motors.
    *
-   * @param config declarative roller configuration built via {@link Config#builder}
+   * @param config roller configuration built via {@link Config#builder}
    */
   public RollerMechanism(Config config) {
     this(
@@ -133,7 +146,7 @@ public class RollerMechanism extends BaseMechanism {
         defaultEnabledSupplier());
   }
 
-  /** Package-private constructor injecting IO, clock, and enabled state for unit tests. */
+  /** Internal test constructor injecting fake IO, clock, and robot-enabled supplier. */
   RollerMechanism(
       Config config, MechanismIO io, DoubleSupplier clockSeconds, BooleanSupplier enabledSupplier) {
     super(
@@ -149,10 +162,10 @@ public class RollerMechanism extends BaseMechanism {
   }
 
   /**
-   * Commands closed-loop roller velocity in rotations per second (commanding {@code 0 V} when
-   * {@code rps} is zero).
+   * Commands <em>closed-loop</em> roller spin speed in rotations per second (requires PID/{@code
+   * kV} gains in config). Passing {@code 0.0} safely commands {@code 0 V}.
    *
-   * @param rps desired roller speed in rotations per second
+   * @param rps desired roller spin speed in rotations per second
    */
   public void setVelocityRps(double rps) {
     if (!Double.isFinite(rps) || Math.abs(rps) < 1e-6) {
@@ -167,7 +180,7 @@ public class RollerMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns the latest measured roller speed, in rotations per second.
+   * Returns the roller's current measured spin speed, in rotations per second (RPS).
    *
    * @return measured speed in RPS
    */
@@ -176,37 +189,39 @@ public class RollerMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns the latest commanded open-loop voltage target, in volts.
+   * Returns the last open-loop voltage target commanded to the roller, in volts.
    *
-   * @return commanded voltage target in volts
+   * @return active voltage target in volts
    */
   public double getTargetVolts() {
     return targetVolts;
   }
 
   /**
-   * Returns the latest commanded closed-loop velocity target, in rotations per second.
+   * Returns the last closed-loop velocity target commanded to the roller, in rotations per second.
    *
-   * @return commanded velocity target in RPS
+   * @return active velocity target in RPS
    */
   public double getTargetVelocityRps() {
     return targetVelocityRps;
   }
 
   /**
-   * Returns {@code true} when configured {@link StallDetectionConfig} thresholds have held
-   * continuously for the configured debounce duration (always {@code false} if unconfigured).
+   * Returns {@code true} once the roller has met {@link StallDetectionConfig} (high stator current
+   * and low speed) continuously for the configured debounce wait time -- indicating a grabbed game
+   * piece or mechanical jam (always {@code false} if stall detection was not configured).
    *
-   * @return {@code true} if stalled / game piece detected
+   * @return {@code true} when stalled / game piece detected
    */
   public boolean isStalled() {
     return stalled;
   }
 
   /**
-   * Returns a command that continuously applies {@code volts} and commands {@code 0 V} on end.
+   * Returns a command that runs the roller at a constant open-loop voltage while active (for
+   * example, while a trigger is held) and automatically stops ({@code 0 V}) when ended.
    *
-   * @param volts constant voltage output in volts
+   * @param volts constant voltage in volts (positive = intake, negative = eject)
    * @return voltage command requiring this subsystem
    */
   public Command runVolts(double volts) {
@@ -214,10 +229,10 @@ public class RollerMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns a command that continuously applies {@code voltsSupplier} and commands {@code 0 V} on
-   * end.
+   * Returns a command that continuously applies voltage from {@code voltsSupplier} and stops
+   * ({@code 0 V}) when ended.
    *
-   * @param voltsSupplier supplier of output voltage in volts
+   * @param voltsSupplier supplier returning desired volts each 20 ms tick
    * @return voltage command requiring this subsystem
    */
   public Command runVolts(DoubleSupplier voltsSupplier) {
@@ -225,9 +240,10 @@ public class RollerMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns a command that continuously holds {@code rps} closed-loop velocity and stops on end.
+   * Returns a command that holds a constant closed-loop roller speed in RPS while active and stops
+   * ({@code 0 V}) when ended.
    *
-   * @param rps target roller velocity in RPS
+   * @param rps target roller speed in rotations per second
    * @return velocity command requiring this subsystem
    */
   public Command runVelocityRps(double rps) {
@@ -235,9 +251,10 @@ public class RollerMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns a command that continuously tracks {@code rpsSupplier} and stops on end.
+   * Returns a command that continuously tracks roller speed from {@code rpsSupplier} and stops
+   * ({@code 0 V}) when ended.
    *
-   * @param rpsSupplier supplier of target velocity in RPS
+   * @param rpsSupplier supplier returning desired speed in RPS each 20 ms tick
    * @return velocity command requiring this subsystem
    */
   public Command runVelocityRps(DoubleSupplier rpsSupplier) {
@@ -246,26 +263,29 @@ public class RollerMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns a command that applies {@code activeVolts} whenever {@code condition} is {@code true}
-   * and {@code 0.0 V} otherwise, stopping cleanly on end. Ideal for shooter indexers gated on
-   * aim/flywheel readiness.
+   * Returns a gated feeding command that runs at {@code activeVolts} ONLY while {@code condition}
+   * is {@code true} (and holds {@code 0.0 V} whenever {@code condition} is {@code false}), stopping
+   * cleanly when ended. Ideal for a shooter indexer that should only push balls when both the
+   * turret aim and flywheel speed are ready.
    *
-   * @param condition readiness gate predicate
-   * @param activeVolts voltage output while {@code condition} holds, in volts
-   * @return gated feeding command requiring this subsystem
+   * @param condition readiness check evaluated every 20 ms tick (for example, {@code
+   *     this::isShotReady})
+   * @param activeVolts voltage output while {@code condition} is {@code true}, in volts
+   * @return gated voltage command requiring this subsystem
    */
   public Command runVoltsWhen(BooleanSupplier condition, double activeVolts) {
     return runVoltsWhen(condition, activeVolts, 0.0);
   }
 
   /**
-   * Returns a command that applies {@code activeVolts} when {@code condition} is {@code true} and
-   * {@code idleVolts} otherwise, stopping cleanly on end.
+   * Returns a gated voltage command that applies {@code activeVolts} when {@code condition} is
+   * {@code true} and {@code idleVolts} (for example, a gentle hold voltage) when {@code false},
+   * stopping cleanly at {@code 0 V} when ended.
    *
-   * @param condition readiness gate predicate
-   * @param activeVolts voltage output while {@code condition} holds, in volts
+   * @param condition condition evaluated every 20 ms tick
+   * @param activeVolts voltage output while {@code condition} is {@code true}, in volts
    * @param idleVolts voltage output while {@code condition} is {@code false}, in volts
-   * @return gated feeding command requiring this subsystem
+   * @return gated voltage command requiring this subsystem
    */
   public Command runVoltsWhen(BooleanSupplier condition, double activeVolts, double idleVolts) {
     Objects.requireNonNull(condition, "condition");
@@ -274,12 +294,12 @@ public class RollerMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns a command that commands {@code activeRps} when {@code condition} holds and {@code
-   * idleRps} otherwise, stopping cleanly on end.
+   * Returns a gated closed-loop velocity command that spins at {@code activeRps} when {@code
+   * condition} is {@code true} and {@code idleRps} when {@code false}, stopping cleanly when ended.
    *
-   * @param condition readiness gate predicate
-   * @param activeRps target speed while {@code condition} holds, in RPS
-   * @param idleRps target speed while {@code condition} is {@code false}, in RPS
+   * @param condition condition evaluated every 20 ms tick
+   * @param activeRps target spin speed while {@code condition} is {@code true}, in RPS
+   * @param idleRps target spin speed while {@code condition} is {@code false}, in RPS
    * @return gated velocity command requiring this subsystem
    */
   public Command runVelocityWhen(BooleanSupplier condition, double activeRps, double idleRps) {
@@ -289,11 +309,13 @@ public class RollerMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns a command that runs {@code intakeVolts} until {@link #isStalled()} latches (indicating
-   * game-piece capture), then holds {@code holdVolts} until interrupted.
+   * Returns an automatic grab-and-hold command: runs the roller at {@code intakeVolts} until
+   * debounced {@link #isStalled()} senses a captured game piece, then automatically drops to a
+   * gentle {@code holdVolts} (saving power and preventing overheating) until interrupted. Requires
+   * {@link Config.Builder#stallDetection(StallDetectionConfig)}.
    *
-   * @param intakeVolts voltage while intaking, in volts
-   * @param holdVolts gentle holding voltage after piece capture, in volts
+   * @param intakeVolts strong intake voltage before capture (for example, {@code 9.0 V})
+   * @param holdVolts gentle holding voltage after capture (for example, {@code 1.2 V})
    * @return intake-and-hold command requiring this subsystem
    */
   public Command intakeUntilStalled(double intakeVolts, double holdVolts) {

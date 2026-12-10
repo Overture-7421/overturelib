@@ -15,14 +15,17 @@ import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
- * Shared fluent builder base class inherited by every OvertureLib mechanism {@code Config.Builder}.
+ * Shared configuration builder inherited by every OvertureLib default mechanism ({@link
+ * ElevatorMechanism}, {@link ArmMechanism}, {@link TurretMechanism}, {@link FlywheelMechanism}, and
+ * {@link RollerMechanism}).
  *
- * <p>Provides one consistent student-facing API for followers, inversions, neutral mode, FOC, Slot0
- * PID/feedforward, Motion Magic constraints, stator/supply current limits, {@link EnergyBudget}
- * registration, disabled coasting, thermal alerts, CAN update rates, and raw Phoenix customization
- * hooks.
+ * <p>Every method returns the builder itself so you can chain settings together cleanly in one
+ * readable block (a <em>fluent builder</em>). All five mechanism types share these exact methods
+ * for followers, motor direction, neutral mode, FOC, PID and feedforward gains, Motion Magic
+ * profiles, current limits, {@link EnergyBudget} power sharing, disabled coasting, overheat alerts,
+ * and CAN signal rates.
  *
- * @param <B> concrete fluent builder subtype
+ * @param <B> concrete builder type returned for method chaining
  */
 public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   final String name;
@@ -57,15 +60,17 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   Consumer<TalonFXConfiguration> talonCustomizer = null;
 
   /**
-   * Initializes shared mechanism builder state with mechanism-appropriate neutral-mode and coast
-   * defaults.
+   * Initializes common mechanism settings with defaults tailored to the mechanism type (for
+   * example, Brake mode for elevators/arms/turrets and Coast mode for flywheels/rollers).
    *
-   * @param name unique mechanism name (used for telemetry path, alerts, and EnergyBudget)
-   * @param leaderCanId CAN ID of the leader TalonFX
-   * @param canBus CAN bus hosting the mechanism's devices
-   * @param defaultNeutralMode default motor neutral mode ({@code Brake} for position axes, {@code
-   *     Coast} for flywheels/rollers)
-   * @param defaultCoastRequest default disabled coast policy
+   * @param name unique display name for this mechanism (used for {@code /<Name>/...} telemetry
+   *     logs, Driver Station alerts, and {@link EnergyBudget})
+   * @param leaderCanId CAN bus ID number of the main (leader) TalonFX motor
+   * @param canBus CAN bus where this mechanism's motors and encoders are wired (for example, {@code
+   *     new CANBus("rio")} or {@code new CANBus("OverCANivore")})
+   * @param defaultNeutralMode default motor neutral mode ({@code Brake} holds position at 0 V;
+   *     {@code Coast} spins freely at 0 V)
+   * @param defaultCoastRequest default disabled-mode coast policy
    */
   protected MechanismBuilder(
       String name,
@@ -87,17 +92,21 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Returns {@code this} typed as the concrete builder subtype for fluent chaining.
+   * Returns {@code this} typed as the subclass builder so chained calls keep access to
+   * mechanism-specific methods.
    *
-   * @return concrete builder instance
+   * @return this concrete builder instance
    */
   protected abstract B self();
 
   /**
-   * Adds a mechanically linked follower TalonFX on the same CAN bus.
+   * Adds an extra <em>follower</em> TalonFX motor bolted to the same shaft or gearbox as the leader
+   * motor on the same CAN bus. The follower automatically mirrors the leader's output and shares
+   * current-limit protection and disconnect alerts.
    *
-   * @param canId follower CAN ID
-   * @param opposed {@code true} if spinning opposite to the leader, {@code false} if aligned
+   * @param canId CAN bus ID of the follower TalonFX
+   * @param opposed {@code true} if mounted facing opposite the leader so it must spin the reverse
+   *     way to push together; {@code false} if mounted facing the same way
    * @return this builder
    */
   public B addFollower(int canId, boolean opposed) {
@@ -106,9 +115,10 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Adds a mechanically linked follower motor described by {@link FollowerConfig}.
+   * Adds a mechanically linked follower motor using a {@link FollowerConfig} descriptor (for
+   * example, {@code FollowerConfig.opposed(23)}).
    *
-   * @param follower follower wiring descriptor
+   * @param follower follower CAN ID and spin alignment
    * @return this builder
    */
   public B addFollower(FollowerConfig follower) {
@@ -117,10 +127,12 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Sets whether the leader motor positive direction is clockwise ({@code true}) or
-   * counter-clockwise ({@code false}, default).
+   * Flips which spin direction counts as positive for the leader motor (and its followers). Set
+   * {@code true} if commanding a positive voltage moves your elevator down instead of up, or spins
+   * your arm/flywheel backwards ({@code false} = counter-clockwise positive when looking at the
+   * shaft face; {@code true} = clockwise positive).
    *
-   * @param inverted {@code true} for clockwise-positive inversion
+   * @param inverted {@code true} to invert positive direction (clockwise positive)
    * @return this builder
    */
   public B inverted(boolean inverted) {
@@ -129,9 +141,12 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Sets the baseline neutral mode ({@code Brake} or {@code Coast}).
+   * Sets the motor's <em>neutral mode</em> -- how the motor acts when commanded to 0 volts. {@code
+   * Brake} electrically resists spinning so the mechanism stays put (best for elevators, arms,
+   * wrists, turrets, and indexers); {@code Coast} lets the shaft spin freely with minimal drag
+   * (best for fast flywheels and intake rollers so gearboxes do not take shock loads).
    *
-   * @param neutralMode desired neutral mode
+   * @param neutralMode {@code NeutralModeValue.Brake} or {@code NeutralModeValue.Coast}
    * @return this builder
    */
   public B neutralMode(NeutralModeValue neutralMode) {
@@ -140,9 +155,11 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Enables or disables Phoenix Pro FOC on control requests (enabled by default).
+   * Turns Phoenix Pro <em>FOC</em> (<em>Field-Oriented Control</em>) on or off (on by default). FOC
+   * is an upgraded motor control commutation mode that gives Kraken and Falcon motors slightly more
+   * torque and smoother efficiency.
    *
-   * @param enableFOC {@code true} to enable FOC
+   * @param enableFOC {@code true} to enable FOC on all motor commands
    * @return this builder
    */
   public B enableFOC(boolean enableFOC) {
@@ -151,11 +168,22 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Configures Slot0 proportional, integral, and derivative feedback gains.
+   * Sets the Slot0 <em>PID</em> feedback controller gains. A PID controller continuously watches
+   * the difference between the target and the real sensor reading (the <em>error</em>) and adjusts
+   * motor voltage to shrink that error to zero:
    *
-   * @param kP proportional gain
-   * @param kI integral gain
-   * @param kD derivative gain
+   * <ul>
+   *   <li>{@code kP} (<em>Proportional</em>): pushes harder the farther you are from the target.
+   *       Start here when tuning -- too small feels sluggish, too big causes oscillation/shaking.
+   *   <li>{@code kI} (<em>Integral</em>): slowly adds extra push over time if a steady load leaves
+   *       a small leftover error. Usually leave at {@code 0.0} unless needed.
+   *   <li>{@code kD} (<em>Derivative</em>): acts like a shock absorber that pushes back against
+   *       fast changes in error, damping out overshoot and bounce as the mechanism arrives.
+   * </ul>
+   *
+   * @param kP proportional gain (volts per unit of error)
+   * @param kI integral gain (volts per unit-second of accumulated error)
+   * @param kD derivative gain (volts per unit/sec of error rate)
    * @return this builder
    */
   public B pid(double kP, double kI, double kD) {
@@ -166,11 +194,19 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Configures Slot0 static and velocity feedforward gains (for gravity-free axes such as turrets,
-   * flywheels, rollers, or hoods).
+   * Sets Slot0 <em>feedforward</em> gains for mechanisms without gravity load (turrets, flywheels,
+   * rollers, or lightweight hoods). While PID reacts <em>after</em> an error appears, feedforward
+   * predicts the voltage the motor needs <em>ahead of time</em> so tracking is fast and crisp:
    *
-   * @param kS static friction feedforward volts
-   * @param kV velocity feedforward volts per mechanism unit/sec
+   * <ul>
+   *   <li>{@code kS} (<em>Static friction</em>): the tiny voltage needed just to overcome friction
+   *       and start moving from rest.
+   *   <li>{@code kV} (<em>Velocity</em>): the volts needed per unit of steady speed (for example,
+   *       volts per rotation/sec) to keep cruising without slowing down.
+   * </ul>
+   *
+   * @param kS static friction feedforward in volts
+   * @param kV velocity feedforward in volts per mechanism unit/sec
    * @return this builder
    */
   public B feedforward(double kS, double kV) {
@@ -180,11 +216,21 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Configures Slot0 static, velocity, and gravity feedforward gains (for elevators and arms).
+   * Sets Slot0 <em>feedforward</em> gains including <em>gravity compensation</em> ({@code kG}) for
+   * mechanisms lifted against gravity (elevators and arms).
    *
-   * @param kS static friction feedforward volts
-   * @param kV velocity feedforward volts per mechanism unit/sec
-   * @param kG gravity feedforward volts
+   * <ul>
+   *   <li>{@code kS} (<em>Static friction</em>): minimum volts to overcome friction and start
+   *       moving.
+   *   <li>{@code kV} (<em>Velocity</em>): volts per unit of steady cruise speed.
+   *   <li>{@code kG} (<em>Gravity</em>): steady volts needed just to hold the mechanism still
+   *       against gravity (applied constantly on elevators via {@code Elevator_Static}, or scaled
+   *       by {@code cos(angle)} on arms via {@code Arm_Cosine} where 0 deg is horizontal).
+   * </ul>
+   *
+   * @param kS static friction feedforward in volts
+   * @param kV velocity feedforward in volts per mechanism unit/sec
+   * @param kG gravity-holding feedforward in volts
    * @return this builder
    */
   public B feedforward(double kS, double kV, double kG) {
@@ -195,9 +241,11 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Sets Slot0 acceleration feedforward gain {@code kA}.
+   * Sets Slot0 <em>acceleration feedforward</em> ({@code kA}), which adds extra voltage while a
+   * Motion Magic profile is speeding up or slowing down heavy inertia (measured by SysId; leave at
+   * {@code 0.0} if not characterized).
    *
-   * @param kA acceleration feedforward volts per mechanism unit/sec^2
+   * @param kA acceleration feedforward in volts per mechanism unit/sec^2
    * @return this builder
    */
   public B kA(double kA) {
@@ -206,11 +254,17 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Configures Motion Magic cruise velocity and acceleration in mechanism units (meters/s for
-   * elevators, mechanism rotations/s for angular axes).
+   * Configures <em>Motion Magic</em> smooth speed profiling (a <em>trapezoidal velocity
+   * profile</em>). Instead of snapping straight to a new target at full power, the motor ramps
+   * smoothly up at {@code acceleration}, cruises at {@code cruiseVelocity}, and ramps down smoothly
+   * into the target so mechanisms move fast without slamming or jerking the robot.
    *
-   * @param cruiseVelocity cruise velocity in mechanism units per second
-   * @param acceleration acceleration in mechanism units per second squared
+   * <p>Units match the mechanism: meters/s and meters/s^2 for {@link ElevatorMechanism}, or
+   * mechanism rotations/s and rotations/s^2 for angular axes (arms and turrets also offer {@code
+   * motionMagicDegrees} if you prefer deg/s).
+   *
+   * @param cruiseVelocity top cruising speed in mechanism units per second
+   * @param acceleration ramp-up and slowdown rate in mechanism units per second squared
    * @return this builder
    */
   public B motionMagic(double cruiseVelocity, double acceleration) {
@@ -218,11 +272,15 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Configures Motion Magic cruise velocity, acceleration, and jerk in mechanism units.
+   * Configures <em>Motion Magic</em> smooth speed profiling with optional <em>jerk</em> limiting
+   * (an <em>S-curve profile</em>). Jerk is how fast acceleration itself changes; setting a positive
+   * jerk rounds off the sharp corners at the start and end of acceleration so tall elevators or
+   * heavy arms start and stop even more gently. Pass {@code 0.0} for a standard trapezoidal ramp.
    *
-   * @param cruiseVelocity cruise velocity in mechanism units per second
-   * @param acceleration acceleration in mechanism units per second squared
-   * @param jerk jerk in mechanism units per second cubed ({@code 0.0} for trapezoidal profile)
+   * @param cruiseVelocity top cruising speed in mechanism units per second
+   * @param acceleration maximum acceleration in mechanism units per second squared
+   * @param jerk maximum rate of change of acceleration in mechanism units per second cubed ({@code
+   *     0.0} disables jerk limiting)
    * @return this builder
    */
   public B motionMagic(double cruiseVelocity, double acceleration, double jerk) {
@@ -233,10 +291,20 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Sets per-motor stator and supply current limits, in amps.
+   * Sets per-motor electrical current limits in amps to protect both your hardware and the robot
+   * battery:
    *
-   * @param statorAmps per-motor stator current limit in amps
-   * @param supplyAmps per-motor nominal supply current limit in amps
+   * <ul>
+   *   <li><strong>Stator current ({@code statorAmps}):</strong> current flowing inside the motor
+   *       windings. Directly controls motor torque and heat -- lowering it protects gears, belts,
+   *       and prevents overheating when jammed.
+   *   <li><strong>Supply current ({@code supplyAmps}):</strong> current pulled out of the robot
+   *       battery through the PDH. Limiting it prevents battery voltage dips (<em>brownouts</em>,
+   *       where the roboRIO reboots) and keeps the 120 A main breaker from tripping.
+   * </ul>
+   *
+   * @param statorAmps per-motor stator (torque/heat) current limit in amps
+   * @param supplyAmps per-motor nominal supply (battery) current limit in amps
    * @return this builder
    */
   public B currentLimitsAmps(double statorAmps, double supplyAmps) {
@@ -246,10 +314,13 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Configures the Phoenix 6 secondary supply current lower threshold and trigger time.
+   * Configures Phoenix 6's two-stage supply current limit: lets the motor pull up to the peak
+   * supply limit briefly for fast punch, then automatically steps down to {@code lowerAmps} if high
+   * draw lasts longer than {@code lowerTimeSec} seconds (saving battery and breaker heat during
+   * stalls).
    *
-   * @param lowerAmps lower supply current threshold in amps
-   * @param lowerTimeSec continuous time above lower limit before throttling, in seconds
+   * @param lowerAmps sustained lower supply current ceiling in amps
+   * @param lowerTimeSec how long (in seconds) peak supply draw may last before stepping down
    * @return this builder
    */
   public B supplyCurrentLowerLimit(double lowerAmps, double lowerTimeSec) {
@@ -259,10 +330,12 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Sets the minimum per-motor supply current floor applied when {@link EnergyBudget} throttles
-   * this mechanism, in amps.
+   * Sets the lowest per-motor supply current limit (the <em>floor</em>) that {@link EnergyBudget}
+   * is ever allowed to throttle this mechanism down to when the battery sags or the 120 A main
+   * breaker gets hot. Even under heavy load, this mechanism is guaranteed at least this many amps
+   * per motor so it never loses holding power.
    *
-   * @param minPerMotorAmps per-motor supply floor in amps
+   * @param minPerMotorAmps guaranteed minimum supply current per motor, in amps
    * @return this builder
    */
   public B minSupplyCurrentPerMotorAmps(double minPerMotorAmps) {
@@ -271,13 +344,20 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Automatically registers this mechanism with {@code budget} at {@code priority} during
-   * construction using the configured {@code minSupplyCurrentPerMotorAmps} floor and nominal supply
-   * limit ceiling.
+   * Automatically registers this mechanism with the robot's whole-robot {@link EnergyBudget} power
+   * manager during construction so lower-priority mechanisms shed battery current first if the
+   * battery sags or the main breaker warms up. Also reports live motor current every tick.
    *
-   * @param budget robot-wide {@link EnergyBudget} coordinator
-   * @param priority priority tier (lower value = higher priority, e.g. {@link
-   *     EnergyBudget#kPriorityCritical})
+   * <p>If your {@code SwerveChassis} is constructed <em>after</em> this mechanism, call {@link
+   * BaseMechanism#registerWithEnergyBudget(EnergyBudget, int)} inside {@code RobotContainer}
+   * instead.
+   *
+   * @param budget robot-wide {@link EnergyBudget} coordinator (typically {@code
+   *     chassis.getEnergyBudget()})
+   * @param priority priority tier -- lower numbers are more important and stay at full power longer
+   *     (for example, {@link EnergyBudget#kPriorityCritical} for shooters/elevators, {@link
+   *     EnergyBudget#kPriorityAuxiliary} for indexers/pivots, {@link
+   *     EnergyBudget#kPriorityDrivetrain} for drive)
    * @return this builder
    */
   public B energyBudget(EnergyBudget budget, int priority) {
@@ -287,12 +367,12 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Automatically registers this mechanism with {@code budget} at {@code priority} with an explicit
-   * per-motor minimum supply floor during thermal/sag shedding.
+   * Automatically registers this mechanism with {@link EnergyBudget} at {@code priority} while also
+   * setting the guaranteed per-motor minimum supply floor {@code minPerMotorAmps} in one call.
    *
    * @param budget robot-wide {@link EnergyBudget} coordinator
-   * @param priority priority tier (lower value = higher priority)
-   * @param minPerMotorAmps minimum per-motor supply allowance floor, in amps
+   * @param priority priority tier (lower number = higher priority, protected longer)
+   * @param minPerMotorAmps guaranteed minimum supply current per motor under shedding, in amps
    * @return this builder
    */
   public B energyBudget(EnergyBudget budget, int priority, double minPerMotorAmps) {
@@ -301,11 +381,13 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Sets the disabled-mode neutral coast policy ({@link CoastRequest#ALWAYS_BRAKE}, {@link
-   * CoastRequest#AUTOMATIC}, or {@link CoastRequest#ALWAYS_COAST}). Enabled mode always forces the
-   * configured active neutral mode.
+   * Chooses whether motors switch to <em>Coast</em> (free-spinning for easy hand movement in the
+   * pit) while the robot is disabled. When the robot is enabled, active control ALWAYS restores the
+   * configured {@link #neutralMode(NeutralModeValue)} so mechanisms never lose braking during a
+   * match.
    *
-   * @param coastRequest disabled coast policy
+   * @param coastRequest {@link CoastRequest#ALWAYS_BRAKE}, {@link CoastRequest#AUTOMATIC} (coasts
+   *     0.5 s after coming to rest while disabled), or {@link CoastRequest#ALWAYS_COAST}
    * @return this builder
    */
   public B coastRequest(CoastRequest coastRequest) {
@@ -314,10 +396,10 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Sets the motor temperature warning alert threshold, in degrees Celsius (default {@value
-   * MechanismMotorConfig#kDefaultTempWarningCelsius} C).
+   * Sets the motor temperature (in degrees Celsius) that triggers a Driver Station overheat warning
+   * alert (default {@value MechanismMotorConfig#kDefaultTempWarningCelsius} C).
    *
-   * @param tempWarningCelsius warning threshold in C
+   * @param tempWarningCelsius temperature warning threshold in degrees Celsius (minimum 20 C)
    * @return this builder
    */
   public B tempWarningCelsius(double tempWarningCelsius) {
@@ -326,10 +408,12 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Sets CAN status signal publish frequencies for position and velocity signals, in Hz.
+   * Sets how many times per second (in <em>hertz</em>, Hz) the motor controller publishes fresh
+   * position and velocity readings over the CAN bus (default 100 Hz = every 10 ms). Lower rates
+   * save CAN bus bandwidth on simple rollers; higher rates give crisper feedback on fast turrets.
    *
-   * @param positionHz position signal frequency in Hz
-   * @param velocityHz velocity signal frequency in Hz
+   * @param positionHz position publish rate in Hz (minimum 4 Hz)
+   * @param velocityHz velocity publish rate in Hz (minimum 4 Hz)
    * @return this builder
    */
   public B signalUpdateHz(double positionHz, double velocityHz) {
@@ -339,11 +423,11 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Registers an escape-hatch callback invoked on the resolved {@link TalonFXConfiguration} right
-   * before it is applied to hardware (for example, to configure ramp rates, Motion Magic Expo, or
-   * hardware limit switches).
+   * Optional escape hatch that lets advanced users edit the final Phoenix 6 {@link
+   * TalonFXConfiguration} directly right before it is sent to the motors (for example, to add
+   * closed-loop voltage ramp rates, Motion Magic Expo, or physical limit switches).
    *
-   * @param customizer callback mutating the resolved {@link TalonFXConfiguration}
+   * @param customizer callback receiving the resolved {@link TalonFXConfiguration} to modify
    * @return this builder
    */
   public B customizeTalonConfig(Consumer<TalonFXConfiguration> customizer) {

@@ -2,16 +2,35 @@
 
 Ready-to-use TalonFX mechanism subsystems so students can configure and run competition-grade mechanisms in ~15 lines without rewriting Phoenix 6 boilerplate, current-limit callbacks, telemetry, or turret wrap math every season.
 
+## Quick glossary for new students
+
+Every method in this package uses standard robotics terminology so you learn the real words used across FRC, while explaining what each term actually does on your robot:
+
+| Term | Plain-English meaning |
+| --- | --- |
+| **Stator current vs. Supply current** | **Stator current** flows inside the motor windings (controls torque and heat; limiting it protects gears, belts, and motor temperature). **Supply current** is drawn from the robot battery (limiting it prevents battery voltage dips / **brownouts** and keeps the 120 A main breaker from tripping). |
+| **PID (`kP`, `kI`, `kD`)** | Automatic feedback loop that shrinks the error between target and sensor: `kP` pushes harder when farther away, `kI` clears small steady errors over time, and `kD` acts like a shock absorber to prevent overshoot and shaking. |
+| **Feedforward (`kS`, `kV`, `kG`, `kA`)** | Predicts the voltage the motor needs *ahead of time* instead of waiting for error: `kS` overcomes static friction, `kV` sustains cruise speed, `kG` holds up weight against gravity, and `kA` accelerates heavy inertia. |
+| **Motion Magic / Trapezoidal profile / Jerk** | Builds a smooth speed ramp (speed up -> cruise -> slow down) instead of snapping at full voltage. Optional **jerk** (how fast acceleration changes) rounds off the corners into an **S-curve** for gentler starts and stops. |
+| **Neutral mode (Brake vs. Coast)** | What a motor does at 0 V: **Brake** resists spinning to hold position; **Coast** spins freely (important for high-speed flywheels and moving parts by hand in the pit). |
+| **FOC (Field-Oriented Control)** | Phoenix Pro motor switching mode that gives Kraken/Falcon motors slightly higher peak torque and efficiency. |
+| **Soft limits** | Position limits enforced inside the motor controller's firmware so the mechanism stops safely before hitting physical end-stops. |
+| **Hard-stop homing & Debounce (dwell)** | Gently pushing a mechanism at low voltage into a physical stop until speed drops (and optional stator current rises) continuously for a short **debounce** wait time, then resetting the encoder to zero. |
+| **Hysteresis** | A small built-in reluctance to change sides near a boundary. On a 420-degree overlap turret (`-205` to `+205 deg`), hysteresis keeps the turret from violently flipping back and forth across the overlap zone due to tiny sensor noise. |
+| **Deadband vs. Dead zone** | A **deadband** is a tiny ignore-zone around a setpoint (e.g., `0.2 deg`) that filters out sensor jitter so the motor does not buzz. A **dead zone** is an unreachable blind spot on a `< 360 deg` turret where the barrel physically cannot point. |
+| **Vernier / Chinese Remainder Theorem (CRT) & Residual** | Using two absolute encoders on gears with *different* tooth counts (like 28T and 26T) so their angle difference stays unique over multiple full turret turns -- letting the robot know its exact angle immediately on power-up without homing. **Residual** is how much encoder 2 disagrees with encoder 1; a big residual alerts you to a slipped gear or bad offset. |
+| **SysId (Quasistatic & Dynamic)** | Automated safe voltage sweeps used to measure real `kS`, `kV`, `kG`, `kA`, and `kP` values. **Quasistatic** ramps slowly (friction & speed); **Dynamic** steps suddenly (inertia & acceleration). |
+
 ## What every mechanism wires automatically
 
 Every default mechanism extends `BaseMechanism` (a WPILib `SubsystemBase`) and automatically provides:
 
-- **Leader + aligned/opposed followers** via `OverTalonFX`, with Driver Station disconnection alerts on every motor and CANcoder.
-- **Batched CAN reads** (`BaseStatusSignal.refreshAll`) once per 20 ms tick at tailored update frequencies (fast position/velocity, 50 Hz current/voltage, 4 Hz temperature).
+- **Leader + aligned/opposed followers** via `OverTalonFX` (extra motors bolted to the same shaft/gearbox automatically mirror the leader), with Driver Station disconnection alerts on every motor and CANcoder.
+- **Batched CAN reads** (`BaseStatusSignal.refreshAll`) once per 20 ms tick at tailored update frequencies (fast 100 Hz position/velocity, 50 Hz current/voltage, 4 Hz temperature) to keep CAN bus traffic lean.
 - **`EnergyBudget` + `MechanismCurrentLimiter` integration**: register in one line via `mech.registerWithEnergyBudget(budget, priority)` (or `.energyBudget(budget, priority)` in the config builder). Supply limits are split evenly across all motors, dispatched off the main loop through `HardwareConfigQueue`, and live supply current is reported automatically every tick.
-- **Disabled coast policy** (`CoastRequest.ALWAYS_BRAKE`, `AUTOMATIC`, or `ALWAYS_COAST`), always forcing active neutral mode when enabled.
+- **Disabled coast policy** (`CoastRequest.ALWAYS_BRAKE`, `AUTOMATIC`, or `ALWAYS_COAST`), always restoring active neutral mode (typically Brake) when enabled.
 - **Over-temperature alerts**, unified `/<Name>/...` telemetry via `Logging`, manual voltage overrides (`runVoltage`), and built-in `SysIdRoutine` commands (`sysIdQuasistatic`, `sysIdDynamic`).
-- **Escape hatch**: `.customizeTalonConfig(cfg -> ...)` lets you adjust any Phoenix 6 setting before it is applied.
+- **Escape hatch**: `.customizeTalonConfig(cfg -> ...)` lets you adjust any raw Phoenix 6 setting before it is applied.
 
 ## Choosing the right mechanism
 

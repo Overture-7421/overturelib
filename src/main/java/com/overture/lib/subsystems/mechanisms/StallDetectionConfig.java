@@ -5,20 +5,27 @@
 package com.overture.lib.subsystems.mechanisms;
 
 /**
- * Immutable configuration for current- and velocity-based stall or game-piece detection on a {@link
- * RollerMechanism}.
+ * Settings for detecting when a {@link RollerMechanism} has grabbed a game piece or jammed without
+ * needing a separate optical sensor.
  *
- * @param statorCurrentThresholdAmps minimum peak stator current indicating contact or stall, in
- *     amps
- * @param maxVelocityRps maximum absolute roller speed considered stalled in rotations per second
- *     (pass {@link Double#POSITIVE_INFINITY} for pure current-based detection)
- * @param debounceSeconds continuous dwell required before declaring stalled, in seconds
+ * <p>How it works: when a spinning intake roller pulls in a game piece and holds it against a stop,
+ * the roller slows down (<em>stalls</em>) while the motor's <em>stator current</em> (the
+ * torque-producing current inside the motor windings) spikes. Requiring that condition to last for
+ * {@code debounceSeconds} ignores brief startup current spikes when the motor first turns on.
+ *
+ * @param statorCurrentThresholdAmps minimum peak motor stator current (in amps) that signals a game
+ *     piece or jam
+ * @param maxVelocityRps highest roller spin speed (in rotations per second) still considered
+ *     stalled; pass {@link Double#POSITIVE_INFINITY} to trigger on high current alone
+ * @param debounceSeconds continuous <em>debounce</em> (wait) time in seconds that the stall must
+ *     last before {@link RollerMechanism#isStalled()} turns {@code true}
  */
 public record StallDetectionConfig(
     double statorCurrentThresholdAmps, double maxVelocityRps, double debounceSeconds) {
 
   /**
-   * Validates positive current threshold, non-negative velocity ceiling, and positive debounce.
+   * Validates that current threshold is positive and velocity and debounce thresholds are
+   * non-negative.
    *
    * @throws IllegalArgumentException if any threshold is invalid
    */
@@ -37,10 +44,12 @@ public record StallDetectionConfig(
   }
 
   /**
-   * Creates a current-only game-piece / stall detector with no velocity ceiling.
+   * Creates a current-only game-piece / stall detector that triggers whenever peak stator current
+   * stays at or above {@code statorCurrentThresholdAmps} for {@code debounceSeconds}, regardless of
+   * roller speed.
    *
-   * @param statorCurrentThresholdAmps minimum stator current in amps
-   * @param debounceSeconds continuous dwell time in seconds
+   * @param statorCurrentThresholdAmps minimum stator current indicating piece contact, in amps
+   * @param debounceSeconds continuous wait time (in seconds) to ignore brief startup spikes
    * @return immutable {@code StallDetectionConfig}
    */
   public static StallDetectionConfig currentOnly(

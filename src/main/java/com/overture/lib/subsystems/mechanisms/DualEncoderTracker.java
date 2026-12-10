@@ -10,8 +10,12 @@ import java.util.Optional;
 import org.wpilib.util.Alert;
 
 /**
- * Package-private Vernier / CRT dual-encoder health monitor and solver coordinator owned by {@link
- * TurretMechanism} when {@link DualEncoderConfig} is configured.
+ * Internal monitor owned by {@link TurretMechanism} whenever a Vernier / Chinese Remainder Theorem
+ * (CRT) dual-CANcoder pair is configured.
+ *
+ * <p>Solves the turret's true multi-turn angle from both absolute encoders, tracks consecutive
+ * disagreement or disconnect faults, raises a Driver Station alert if a gear slips or a sensor
+ * unplugs, and publishes diagnostic logs under {@code /<Name>/DualEncoder/...}.
  */
 final class DualEncoderTracker implements AutoCloseable {
   private final DualEncoderConfig config;
@@ -24,11 +28,12 @@ final class DualEncoderTracker implements AutoCloseable {
   private String lastFaultReason = "";
 
   /**
-   * Constructs a tracker owning {@code io} and a Driver Station alert under {@code "Mechanisms"}.
+   * Creates a dual-encoder health monitor and registers a high-priority Driver Station alert under
+   * {@code "Mechanisms"}.
    *
-   * @param mechanismName owning turret name for alert labels
-   * @param config dual-encoder tooth counts and fault thresholds
-   * @param io dual-encoder hardware or fake IO seam
+   * @param mechanismName owning turret name used to label alerts
+   * @param config dual-encoder gear tooth counts and fault limits
+   * @param io real or test-double dual-encoder reader
    */
   DualEncoderTracker(String mechanismName, DualEncoderConfig config, DualEncoderIO io) {
     this.config = Objects.requireNonNull(config, "config");
@@ -42,11 +47,12 @@ final class DualEncoderTracker implements AutoCloseable {
   }
 
   /**
-   * Refreshes both absolute encoders, solves the turret angle within {@code [minDeg, maxDeg]},
-   * updates fault counters and Driver Station alert, and returns the solved reading.
+   * Reads both absolute encoders, solves the turret angle inside {@code [minAngleDeg,
+   * maxAngleDeg]}, checks whether the encoder-2 <em>residual</em> (disagreement) stays within
+   * tolerance, updates the Driver Station alert, and returns the solved reading.
    *
-   * @param minAngleDeg minimum reachable turret angle in degrees
-   * @param maxAngleDeg maximum reachable turret angle in degrees
+   * @param minAngleDeg reverse travel limit of the turret, in degrees
+   * @param maxAngleDeg forward travel limit of the turret, in degrees
    * @return latest {@link DualEncoderMath.Solution}
    */
   DualEncoderMath.Solution poll(double minAngleDeg, double maxAngleDeg) {
@@ -84,29 +90,32 @@ final class DualEncoderTracker implements AutoCloseable {
     return sol;
   }
 
-  /** Returns whether continuous periodic verification is enabled in {@link DualEncoderConfig}. */
+  /** Returns {@code true} if both encoders should be re-checked every 20 ms periodic tick. */
   boolean isContinuousVerificationEnabled() {
     return config.verifyContinuously();
   }
 
-  /** Returns {@code true} when consecutive faults remain below {@code maxConsecutiveFaults}. */
+  /**
+   * Returns {@code true} while both encoders are connected and consecutive disagreement faults stay
+   * below {@code maxConsecutiveFaults}.
+   */
   boolean isHealthy() {
     return consecutiveFaults < config.maxConsecutiveFaults()
         && inputs.encoder1Connected
         && inputs.encoder2Connected;
   }
 
-  /** Returns the latest dual-encoder solution, if polled at least once. */
+  /** Returns the most recent solved dual-encoder reading, or empty if never polled yet. */
   Optional<DualEncoderMath.Solution> getLastSolution() {
     return Optional.ofNullable(lastSolution);
   }
 
-  /** Returns the most recent fault description (empty string when healthy). */
+  /** Returns a short human-readable description of the last fault (empty string when healthy). */
   String getLastFaultReason() {
     return lastFaultReason;
   }
 
-  /** Logs encoder angles, solved CRT angle, encoder-2 residual, and health state. */
+  /** Publishes dual-encoder health, solved angle, encoder-2 residual, and raw encoder angles. */
   void logTelemetry(String prefix) {
     String base = prefix + "/DualEncoder";
     Logging.logBoolean(base + "/Healthy", isHealthy(), Logging.Destination.BOTH);
@@ -134,7 +143,10 @@ final class DualEncoderTracker implements AutoCloseable {
     io.close();
   }
 
-  /** Increments fault count and latches the Driver Station alert once the threshold is reached. */
+  /**
+   * Counts a faulty reading and turns on the Driver Station alert once faults happen {@code
+   * maxConsecutiveFaults} times in a row.
+   */
   private void recordFault(String reason) {
     consecutiveFaults++;
     lastFaultReason = reason;

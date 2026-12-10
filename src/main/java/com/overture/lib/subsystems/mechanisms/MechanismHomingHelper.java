@@ -11,12 +11,9 @@ import org.wpilib.command2.Commands;
 import org.wpilib.command2.Subsystem;
 
 /**
- * Package-private hard-stop homing helper shared by {@link ElevatorMechanism}, {@link
- * ArmMechanism}, and {@link TurretMechanism}.
- *
- * <p>Tracks whether the mechanism has been homed, checks whether closed-loop commands should wait
- * for homing, and constructs a debounced hard-stop homing command that zeroes the sensor on clean
- * completion.
+ * Internal helper shared by {@link ElevatorMechanism}, {@link ArmMechanism}, and {@link
+ * TurretMechanism} to run <em>hard-stop homing</em> (driving gently into a physical end-stop until
+ * velocity settles and optionally stator current rises, then resetting zero).
  */
 final class MechanismHomingHelper {
   private final HomingConfig config;
@@ -25,11 +22,10 @@ final class MechanismHomingHelper {
   private boolean contactLatched = false;
 
   /**
-   * Creates a homing helper for optional {@code config}. When {@code config} is {@code null} or
-   * {@code requireHomingBeforeClosedLoop} is {@code false}, the mechanism starts ready for closed
-   * loop.
+   * Creates a homing helper for optional {@code config}. If no homing config is provided (or if
+   * homing is not required before closed-loop moves), the mechanism starts marked as ready.
    *
-   * @param config optional hard-stop homing configuration (nullable)
+   * @param config optional hard-stop homing settings (may be {@code null})
    */
   MechanismHomingHelper(HomingConfig config) {
     this.config = config;
@@ -37,7 +33,8 @@ final class MechanismHomingHelper {
   }
 
   /**
-   * Returns whether this mechanism has been homed (or does not require homing).
+   * Returns {@code true} if the mechanism's zero position is trusted (either homed, manually reset,
+   * or homing is not required).
    *
    * @return {@code true} when homed
    */
@@ -45,28 +42,28 @@ final class MechanismHomingHelper {
     return homed;
   }
 
-  /**
-   * Marks this mechanism as homed (for example after {@code resetPosition} or absolute seeding).
-   */
+  /** Marks the mechanism as homed (called after {@code resetPosition} or absolute seeding). */
   void markHomed() {
     homed = true;
   }
 
   /**
-   * Returns {@code true} when closed-loop position control is permitted.
+   * Returns {@code true} when automatic closed-loop position commands are allowed to move the
+   * mechanism.
    *
-   * @return {@code true} when homed or when homing is not required before closed loop
+   * @return {@code true} when homed or when pre-homing lock is disabled
    */
   boolean isClosedLoopAllowed() {
     return config == null || !config.requireHomingBeforeClosedLoop() || homed;
   }
 
   /**
-   * Advances contact dwell tracking each periodic tick using user-unit velocity (m/s or deg/s).
+   * Updates the hard-stop contact <em>debounce</em> (continuous wait) timer once per periodic tick
+   * using velocity in user units (m/s or deg/s) and peak stator current.
    *
-   * @param velocityUserUnitsPerSec measured velocity in m/s or deg/s
-   * @param maxStatorCurrentAmps peak stator current across motors, in amps
-   * @param dtSeconds elapsed loop period in seconds
+   * @param velocityUserUnitsPerSec measured speed in m/s or deg/s
+   * @param maxStatorCurrentAmps peak motor-winding (stator) current, in amps
+   * @param dtSeconds elapsed loop time in seconds
    */
   void update(double velocityUserUnitsPerSec, double maxStatorCurrentAmps, double dtSeconds) {
     if (config == null) {
@@ -86,14 +83,15 @@ final class MechanismHomingHelper {
   }
 
   /**
-   * Builds a command that drives the mechanism gently into its hard stop at {@code
-   * config.homingVoltage()}, waits until contact settles, stops output, and invokes {@code
-   * resetPositionUserUnits} with {@code config.homedPositionUnits()} on clean completion.
+   * Builds a WPILib command that gently applies {@code config.homingVoltage()} toward the hard stop
+   * (bypassing software limits), waits until contact stays steady for {@code settleTimeSeconds},
+   * stops the motor, and resets the position to {@code config.homedPositionUnits()} if not
+   * interrupted.
    *
    * @param owner subsystem required by the command
-   * @param voltageConsumer callback commanding open-loop volts
-   * @param resetPositionUserUnits callback zeroing the mechanism position in user units (m or deg)
-   * @return homing {@link Command}
+   * @param voltageConsumer callback sending homing voltage (ignoring software limits)
+   * @param resetPositionUserUnits callback setting the known hard-stop position (m or deg)
+   * @return ready-to-schedule homing {@link Command}
    * @throws IllegalStateException if no {@link HomingConfig} was configured on this mechanism
    */
   Command createHomeCommand(

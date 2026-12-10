@@ -26,22 +26,37 @@ import org.wpilib.system.Timer;
 import org.wpilib.util.Alert;
 
 /**
- * Shared base subsystem for all default OvertureLib mechanisms ({@link ElevatorMechanism}, {@link
- * ArmMechanism}, {@link TurretMechanism}, {@link FlywheelMechanism}, and {@link RollerMechanism}).
+ * Shared base WPILib subsystem extended by every ready-to-use OvertureLib mechanism ({@link
+ * ElevatorMechanism}, {@link ArmMechanism}, {@link TurretMechanism}, {@link FlywheelMechanism}, and
+ * {@link RollerMechanism}).
  *
- * <p>Automatically wires batched CAN sensor reads, {@link EnergyBudget} current-limit throttling
- * and live current reporting, disabled neutral-mode {@link CoastRequest} handling, motor
- * over-temperature and disconnection alerts, unified {@link Logging} telemetry, manual voltage
- * overrides, and {@link SysIdRoutine} characterization commands.
+ * <p>Everything a competition mechanism needs to stay reliable is wired here automatically so
+ * students never have to copy-paste it:
+ *
+ * <ul>
+ *   <li><strong>Batched CAN reads:</strong> refreshes all motors and sensors together once every 20
+ *       ms tick.
+ *   <li><strong>{@link EnergyBudget} power sharing:</strong> dynamically throttles battery
+ *       (<em>supply</em>) current limits in priority order during voltage sag or breaker heat, and
+ *       reports live motor current draw back to the budget automatically.
+ *   <li><strong>Disabled coast policy ({@link CoastRequest}):</strong> optionally lets motors spin
+ *       freely while disabled for pit work while always restoring normal Brake/active mode when
+ *       enabled.
+ *   <li><strong>Health alerts &amp; {@link Logging}:</strong> raises Driver Station alerts if any
+ *       motor disconnects or overheats, and logs voltages, currents, temperatures, and positions
+ *       under {@code /<Name>/...}.
+ *   <li><strong>Built-in SysId &amp; manual voltage override:</strong> provides ready-to-bind
+ *       characterization commands and safe open-loop voltage test commands.
+ * </ul>
  */
 public abstract class BaseMechanism extends SubsystemBase implements AutoCloseable {
-  /** Immutable resolved motor, profile, current-limit, and energy configuration. */
+  /** Immutable resolved motor, profile, current-limit, and energy settings for this mechanism. */
   protected final MechanismMotorConfig motorConfig;
 
-  /** Hardware seam backing this mechanism's actuators and optional single absolute encoder. */
+  /** Hardware seam connecting this subsystem to real TalonFX/CANcoder devices or test fakes. */
   protected final MechanismIO io;
 
-  /** Latest per-tick hardware sensor snapshot refreshed at the start of {@link #periodic()}. */
+  /** Latest sensor readings refreshed automatically at the start of every {@link #periodic()}. */
   protected final MechanismIO.Inputs inputs = new MechanismIO.Inputs();
 
   private final String logPrefix;
@@ -58,13 +73,13 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
   private boolean overheated = false;
 
   /**
-   * Constructs a {@code BaseMechanism} backed by {@code io} and deterministic clock/enabled
-   * suppliers.
+   * Initializes shared alerts, coast policy, SysId routine, initial sensor snapshot, and optional
+   * {@link EnergyBudget} registration.
    *
    * @param motorConfig resolved mechanism motor configuration
-   * @param io hardware or fake mechanism IO seam
-   * @param clockSeconds monotonic timestamp supplier in seconds
-   * @param enabledSupplier robot-enabled status supplier
+   * @param io hardware or in-memory fake mechanism IO
+   * @param clockSeconds robot clock supplier in seconds
+   * @param enabledSupplier supplier returning {@code true} while the robot is enabled
    */
   protected BaseMechanism(
       MechanismMotorConfig motorConfig,
@@ -96,16 +111,16 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
   }
 
   /**
-   * Creates the default production clock supplier ({@link Timer#getTimestamp()}).
+   * Returns the live robot clock supplier ({@link Timer#getTimestamp()}) used outside unit tests.
    *
-   * @return live robot clock supplier in seconds
+   * @return live monotonic clock supplier in seconds
    */
   protected static DoubleSupplier defaultClock() {
     return Timer::getTimestamp;
   }
 
   /**
-   * Creates the default production robot-enabled supplier ({@link RobotState#isEnabled()}).
+   * Returns the live robot-enabled check ({@link RobotState#isEnabled()}) used outside unit tests.
    *
    * @return live robot-enabled supplier
    */
@@ -114,24 +129,33 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
   }
 
   /**
-   * Registers this mechanism with {@code budget} at {@code priority} using its configured per-motor
-   * minimum supply floor and nominal supply limit. Also enables automatic per-loop supply-current
-   * reporting to {@code budget}. Safe to call once; subsequent calls are ignored.
+   * Connects this mechanism to the robot's whole-robot {@link EnergyBudget} power manager (usually
+   * called once in {@code RobotContainer} with {@code chassis.getEnergyBudget()}).
+   *
+   * <p>Once registered: (1) if the battery voltage sags or the 120 A main breaker heats up, {@link
+   * EnergyBudget} automatically lowers this mechanism's battery current limit only after
+   * lower-priority mechanisms shed power first, never dropping below its configured minimum floor;
+   * and (2) this mechanism reports its live battery current draw every 20 ms tick. Calling this a
+   * second time safely does nothing.
    *
    * @param budget robot-wide {@link EnergyBudget} coordinator
-   * @param priority priority tier (lower integer = higher priority, protected longer)
+   * @param priority priority tier -- smaller numbers are more important and stay at full power
+   *     longer (for example, {@link EnergyBudget#kPriorityCritical} for scoring mechanisms, {@link
+   *     EnergyBudget#kPriorityAuxiliary} for feeders/pivots, {@link
+   *     EnergyBudget#kPriorityDrivetrain} for swerve drive)
    */
   public void registerWithEnergyBudget(EnergyBudget budget, int priority) {
     registerWithEnergyBudget(budget, priority, activeMinPerMotorAmps);
   }
 
   /**
-   * Registers this mechanism with {@code budget} at {@code priority} with an explicit per-motor
-   * minimum supply floor, and enables automatic per-loop supply-current reporting.
+   * Connects this mechanism to {@link EnergyBudget} at {@code priority} while overriding its
+   * guaranteed per-motor minimum supply current floor ({@code minPerMotorAmps}). Even under heavy
+   * battery sag, the mechanism keeps at least {@code motorCount * minPerMotorAmps} total amps.
    *
    * @param budget robot-wide {@link EnergyBudget} coordinator
-   * @param priority priority tier (lower integer = higher priority)
-   * @param minPerMotorAmps minimum per-motor supply current floor during shedding, in amps
+   * @param priority priority tier (smaller number = higher priority, protected longer)
+   * @param minPerMotorAmps lowest supply current allowed per motor during power shedding, in amps
    */
   public void registerWithEnergyBudget(EnergyBudget budget, int priority, double minPerMotorAmps) {
     Objects.requireNonNull(budget, "budget");
@@ -151,10 +175,12 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
   }
 
   /**
-   * Asynchronously applies a total subsystem supply-current allowance split evenly across all
-   * motors in this mechanism, clamped between its configured floor and nominal ceiling.
+   * Updates this mechanism's total battery (<em>supply</em>) current cap in the background,
+   * dividing {@code totalSubsystemAmps} evenly across all motors and clamping it between the
+   * configured minimum floor and normal maximum limit. Runs asynchronously off the main loop so CAN
+   * writes never freeze the robot.
    *
-   * @param totalSubsystemAmps total subsystem supply current allowance, in amps
+   * @param totalSubsystemAmps total supply current allowance for the whole mechanism, in amps
    */
   public void setSupplyCurrentLimitAmps(double totalSubsystemAmps) {
     if (!Double.isFinite(totalSubsystemAmps)) {
@@ -170,45 +196,47 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
   }
 
   /**
-   * Sets the disabled-mode neutral coast policy ({@link CoastRequest#ALWAYS_BRAKE}, {@link
-   * CoastRequest#AUTOMATIC}, or {@link CoastRequest#ALWAYS_COAST}). Enabled mode always forces the
-   * configured active neutral mode.
+   * Changes whether this mechanism switches into free-spinning <em>Coast</em> mode while the robot
+   * is disabled (handy for moving arms or elevators by hand in the pit). Whenever the robot is
+   * enabled, active control ALWAYS restores the configured neutral mode (typically Brake).
    *
-   * @param request desired disabled coast policy
+   * @param request {@link CoastRequest#ALWAYS_BRAKE}, {@link CoastRequest#AUTOMATIC}, or {@link
+   *     CoastRequest#ALWAYS_COAST}
    */
   public void setCoastRequest(CoastRequest request) {
     coastPolicy.setRequest(request);
   }
 
   /**
-   * Returns the active disabled-mode {@link CoastRequest} policy.
+   * Returns the currently active disabled-mode {@link CoastRequest} setting.
    *
-   * @return current coast policy request
+   * @return current coast policy preference
    */
   public CoastRequest getCoastRequest() {
     return coastPolicy.getRequest();
   }
 
   /**
-   * Returns {@code true} when this mechanism is currently switched into disabled Coast mode.
+   * Returns {@code true} if the motors are currently switched into disabled Coast mode.
    *
-   * @return {@code true} if coasting while disabled
+   * @return {@code true} when currently coasting while disabled
    */
   public boolean isCoasting() {
     return appliedNeutralCoast;
   }
 
   /**
-   * Returns the total number of motors managed by this mechanism (leader plus followers).
+   * Returns how many motors belong to this mechanism (1 leader plus all followers).
    *
-   * @return motor count
+   * @return total motor count
    */
   public int getMotorCount() {
     return io.getMotorCount();
   }
 
   /**
-   * Returns the leader motor's latest measured applied voltage, in volts.
+   * Returns the voltage currently being applied to the leader motor, in volts (usually between
+   * {@code -12 V} and {@code +12 V}).
    *
    * @return applied motor voltage in volts
    */
@@ -217,37 +245,40 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
   }
 
   /**
-   * Returns the summed live supply current across leader and all follower motors, in amps.
+   * Returns the combined live <em>supply current</em> (current drawn from the robot battery) across
+   * the leader and all follower motors, in amps.
    *
-   * @return total supply current in amps
+   * @return total battery supply current in amps
    */
   public double getTotalSupplyCurrentAmps() {
     return inputs.totalSupplyCurrentAmps;
   }
 
   /**
-   * Returns the peak stator current across leader and all follower motors, in amps.
+   * Returns the highest live <em>stator current</em> (torque-producing current inside the motor
+   * windings) among all motors in this mechanism, in amps. Useful for spotting jams or mechanical
+   * binding.
    *
-   * @return peak stator current in amps
+   * @return peak stator current across motors, in amps
    */
   public double getMaxStatorCurrentAmps() {
     return inputs.maxStatorCurrentAmps;
   }
 
   /**
-   * Returns the peak motor controller temperature across all motors, in degrees Celsius.
+   * Returns the hottest motor controller temperature in this mechanism, in degrees Celsius.
    *
-   * @return peak device temperature in C
+   * @return peak motor temperature in degrees Celsius
    */
   public double getMaxTempCelsius() {
     return inputs.maxTempCelsius;
   }
 
   /**
-   * Returns {@code true} when the leader, all followers, and any attached single absolute encoder
-   * are responding on CAN.
+   * Returns {@code true} if the leader motor, every follower motor, and any attached single
+   * absolute encoder are all responding normally on the CAN bus.
    *
-   * @return {@code true} if all bound devices are connected
+   * @return {@code true} when all connected CAN devices are online
    */
   public boolean isConnected() {
     return inputs.leaderConnected
@@ -256,8 +287,8 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
   }
 
   /**
-   * Returns {@code true} when any motor temperature meets or exceeds the configured warning
-   * threshold.
+   * Returns {@code true} if any motor in this mechanism is at or above its configured temperature
+   * warning threshold (triggering a Driver Station alert).
    *
    * @return {@code true} if overheated
    */
@@ -266,21 +297,23 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
   }
 
   /**
-   * Commands raw open-loop voltage on the mechanism (followers track automatically).
+   * Directly sends raw <em>open-loop</em> voltage (no PID feedback) to the mechanism -- followers
+   * mirror automatically. Useful for pit testing, manual joystick jog, or simple rollers.
    *
-   * @param volts desired output voltage in volts
+   * @param volts desired voltage output in volts (invalid/NaN values safely send {@code 0.0 V})
    */
   public void setVoltage(double volts) {
     io.setVoltage(Double.isFinite(volts) ? volts : 0.0);
   }
 
-  /** Stops the mechanism by commanding {@code 0.0 V} open-loop output. */
+  /** Stops the mechanism immediately by sending {@code 0.0 V} open-loop output. */
   public void stop() {
     setVoltage(0.0);
   }
 
   /**
-   * Returns a command that continuously applies {@code volts} and commands {@code 0.0 V} on end.
+   * Returns a command that holds a constant raw voltage while active (for example, while a button
+   * is held) and automatically stops ({@code 0.0 V}) when the command ends or is interrupted.
    *
    * @param volts constant voltage output in volts
    * @return voltage command requiring this subsystem
@@ -290,10 +323,10 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
   }
 
   /**
-   * Returns a command that continuously applies {@code voltsSupplier} and commands {@code 0.0 V} on
-   * end.
+   * Returns a command that continuously applies voltage from {@code voltsSupplier} (for example, a
+   * manual joystick axis scaled to volts) and automatically stops ({@code 0.0 V}) when ended.
    *
-   * @param voltsSupplier supplier of output voltage in volts
+   * @param voltsSupplier supplier providing desired volts every 20 ms tick
    * @return voltage command requiring this subsystem
    */
   public Command runVoltage(DoubleSupplier voltsSupplier) {
@@ -302,7 +335,8 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
   }
 
   /**
-   * Returns a command that continuously holds {@code 0.0 V} open-loop output.
+   * Returns a command that continuously holds {@code 0.0 V} open-loop output (commonly used as a
+   * default command for rollers or indexers).
    *
    * @return stop command requiring this subsystem
    */
@@ -311,53 +345,60 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
   }
 
   /**
-   * Returns a WPILib SysId quasistatic characterization command for this mechanism.
+   * Returns a WPILib <em>SysId</em> (<em>System Identification</em>) <em>quasistatic</em> test
+   * command. Bind to a test-mode button and hold: it ramps motor voltage up very slowly from 0 V so
+   * the SysId desktop tool can measure your mechanism's friction ({@code kS}) and steady-speed
+   * voltage ({@code kV}, plus {@code kG} on elevators/arms).
    *
-   * @param direction forward or reverse sweep direction
-   * @return quasistatic SysId command
+   * @param direction {@code kForward} (positive motion) or {@code kReverse} (negative motion)
+   * @return quasistatic SysId characterization command
    */
   public Command sysIdQuasistatic(SysIdRoutine.Direction direction) {
     return sysIdRoutine.quasistatic(direction);
   }
 
   /**
-   * Returns a WPILib SysId dynamic step characterization command for this mechanism.
+   * Returns a WPILib <em>SysId</em> (<em>System Identification</em>) <em>dynamic</em> test command.
+   * Bind to a test-mode button and hold briefly: it applies a sudden step of constant voltage so
+   * the SysId tool can measure your mechanism's inertia and acceleration gain ({@code kA}).
    *
-   * @param direction forward or reverse step direction
-   * @return dynamic SysId command
+   * @param direction {@code kForward} (positive step) or {@code kReverse} (negative step)
+   * @return dynamic SysId characterization command
    */
   public Command sysIdDynamic(SysIdRoutine.Direction direction) {
     return sysIdRoutine.dynamic(direction);
   }
 
   /**
-   * Returns the logging path prefix for this mechanism (for example {@code "/Elevator"}).
+   * Returns the root telemetry log path for this mechanism (for example {@code "/Elevator"}).
    *
-   * @return slash-prefixed telemetry path
+   * @return slash-prefixed AdvantageScope/hoot log path
    */
   protected final String logPrefix() {
     return logPrefix;
   }
 
   /**
-   * Returns whether SysId should record linear meters/m-s ({@code true}) or angular rotations/rot-s
-   * ({@code false}).
+   * Tells SysId whether to log position/velocity in linear meters and m/s ({@code true}, used by
+   * {@link ElevatorMechanism}) or angular rotations and rotations/s ({@code false}, used by arms,
+   * turrets, flywheels, and rollers).
    *
-   * @return {@code true} for linear mechanisms, {@code false} for angular mechanisms
+   * @return {@code true} for linear mechanisms, {@code false} for rotary mechanisms
    */
   protected boolean isLinearSysId() {
     return false;
   }
 
   /**
-   * Hook invoked during {@link #periodic()} after sensor inputs refresh and before telemetry logs.
+   * Subclass hook called automatically inside {@link #periodic()} right after fresh CAN sensor
+   * readings arrive and right before telemetry is logged.
    *
-   * @param dtSeconds elapsed loop period in seconds
-   * @param timestampSeconds current monotonic timestamp in seconds
+   * @param dtSeconds time elapsed since the previous tick, in seconds
+   * @param timestampSeconds current robot clock timestamp, in seconds
    */
   protected void onPeriodic(double dtSeconds, double timestampSeconds) {}
 
-  /** Hook invoked during {@link #periodic()} to publish mechanism-specific telemetry signals. */
+  /** Subclass hook called inside {@link #periodic()} to log mechanism-specific signals. */
   protected abstract void logMechanismTelemetry();
 
   @Override
@@ -380,7 +421,7 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
     logMechanismTelemetry();
   }
 
-  /** Releases alerts, closes hardware IO, and unregisters this subsystem from the scheduler. */
+  /** Releases alerts, closes hardware motors/encoders, and unregisters this subsystem cleanly. */
   @Override
   public void close() {
     overTempAlert.close();
@@ -388,7 +429,7 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
     CommandScheduler.getInstance().unregisterSubsystem(this);
   }
 
-  /** Evaluates disabled auto-coast transitions and dispatches async neutral-mode updates. */
+  /** Checks whether disabled coast mode changed and queues an async motor neutral-mode update. */
   private void updateCoastState(double dt) {
     boolean wantCoast =
         coastPolicy.update(enabledSupplier.getAsBoolean(), inputs.velocityMechanismUnitsPerSec, dt);
@@ -398,7 +439,7 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
     }
   }
 
-  /** Logs shared electrical, thermal, coast, and connectivity telemetry for this mechanism. */
+  /** Logs electrical voltage, supply/stator currents, temperature, connectivity, and coasting. */
   private void logBaseTelemetry() {
     Logging.logDouble(
         logPrefix + "/AppliedVolts", inputs.appliedVolts, "V", Logging.Destination.LOG_ONLY);
@@ -418,7 +459,9 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
     Logging.logBoolean(logPrefix + "/Coasting", appliedNeutralCoast, Logging.Destination.LOG_ONLY);
   }
 
-  /** Builds a WPILib {@link SysIdRoutine} wired to this mechanism's voltage output and sensors. */
+  /**
+   * Builds the WPILib {@link SysIdRoutine} wired to this mechanism's voltage output and sensors.
+   */
   private SysIdRoutine createSysIdRoutine() {
     return new SysIdRoutine(
         new SysIdRoutine.Config(),

@@ -7,8 +7,14 @@ package com.overture.lib.subsystems.mechanisms;
 import org.wpilib.math.geometry.Rotation2d;
 
 /**
- * Pure stateless angle-wrapping, hysteresis branch selection, reachability, and coordinate-frame
- * helpers for limited overlap and continuous 360-degree turrets.
+ * Pure math for aiming turrets smoothly around physical limits, preventing wrap chatter with
+ * <em>hysteresis</em>, detecting unreachable <em>dead zones</em>, and converting between
+ * field-relative and robot-relative headings.
+ *
+ * <p>Most FRC turrets carry motor wires and cannot spin infinitely, so they travel over an
+ * <em>overlap range</em> such as {@code -205 deg} to {@code +205 deg}. Because {@code +190 deg} and
+ * {@code -170 deg} point in the exact same direction, this class decides which angle to command
+ * without tangling wires or oscillating back and forth near the boundary.
  */
 public final class TurretMath {
   private static final double kCircleDeg = 360.0;
@@ -16,36 +22,54 @@ public final class TurretMath {
   private static final double kTieEpsilonDeg = 1e-9;
 
   /**
-   * Result of choosing a bounded or continuous turret angle for a desired robot-relative heading.
+   * Result of choosing the safest turret angle for a desired pointing direction.
    *
-   * @param setpointDegrees resolved unwrapped turret target angle in degrees
-   * @param reachable {@code true} when the desired angle is physically reachable without hitting a
-   *     dead zone
-   * @param wrappedBranch {@code true} when resolving the target required jumping across a 360-deg
-   *     wrap branch ({@code |setpointDegrees - currentTargetDeg| > 180 deg})
+   * @param setpointDegrees exact unwrapped angle (in degrees) to command the turret motor to
+   * @param reachable {@code true} if the turret can physically point in the desired direction;
+   *     {@code false} if the direction falls inside an unreachable <em>dead zone</em> on a turret
+   *     with less than 360 degrees of travel
+   * @param wrappedBranch {@code true} if reaching the target forced the turret to spin the long way
+   *     around onto a different 360-degree <em>wrap branch</em> ({@code |setpointDegrees -
+   *     currentTargetDeg| > 180 deg}) to avoid hitting a physical stop
    */
   public record WrapResult(double setpointDegrees, boolean reachable, boolean wrappedBranch) {}
 
-  /** Utility class; not instantiable. */
+  /** Utility class with only static helper methods; cannot be instantiated. */
   private TurretMath() {}
 
   /**
-   * Resolves a desired robot-relative angle (in degrees) to the optimal turret setpoint given soft
-   * limits {@code [minDeg, maxDeg]} or continuous slip-ring mode.
+   * Picks the best turret angle (in degrees) to point at {@code desiredRobotRelativeDeg} while
+   * respecting soft limits {@code [minDeg, maxDeg]} or continuous 360-degree slip-ring mode.
    *
-   * <p>In limited mode, enumerates every equivalent angle {@code wrapped + 360*k} inside {@code
-   * [minDeg, maxDeg]}, penalizes switching wrap branches by {@code hysteresisDeg} to prevent
-   * overlap-boundary chatter, breaks exact 180-deg ties toward the center of travel, and clamps to
-   * the angularly closest limit (with {@code reachable = false}) if the target lies inside a
-   * physical dead zone on a less-than-360-deg turret.
+   * <p>In limited mode, the method checks every equivalent pointing angle ({@code wrapped + 360*k})
+   * that fits inside {@code [minDeg, maxDeg]}:
    *
-   * @param desiredRobotRelativeDeg desired robot-relative heading, in degrees
-   * @param currentTargetDeg current commanded or measured turret angle, in degrees
-   * @param minDeg reverse soft limit, in degrees (ignored when {@code continuous} is {@code true})
-   * @param maxDeg forward soft limit, in degrees (ignored when {@code continuous} is {@code true})
-   * @param hysteresisDeg extra branch-switch penalty in degrees to suppress overlap chatter
-   * @param continuous {@code true} for unlimited 360-degree slip-ring turrets
-   * @return immutable {@link WrapResult} containing the resolved angle and reachability metadata
+   * <ul>
+   *   <li><strong>Hysteresis:</strong> switching to a different 360-degree branch pays an extra
+   *       {@code hysteresisDeg} cost penalty. Hysteresis means adding a small reluctance to switch
+   *       sides near an overlap boundary, so tiny noise when pointing near {@code +/-180 deg} never
+   *       causes the turret to violently flip back and forth.
+   *   <li><strong>Center tie-break:</strong> if two branches are the exact same distance away (a
+   *       180-degree flip), prefers the side closer to the center of travel so cables unwind rather
+   *       than winding tighter.
+   *   <li><strong>Dead-zone clamping:</strong> on a turret with less than 360 degrees of travel
+   *       (like {@code [-120, +120] deg}), if the target lies behind the turret where it cannot
+   *       physically reach, clamps to whichever limit points closer and reports {@code reachable =
+   *       false}.
+   * </ul>
+   *
+   * @param desiredRobotRelativeDeg desired pointing angle relative to the front of the robot, in
+   *     degrees
+   * @param currentTargetDeg turret's current commanded or measured angle, in degrees
+   * @param minDeg reverse (most negative) soft limit in degrees (ignored when {@code continuous} is
+   *     {@code true})
+   * @param maxDeg forward (most positive) soft limit in degrees (ignored when {@code continuous} is
+   *     {@code true})
+   * @param hysteresisDeg extra angle penalty (in degrees) against switching wrap branches near the
+   *     overlap boundary
+   * @param continuous {@code true} for an unlimited 360-degree slip-ring turret that always takes
+   *     the shortest path without limits
+   * @return immutable {@link WrapResult} containing the chosen angle, reachability, and wrap flag
    */
   public static WrapResult chooseWrappedSetpoint(
       double desiredRobotRelativeDeg,
@@ -68,7 +92,10 @@ public final class TurretMath {
         desiredRobotRelativeDeg, currentTargetDeg, lo, hi, Math.max(0.0, hysteresisDeg));
   }
 
-  /** Evaluates all 360-degree equivalents within {@code [lo, hi]} or clamps to the nearest stop. */
+  /**
+   * Evaluates every 360-degree equivalent inside {@code [lo, hi]} using distance plus hysteresis
+   * penalty, or falls back to the nearest stop if the target is inside a dead zone.
+   */
   private static WrapResult chooseLimitedSetpoint(
       double desiredDeg, double currentTargetDeg, double lo, double hi, double hysteresisDeg) {
     double wrapped = DualEncoderMath.wrapDegrees180(desiredDeg);
@@ -97,7 +124,10 @@ public final class TurretMath {
     return clampToNearestLimit(wrapped, lo, hi, center);
   }
 
-  /** Returns {@code true} if {@code candidate} beats {@code bestDeg} by cost or center tiebreak. */
+  /**
+   * Compares a candidate turret angle against the current best by lower total cost, breaking exact
+   * ties in favor of the angle closer to the center of travel.
+   */
   private static boolean isBetterCandidate(
       double candidate, double cost, double bestDeg, double bestCost, double center) {
     if (cost < bestCost - kTieEpsilonDeg) {
@@ -108,7 +138,10 @@ public final class TurretMath {
         && Math.abs(candidate - center) < Math.abs(bestDeg - center);
   }
 
-  /** Picks whichever travel stop lies angularly closer to an unreachable dead-zone target. */
+  /**
+   * When a target sits in a physical dead zone (unreachable on a {@code < 360 deg} turret), picks
+   * whichever end-stop points closer to the desired direction and marks {@code reachable = false}.
+   */
   private static WrapResult clampToNearestLimit(
       double wrappedDeg, double lo, double hi, double center) {
     double errLo = Math.abs(DualEncoderMath.wrapDegrees180(wrappedDeg - lo));
@@ -121,13 +154,17 @@ public final class TurretMath {
   }
 
   /**
-   * Returns {@code true} when turret error exceeds {@code thresholdDeg} and should be driven by
-   * smooth profiled Motion Magic rather than direct velocity-feedforward position tracking.
+   * Decides whether the turret is far enough from its target ({@code |error| > thresholdDeg}) to
+   * use smooth <em>Motion Magic</em> speed profiling instead of direct velocity-feedforward
+   * tracking.
+   *
+   * <p>Motion Magic prevents giant overshoot when spinning 300+ degrees to wrap around, while
+   * direct position+velocity tracking locks tightly onto moving targets once the barrel is close.
    *
    * @param currentDeg current measured turret angle, in degrees
-   * @param targetDeg commanded target turret angle, in degrees
-   * @param thresholdDeg switchover threshold, in degrees
-   * @return {@code true} if Motion Magic profiling should be used
+   * @param targetDeg desired target turret angle, in degrees
+   * @param thresholdDeg angular error threshold (in degrees) where Motion Magic takes over
+   * @return {@code true} if the turret should use Motion Magic profiling
    */
   public static boolean shouldUseMotionMagic(
       double currentDeg, double targetDeg, double thresholdDeg) {
@@ -135,12 +172,15 @@ public final class TurretMath {
   }
 
   /**
-   * Suppresses tiny setpoint jitter smaller than {@code deadbandDeg}.
+   * Applies a small <em>deadband</em> (ignore-zone) to target updates: if {@code nextTargetDeg}
+   * moved by less than {@code deadbandDeg} from {@code prevTargetDeg}, keeps {@code prevTargetDeg}.
+   * This stops tiny camera or odometry jitter from making the turret motor constantly twitch.
    *
    * @param nextTargetDeg newly computed target angle, in degrees
-   * @param prevTargetDeg previously latched target angle, in degrees
-   * @param deadbandDeg minimum change required to update the target, in degrees
-   * @return {@code nextTargetDeg} if change exceeds deadband, otherwise {@code prevTargetDeg}
+   * @param prevTargetDeg previously held target angle, in degrees
+   * @param deadbandDeg smallest target change worth updating, in degrees
+   * @return {@code nextTargetDeg} if the change exceeds {@code deadbandDeg}, else {@code
+   *     prevTargetDeg}
    */
   public static double applyDeadband(
       double nextTargetDeg, double prevTargetDeg, double deadbandDeg) {
@@ -153,14 +193,14 @@ public final class TurretMath {
   }
 
   /**
-   * Clamps a raw turret angle to {@code [minDeg, maxDeg]} unless {@code continuous} is {@code
-   * true}.
+   * Limits a turret angle to stay inside {@code [minDeg, maxDeg]} for bounded turrets, or leaves it
+   * untouched when {@code continuous} is {@code true} (slip-ring turrets with no stops).
    *
    * @param degrees target angle in degrees
    * @param minDeg reverse soft limit in degrees
    * @param maxDeg forward soft limit in degrees
    * @param continuous {@code true} for unlimited continuous rotation
-   * @return bounded or unmodified angle in degrees
+   * @return clamped angle for limited turrets, or unmodified {@code degrees} when continuous
    */
   public static double clampDegrees(
       double degrees, double minDeg, double maxDeg, boolean continuous) {
@@ -171,11 +211,13 @@ public final class TurretMath {
   }
 
   /**
-   * Converts a desired field-relative muzzle heading into a robot-relative turret angle in degrees.
+   * Converts a desired <em>field-relative</em> aim direction (compass direction on the field, such
+   * as "aim toward the Hub") into a <em>robot-relative</em> turret angle (angle relative to the
+   * front of the chassis) by subtracting the robot's current heading.
    *
-   * @param desiredFieldHeading desired field-relative heading
-   * @param chassisHeading current field-relative robot chassis heading
-   * @return robot-relative turret angle in degrees
+   * @param desiredFieldHeading desired aiming direction on the field
+   * @param chassisHeading current direction the robot chassis is facing on the field
+   * @return angle the turret needs to point relative to the robot's front, in degrees
    */
   public static double fieldToRobotRelativeDegrees(
       Rotation2d desiredFieldHeading, Rotation2d chassisHeading) {
@@ -183,12 +225,13 @@ public final class TurretMath {
   }
 
   /**
-   * Computes the field-relative muzzle heading from the chassis heading and robot-relative turret
-   * angle.
+   * Converts the turret's current robot-relative angle back into a <em>field-relative</em> muzzle
+   * heading (where the shooter barrel is physically pointing on the field right now) by adding the
+   * chassis heading and turret angle together.
    *
-   * @param chassisHeading current field-relative robot chassis heading
-   * @param turretAngleDegrees current robot-relative turret angle, in degrees
-   * @return field-relative turret muzzle heading
+   * @param chassisHeading current direction the robot chassis is facing on the field
+   * @param turretAngleDegrees current turret angle relative to the front of the robot, in degrees
+   * @return direction the turret barrel is pointing on the field
    */
   public static Rotation2d robotRelativeToFieldHeading(
       Rotation2d chassisHeading, double turretAngleDegrees) {
@@ -196,15 +239,19 @@ public final class TurretMath {
   }
 
   /**
-   * Computes optional cable-chain spring compensation feedforward volts when a limited turret wraps
-   * beyond its neutral cable zone (inspired by v1 Shelby's cable-spring compensation).
+   * Computes optional <em>cable-spring feedforward</em> volts to counteract stiff drag-chain or
+   * energy-chain cables that push back against a turret when twisted far from center (inspired by
+   * v1 Shelby).
+   *
+   * <p>Inside the relaxed center zone {@code [reverseZoneDeg, forwardZoneDeg]}, returns {@code 0.0
+   * V}. Beyond either edge, adds {@code +springVolts} or {@code -springVolts} ahead of time so the
+   * PID controller does not lag behind cable stiffness.
    *
    * @param turretAngleDegrees current turret angle, in degrees
-   * @param forwardZoneDeg positive angle beyond which forward cable tension acts, in degrees
-   * @param reverseZoneDeg negative angle beyond which reverse cable tension acts, in degrees
-   * @param springVolts feedforward magnitude in volts when beyond the neutral zone
-   * @return arbitrary feedforward voltage in volts ({@code +springVolts}, {@code -springVolts}, or
-   *     {@code 0.0})
+   * @param forwardZoneDeg positive angle beyond which cable tension resists further positive turn
+   * @param reverseZoneDeg negative angle beyond which cable tension resists further negative turn
+   * @param springVolts voltage push magnitude (in volts) applied beyond the relaxed zone
+   * @return extra feedforward voltage ({@code +springVolts}, {@code -springVolts}, or {@code 0.0})
    */
   public static double cableSpringFeedForwardVolts(
       double turretAngleDegrees, double forwardZoneDeg, double reverseZoneDeg, double springVolts) {

@@ -5,36 +5,37 @@
 package com.overture.lib.subsystems.mechanisms;
 
 /**
- * Package-private hardware seam for dual absolute CANcoders used by Vernier / CRT multi-turn
- * turrets in {@link TurretMechanism}.
+ * Internal hardware seam for reading two geared absolute CANcoders on a Vernier / Chinese Remainder
+ * Theorem (CRT) multi-turn turret ({@link TurretMechanism}). Separating hardware reads behind this
+ * interface lets desktop unit tests simulate any turret angle, noise, or slipped gear directly.
  */
 interface DualEncoderIO extends AutoCloseable {
-  /** Mutable per-loop snapshot of both absolute encoder readings and connection health. */
+  /** Reusable snapshot holding both absolute encoder angles and CAN connection flags. */
   final class Inputs {
-    /** Encoder 1 absolute position in degrees (normalized by {@link DualEncoderMath}). */
+    /** Encoder 1 absolute angle wrapped to {@code [0, 360)} degrees. */
     public double encoder1Degrees;
 
-    /** Encoder 2 absolute position in degrees (normalized by {@link DualEncoderMath}). */
+    /** Encoder 2 absolute angle wrapped to {@code [0, 360)} degrees. */
     public double encoder2Degrees;
 
-    /** Whether encoder 1 is responding on CAN. */
+    /** {@code true} while encoder 1 is talking normally on CAN. */
     public boolean encoder1Connected = true;
 
-    /** Whether encoder 2 is responding on CAN. */
+    /** {@code true} while encoder 2 is talking normally on CAN. */
     public boolean encoder2Connected = true;
 
-    /** Creates an empty dual-encoder inputs snapshot. */
+    /** Creates a blank dual-encoder snapshot defaulting both sensors to connected. */
     Inputs() {}
   }
 
   /**
-   * Refreshes both absolute encoders in a single batched CAN read and populates {@code inputs}.
+   * Reads both absolute encoders in a single batched CAN call and copies them into {@code inputs}.
    *
-   * @param inputs reusable snapshot object to populate
+   * @param inputs reusable snapshot object to fill in
    */
   void updateInputs(Inputs inputs);
 
-  /** Releases any hardware resources or alerts owned by this dual-encoder IO. */
+  /** Releases both CANcoder devices and their disconnection alerts. */
   @Override
   void close();
 }

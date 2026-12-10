@@ -214,15 +214,15 @@ List<Pose2d> poses = SwerveChassis.replay(chassisConfig, frames);
 
 ## 13. Ready-to-Use Competition Mechanisms (`com.overture.lib.subsystems.mechanisms`)
 
-Build elevators, arms/wrists/hoods, wrap-around or dual-encoder CRT turrets, flywheels, and rollers in one declarative builder with automatic `EnergyBudget` throttling, batched CAN reads, disconnection/temperature alerts, SysId, and `Logging`:
+Build elevators, arms/wrists/hoods, wrap-around or dual-encoder CRT turrets (two differently geared CANcoders that find absolute multi-turn angle on boot), flywheels, and rollers in one fluent builder. Every mechanism automatically wires `EnergyBudget` battery current sharing, batched CAN reads, disconnect/over-temperature alerts, SysId characterization, and `Logging`:
 
 ```java
 TurretMechanism turret = new TurretMechanism(
     TurretMechanism.Config.builder("Turret", 26, mechBus)
         .gearRatio(50.0)
-        .rangeDegrees(-205.0, 205.0)
+        .rangeDegrees(-205.0, 205.0) // soft limits with 50 deg overlap behind the robot
         .pid(68.0, 0.0, 2.0).feedforward(0.0, 4.88).motionMagic(2.2, 14.0)
-        .currentLimitsAmps(60.0, 35.0)
+        .currentLimitsAmps(60.0, 35.0) // stator (torque/heat), supply (battery)
         .dualEncoders(DualEncoderConfig.of(enc1, enc2, 100.0, 28.0, 26.0))
         .build());
 turret.registerWithEnergyBudget(chassis.getEnergyBudget(), EnergyBudget.kPriorityCritical);
@@ -230,6 +230,6 @@ turret.setDefaultCommand(
     turret.trackSolution(this::solveHubShot, () -> chassis.getEstimatedPose().getRotation()));
 ```
 
-See [documentation/mechanisms/README.md](../mechanisms/README.md) for all five mechanism recipes (`ElevatorMechanism`, `ArmMechanism`, `TurretMechanism`, `FlywheelMechanism`, `RollerMechanism`).
+See [documentation/mechanisms/README.md](../mechanisms/README.md) for plain-English explanations of all terms (hysteresis, deadband, PID/feedforward, stator vs. supply limits, CRT dual encoders) and copy-paste recipes for all five mechanisms.
 
 **Watch in logs:** `/<Name>/AngleDeg` or `/<Name>/HeightM` or `/<Name>/VelocityRps`, `/<Name>/SupplyCurrentA`, `/Turret/DualEncoder/ResidualDeg`.

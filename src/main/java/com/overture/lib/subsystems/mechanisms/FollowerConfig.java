@@ -5,16 +5,21 @@
 package com.overture.lib.subsystems.mechanisms;
 
 /**
- * Immutable wiring descriptor for a follower TalonFX mechanically linked to a mechanism's leader
- * motor on the same CAN bus.
+ * Describes an extra <em>follower</em> TalonFX motor physically bolted to the same shaft or gearbox
+ * as a mechanism's main (<em>leader</em>) motor on the same CAN bus.
  *
- * @param canId CAN device ID of the follower TalonFX (non-negative)
- * @param opposed {@code true} if mounted mirrored/opposed to the leader shaft, {@code false} if
- *     aligned with the leader
+ * <p>When a mechanism uses two or more motors together (like a 2-motor elevator or 4-motor
+ * shooter), the leader runs all the control math and every follower automatically mirrors its
+ * voltage output so the motors share the load instead of fighting each other.
+ *
+ * @param canId unique CAN bus ID number of the follower TalonFX (0 or higher)
+ * @param opposed {@code true} if this motor is mounted facing opposite the leader so its shaft must
+ *     spin the reverse way to push the mechanism in the same direction; {@code false} if mounted
+ *     the same way as the leader
  */
 public record FollowerConfig(int canId, boolean opposed) {
   /**
-   * Validates that {@code canId} is non-negative.
+   * Validates that {@code canId} is not negative.
    *
    * @throws IllegalArgumentException if {@code canId < 0}
    */
@@ -25,7 +30,8 @@ public record FollowerConfig(int canId, boolean opposed) {
   }
 
   /**
-   * Creates an aligned follower spinning in the same direction as the leader motor.
+   * Creates a follower that spins in the exact same direction as the leader motor (mounted facing
+   * the same way on the gearbox).
    *
    * @param canId CAN device ID of the follower TalonFX
    * @return aligned {@code FollowerConfig}
@@ -35,7 +41,8 @@ public record FollowerConfig(int canId, boolean opposed) {
   }
 
   /**
-   * Creates an opposed follower spinning opposite to the leader motor (for mirrored gearboxes).
+   * Creates a follower that spins opposite to the leader motor (use when the motor is mounted
+   * mirrored on the other side of a shaft or gearbox so both motors push the mechanism together).
    *
    * @param canId CAN device ID of the follower TalonFX
    * @return opposed {@code FollowerConfig}

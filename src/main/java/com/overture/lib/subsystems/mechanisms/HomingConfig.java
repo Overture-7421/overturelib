@@ -5,21 +5,30 @@
 package com.overture.lib.subsystems.mechanisms;
 
 /**
- * Immutable configuration for hard-stop velocity/current homing on an elevator, arm, hood, or
- * turret (for example, gently driving a shooter hood or elevator down into its zero stop until
- * velocity settles and optionally stator current rises).
+ * Settings for <em>hard-stop homing</em> on an elevator, arm, shooter hood, or turret.
  *
- * @param homingVoltage open-loop voltage applied while seeking the hard stop (typically negative,
- *     e.g. {@code -1.5 V})
- * @param velocityThresholdUnitsPerSec maximum absolute speed considered settled against the stop
- *     (m/s for elevators, deg/s for arms and turrets)
- * @param minStatorCurrentAmps optional minimum peak stator current required alongside low speed
- *     ({@code 0.0} disables current gating)
- * @param settleTimeSeconds continuous contact dwell required before declaring homed, in seconds
- * @param homedPositionUnits known physical position at the hard stop (meters for elevators, degrees
- *     for arms and turrets)
- * @param requireHomingBeforeClosedLoop when {@code true}, closed-loop position targets wait at
- *     neutral until homing succeeds or {@code resetPosition} is called
+ * <p>What is hard-stop homing? When a mechanism has no absolute encoder, the motor forgets its
+ * physical position whenever the robot powers off. Hard-stop homing finds the true zero
+ * automatically by gently pushing the mechanism at low voltage into a solid physical stop (like the
+ * bottom bumper of an elevator or the bottom stop of a hood). Once the mechanism stops moving (and
+ * optionally its <em>stator current</em> rises from pushing against the stop) for a steady
+ * <em>settle/debounce time</em>, the code stops the motor and resets the encoder to the known stop
+ * position.
+ *
+ * @param homingVoltage gentle constant voltage applied while moving toward the physical stop
+ *     (usually a small negative value like {@code -1.5 V} so nothing bends or breaks on impact)
+ * @param velocityThresholdUnitsPerSec slowest speed counted as "stopped against the hard stop"
+ *     (meters/sec for elevators, degrees/sec for arms and turrets)
+ * @param minStatorCurrentAmps optional minimum motor <em>stator current</em> (torque current inside
+ *     the motor windings) required alongside low speed so friction mid-travel does not fool the
+ *     detector ({@code 0.0} checks speed only)
+ * @param settleTimeSeconds continuous wait (<em>debounce / dwell</em>) time in seconds that contact
+ *     must last before zeroing the sensor
+ * @param homedPositionUnits known physical position of the hard stop (for example, {@code 0.0}
+ *     meters or {@code 0.0} degrees)
+ * @param requireHomingBeforeClosedLoop if {@code true}, automatic position commands refuse to move
+ *     until homing finishes (or {@code resetPosition} is called), protecting mechanisms that could
+ *     crash if zero is unknown
  */
 public record HomingConfig(
     double homingVoltage,
@@ -30,7 +39,7 @@ public record HomingConfig(
     boolean requireHomingBeforeClosedLoop) {
 
   /**
-   * Validates all homing thresholds and timing bounds.
+   * Validates that voltage is non-zero, thresholds are non-negative, and settle time is positive.
    *
    * @throws IllegalArgumentException if any threshold is non-finite or out of range
    */
@@ -58,13 +67,15 @@ public record HomingConfig(
   }
 
   /**
-   * Creates a velocity-settled hard-stop homing config that does not block closed-loop before
-   * homing.
+   * Creates a simple velocity-based hard-stop homing configuration (detects the stop when speed
+   * drops below {@code velocityThresholdUnitsPerSec} for {@code settleTimeSeconds}, without
+   * requiring stator current gating or blocking closed-loop before homing).
    *
-   * @param homingVoltage open-loop homing voltage in volts
-   * @param velocityThresholdUnitsPerSec maximum stopped speed (m/s or deg/s)
-   * @param settleTimeSeconds continuous dwell before zeroing, in seconds
-   * @param homedPositionUnits known position at the hard stop (m or deg)
+   * @param homingVoltage gentle open-loop homing voltage in volts (for example, {@code -1.5})
+   * @param velocityThresholdUnitsPerSec maximum speed still counted as stopped (m/s or deg/s)
+   * @param settleTimeSeconds continuous dwell time before zeroing, in seconds (for example, {@code
+   *     0.15})
+   * @param homedPositionUnits known physical position at the hard stop (m or deg)
    * @return immutable {@code HomingConfig}
    */
   public static HomingConfig velocitySettled(
@@ -82,9 +93,11 @@ public record HomingConfig(
   }
 
   /**
-   * Returns a copy requiring stator current to reach at least {@code amps} alongside low speed.
+   * Returns a copy that ALSO requires peak motor <em>stator current</em> (the torque-producing
+   * current inside the motor windings) to reach at least {@code amps} before declaring contact. Use
+   * this on heavy mechanisms so sticky friction does not trigger homing early.
    *
-   * @param amps minimum peak stator current in amps
+   * @param amps minimum stator current in amps confirming the motor is pressing against the stop
    * @return updated {@code HomingConfig}
    */
   public HomingConfig withMinStatorCurrentAmps(double amps) {
@@ -98,9 +111,11 @@ public record HomingConfig(
   }
 
   /**
-   * Returns a copy controlling whether closed-loop setpoints wait until homing completes.
+   * Returns a copy choosing whether closed-loop position commands should wait (stay inactive) until
+   * homing completes. Set {@code true} on mechanisms like a shooter hood that should never run to
+   * position targets until zero has been confirmed.
    *
-   * @param required {@code true} to hold neutral until homed
+   * @param required {@code true} to block closed-loop targets until homed
    * @return updated {@code HomingConfig}
    */
   public HomingConfig withRequireHomingBeforeClosedLoop(boolean required) {

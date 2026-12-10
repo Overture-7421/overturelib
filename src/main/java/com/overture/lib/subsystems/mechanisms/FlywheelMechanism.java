@@ -17,17 +17,19 @@ import java.util.function.Supplier;
 import org.wpilib.command2.Command;
 
 /**
- * Ready-to-use high-inertia velocity flywheel subsystem for 1- to N-motor FRC shooters and
+ * Ready-to-use high-inertia <em>flywheel</em> subsystem for 1- to N-motor FRC shooters and
  * launchers.
  *
- * <p>Defaults to Coast neutral mode, coasts cleanly at {@code 0 V} when commanded to zero speed
- * (avoiding destructive active braking), supports standard {@code VelocityVoltage} or ramped {@code
- * MotionMagicVelocityVoltage}, optional wheel surface-speed (m/s) conversions, live match speed
+ * <p>A flywheel is a heavy spinning wheel that launches game pieces by transferring its rotational
+ * speed. This class defaults to <em>Coast</em> neutral mode and sends {@code 0 V} whenever
+ * commanded to {@code 0 RPS} so the motor never violently slams on the brakes and strips belts or
+ * gears. Supports direct {@code VelocityVoltage} or acceleration-ramped {@code
+ * MotionMagicVelocityVoltage}, optional wheel rim <em>surface speed</em> (m/s), live match speed
  * trim, direct {@link ShotSolution} tracking, and automatic {@link
  * com.overture.lib.energy.EnergyBudget}, {@link Logging}, and SysId wiring.
  */
 public class FlywheelMechanism extends BaseMechanism {
-  /** Immutable declarative configuration for {@link FlywheelMechanism}. */
+  /** Read-only configuration bundle for {@link FlywheelMechanism}, built via {@link #builder}. */
   public static final class Config {
     private final MechanismMotorConfig motorConfig;
     private final double wheelRadiusMeters;
@@ -35,7 +37,7 @@ public class FlywheelMechanism extends BaseMechanism {
     private final double toleranceRps;
     private final boolean useMotionMagicVelocity;
 
-    /** Constructs a resolved {@link FlywheelMechanism} configuration. */
+    /** Creates an immutable {@link FlywheelMechanism} configuration. */
     private Config(
         MechanismMotorConfig motorConfig,
         double wheelRadiusMeters,
@@ -50,11 +52,12 @@ public class FlywheelMechanism extends BaseMechanism {
     }
 
     /**
-     * Starts a fluent builder for a {@link FlywheelMechanism}.
+     * Starts a fluent builder for configuring a {@link FlywheelMechanism}.
      *
-     * @param name unique mechanism display name (used for telemetry, alerts, and EnergyBudget)
-     * @param leaderCanId CAN ID of the leader TalonFX
-     * @param canBus CAN bus hosting the flywheel motors
+     * @param name unique display name (for example {@code "Shooter"}, used for telemetry logs,
+     *     alerts, and {@link com.overture.lib.energy.EnergyBudget})
+     * @param leaderCanId CAN bus ID of the main (leader) TalonFX motor
+     * @param canBus CAN bus where the flywheel motors are wired
      * @return new fluent {@link Builder}
      */
     public static Builder builder(String name, int leaderCanId, CANBus canBus) {
@@ -62,16 +65,16 @@ public class FlywheelMechanism extends BaseMechanism {
     }
 
     /**
-     * Returns the resolved shared motor configuration.
+     * Returns the resolved shared motor, current-limit, PID, and feedforward configuration.
      *
-     * @return motor configuration
+     * @return shared motor configuration
      */
     public MechanismMotorConfig motorConfig() {
       return motorConfig;
     }
 
     /**
-     * Returns the configured flywheel wheel radius in meters ({@code 0.0} if unspecified).
+     * Returns the configured flywheel outer radius in meters ({@code 0.0} if not set).
      *
      * @return wheel radius in meters
      */
@@ -80,8 +83,8 @@ public class FlywheelMechanism extends BaseMechanism {
     }
 
     /**
-     * Returns the warm idle speed held by {@link FlywheelMechanism#idle()}, in rotations per
-     * second.
+     * Returns the warm standby speed held by {@link FlywheelMechanism#idle()} between shots, in
+     * rotations per second ({@code 0.0} coasts freely).
      *
      * @return idle velocity in RPS
      */
@@ -90,7 +93,8 @@ public class FlywheelMechanism extends BaseMechanism {
     }
 
     /**
-     * Returns the closed-loop speed readiness tolerance, in rotations per second.
+     * Returns how close (in RPS) the wheel speed must be to the setpoint for {@link
+     * FlywheelMechanism#isAtTarget()} to report {@code true}.
      *
      * @return velocity tolerance in RPS
      */
@@ -99,16 +103,20 @@ public class FlywheelMechanism extends BaseMechanism {
     }
 
     /**
-     * Returns {@code true} when using {@code MotionMagicVelocityVoltage} ramping instead of direct
-     * {@code VelocityVoltage}.
+     * Returns {@code true} if the flywheel ramps smoothly using {@code MotionMagicVelocityVoltage}
+     * instead of jumping directly with {@code VelocityVoltage}.
      *
-     * @return {@code true} for Motion Magic velocity ramping
+     * @return {@code true} when Motion Magic velocity ramping is enabled
      */
     public boolean useMotionMagicVelocity() {
       return useMotionMagicVelocity;
     }
 
-    /** Fluent builder for {@link FlywheelMechanism.Config}. */
+    /**
+     * Fluent builder for {@link FlywheelMechanism.Config}. Inherits shared follower, PID,
+     * feedforward, current-limit, and {@link com.overture.lib.energy.EnergyBudget} methods from
+     * {@link MechanismBuilder}.
+     */
     public static final class Builder extends MechanismBuilder<Builder> {
       private double gearRatio = 1.0;
       private double wheelRadiusMeters = 0.0;
@@ -116,7 +124,7 @@ public class FlywheelMechanism extends BaseMechanism {
       private double toleranceRps = 2.0;
       private boolean useMotionMagicVelocity = false;
 
-      /** Creates a builder defaulting to Coast mode and {@link CoastRequest#ALWAYS_COAST}. */
+      /** Starts a flywheel builder defaulting to Coast mode to protect belts and gearboxes. */
       private Builder(String name, int leaderCanId, CANBus canBus) {
         super(name, leaderCanId, canBus, NeutralModeValue.Coast, CoastRequest.ALWAYS_COAST);
       }
@@ -127,9 +135,11 @@ public class FlywheelMechanism extends BaseMechanism {
       }
 
       /**
-       * Sets the motor-to-flywheel gear ratio (motor rotor rotations per flywheel rotation).
+       * Sets the gear or pulley ratio from motor shaft to flywheel shaft (motor turns per 1
+       * flywheel turn; values {@code < 1.0} mean geared up for higher speed, values {@code > 1.0}
+       * mean geared down for more torque).
        *
-       * @param gearRatio positive gear ratio
+       * @param gearRatio positive motor-to-flywheel ratio
        * @return this builder
        */
       public Builder gearRatio(double gearRatio) {
@@ -138,9 +148,11 @@ public class FlywheelMechanism extends BaseMechanism {
       }
 
       /**
-       * Sets the flywheel radius in meters to enable surface-speed (m/s) helpers.
+       * Sets the outer radius of the shooter wheel (in meters) so you can read and command wheel
+       * rim <em>surface speed</em> in meters per second.
        *
-       * @param wheelRadiusMeters positive wheel radius in meters
+       * @param wheelRadiusMeters positive wheel radius in meters (for example, {@code 0.0508} for a
+       *     4-inch diameter wheel)
        * @return this builder
        */
       public Builder wheelRadiusMeters(double wheelRadiusMeters) {
@@ -149,7 +161,8 @@ public class FlywheelMechanism extends BaseMechanism {
       }
 
       /**
-       * Sets the flywheel diameter in meters (convenience for {@code diameter / 2}).
+       * Sets the outer diameter of the shooter wheel in meters (convenience helper equal to {@code
+       * wheelRadiusMeters(diameter / 2)}).
        *
        * @param wheelDiameterMeters positive wheel diameter in meters
        * @return this builder
@@ -159,10 +172,11 @@ public class FlywheelMechanism extends BaseMechanism {
       }
 
       /**
-       * Sets the warm idle speed held by {@link FlywheelMechanism#idle()}, in rotations per second
-       * ({@code 0.0} coasts at {@code 0 V}).
+       * Sets a gentle standby spin speed (in rotations per second) held by {@link
+       * FlywheelMechanism#idle()} between shots so the wheel spins up to full shooting speed faster
+       * without drawing heavy idle power (pass {@code 0.0} to coast to a stop when idle).
        *
-       * @param idleVelocityRps idle speed in RPS
+       * @param idleVelocityRps warm standby speed in RPS
        * @return this builder
        */
       public Builder idleVelocityRps(double idleVelocityRps) {
@@ -171,9 +185,12 @@ public class FlywheelMechanism extends BaseMechanism {
       }
 
       /**
-       * Sets the closed-loop speed tolerance for {@link FlywheelMechanism#isAtTarget()}, in RPS.
+       * Sets the speed <em>tolerance</em> (in RPS) -- how close the measured spin speed must be to
+       * the target before {@link FlywheelMechanism#isAtTarget()} and {@link
+       * FlywheelMechanism#isAtSpeedFor} return {@code true} so the indexer knows it is safe to
+       * fire.
        *
-       * @param toleranceRps non-negative tolerance in RPS
+       * @param toleranceRps non-negative speed tolerance in RPS
        * @return this builder
        */
       public Builder toleranceRps(double toleranceRps) {
@@ -182,10 +199,11 @@ public class FlywheelMechanism extends BaseMechanism {
       }
 
       /**
-       * Enables {@code MotionMagicVelocityVoltage} acceleration-ramped velocity control (remember
-       * to set {@link #motionMagic(double, double)} acceleration).
+       * Switches velocity control to Phoenix 6 <em>Motion Magic Velocity</em>, which smoothly ramps
+       * speed up and down at the acceleration configured via {@link #motionMagic(double, double)}
+       * instead of commanding an instant jump (reduces battery current spikes and belt slip).
        *
-       * @param enabled {@code true} to use Motion Magic velocity ramping
+       * @param enabled {@code true} to use acceleration-ramped velocity control
        * @return this builder
        */
       public Builder useMotionMagicVelocity(boolean enabled) {
@@ -194,9 +212,9 @@ public class FlywheelMechanism extends BaseMechanism {
       }
 
       /**
-       * Resolves and validates the immutable {@link Config}.
+       * Validates all settings and creates the immutable {@link Config}.
        *
-       * @return immutable flywheel configuration
+       * @return validated flywheel configuration
        */
       public Config build() {
         MechanismMotorConfig motor =
@@ -212,9 +230,9 @@ public class FlywheelMechanism extends BaseMechanism {
   private double manualOffsetRps = 0.0;
 
   /**
-   * Constructs a {@code FlywheelMechanism} wired to live Phoenix 6 hardware.
+   * Creates a {@code FlywheelMechanism} wired to real Phoenix 6 motors.
    *
-   * @param config declarative flywheel configuration built via {@link Config#builder}
+   * @param config flywheel configuration built via {@link Config#builder}
    */
   public FlywheelMechanism(Config config) {
     this(
@@ -224,7 +242,7 @@ public class FlywheelMechanism extends BaseMechanism {
         defaultEnabledSupplier());
   }
 
-  /** Package-private constructor injecting IO, clock, and enabled state for unit tests. */
+  /** Internal test constructor injecting fake IO, clock, and robot-enabled supplier. */
   FlywheelMechanism(
       Config config, MechanismIO io, DoubleSupplier clockSeconds, BooleanSupplier enabledSupplier) {
     super(
@@ -234,8 +252,9 @@ public class FlywheelMechanism extends BaseMechanism {
   }
 
   /**
-   * Commands the flywheel to {@code rps} rotations per second (coasting cleanly at {@code 0 V} when
-   * the effective target is zero).
+   * Commands the flywheel to spin at {@code rps} rotations per second (shifted by any live trim
+   * offset). If {@code rps} is {@code 0.0}, sends {@code 0 V} so the wheel coasts down safely
+   * instead of slamming on closed-loop brakes.
    *
    * @param rps desired flywheel speed in rotations per second
    */
@@ -244,11 +263,11 @@ public class FlywheelMechanism extends BaseMechanism {
   }
 
   /**
-   * Commands the flywheel to {@code rps} rotations per second with optional arbitrary voltage
-   * feedforward (coasting at {@code 0 V} when the effective target is zero).
+   * Commands the flywheel to {@code rps} rotations per second with an extra <em>arbitrary
+   * feedforward</em> voltage (coasts at {@code 0 V} when the effective target is zero).
    *
    * @param rps desired flywheel speed in rotations per second
-   * @param arbitraryFeedForwardVolts extra feedforward in volts
+   * @param arbitraryFeedForwardVolts extra voltage added on top of PID and normal velocity FF
    */
   public void setTargetVelocityRps(double rps, double arbitraryFeedForwardVolts) {
     if (!Double.isFinite(rps) || Math.abs(rps) < 1e-6) {
@@ -270,7 +289,7 @@ public class FlywheelMechanism extends BaseMechanism {
   }
 
   /**
-   * Commands the flywheel speed in revolutions per minute.
+   * Commands the flywheel speed in revolutions per minute (RPM = 60 x RPS).
    *
    * @param rpm desired flywheel speed in RPM
    */
@@ -279,10 +298,10 @@ public class FlywheelMechanism extends BaseMechanism {
   }
 
   /**
-   * Commands the flywheel to achieve {@code surfaceSpeedMps} wheel rim speed (requires {@link
-   * Config.Builder#wheelRadiusMeters(double)}).
+   * Commands the flywheel to reach an outer-rim <em>surface speed</em> of {@code surfaceSpeedMps}
+   * meters per second (requires configuring {@link Config.Builder#wheelRadiusMeters(double)}).
    *
-   * @param surfaceSpeedMps desired wheel surface speed in m/s
+   * @param surfaceSpeedMps desired wheel rim speed in meters per second
    */
   public void setTargetSurfaceSpeedMps(double surfaceSpeedMps) {
     setTargetVelocityRps(
@@ -296,7 +315,7 @@ public class FlywheelMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns the latest measured flywheel speed, in rotations per second.
+   * Returns the flywheel's current measured spin speed, in rotations per second (RPS).
    *
    * @return measured velocity in RPS
    */
@@ -305,7 +324,7 @@ public class FlywheelMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns the latest measured flywheel speed, in RPM.
+   * Returns the flywheel's current measured spin speed, in revolutions per minute (RPM).
    *
    * @return measured velocity in RPM
    */
@@ -314,26 +333,27 @@ public class FlywheelMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns the latest measured wheel surface speed in m/s ({@code 0.0} if no wheel radius was
-   * configured).
+   * Returns the outer-rim <em>surface speed</em> of the shooter wheel in meters per second (returns
+   * {@code 0.0} if no wheel radius was configured).
    *
-   * @return surface speed in m/s
+   * @return measured rim surface speed in m/s
    */
   public double getSurfaceSpeedMps() {
     return MechanismMath.rpsToSurfaceSpeedMps(getVelocityRps(), config.wheelRadiusMeters());
   }
 
   /**
-   * Returns the active flywheel speed setpoint, in rotations per second.
+   * Returns the spin speed setpoint the flywheel is currently targeting, in rotations per second.
    *
-   * @return target speed in RPS
+   * @return active target speed in RPS
    */
   public double getTargetRps() {
     return targetRps;
   }
 
   /**
-   * Returns the absolute closed-loop speed error {@code |target - actual|}, in RPS.
+   * Returns how far the wheel speed currently is from its target ({@code |target - actual|}), in
+   * RPS.
    *
    * @return absolute speed error in RPS
    */
@@ -342,16 +362,17 @@ public class FlywheelMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns {@code true} when measured speed is within configured tolerance of the active setpoint.
+   * Returns {@code true} when the measured flywheel speed is within configured tolerance of the
+   * current target speed (ready to feed a game piece).
    *
-   * @return {@code true} when at target velocity
+   * @return {@code true} when spun up to target speed
    */
   public boolean isAtTarget() {
     return MechanismMath.isWithinTolerance(getVelocityRps(), targetRps, config.toleranceRps());
   }
 
   /**
-   * Returns {@code true} when measured speed is within configured tolerance of {@code rps}.
+   * Returns {@code true} when the measured flywheel speed is within tolerance of {@code rps}.
    *
    * @param rps speed to compare against, in RPS
    * @return {@code true} when within tolerance of {@code rps}
@@ -361,12 +382,13 @@ public class FlywheelMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns {@code true} when {@code solution} is valid and flywheel speed is within tolerance of
-   * the target speed looked up from {@code distanceToRpsTable}.
+   * Returns {@code true} when {@code solution} is valid and the flywheel is spun up within
+   * tolerance of the speed looked up from {@code distanceToRpsTable} for the shot's motion-adjusted
+   * virtual distance. Use this inside your shooter readiness check before feeding the indexer.
    *
-   * @param solution active {@link ShotSolution} (nullable)
-   * @param distanceToRpsTable lookup table mapping virtual distance (m) to flywheel RPS
-   * @return {@code true} when spun up to the solved shot speed
+   * @param solution current shoot-on-the-move {@link ShotSolution} (may be {@code null})
+   * @param distanceToRpsTable lookup table mapping shot distance (meters) to flywheel speed (RPS)
+   * @return {@code true} when flywheel speed matches the active shot solution
    */
   public boolean isAtSpeedFor(ShotSolution solution, InterpolatingTable distanceToRpsTable) {
     Objects.requireNonNull(distanceToRpsTable, "distanceToRpsTable");
@@ -377,9 +399,11 @@ public class FlywheelMechanism extends BaseMechanism {
   }
 
   /**
-   * Adds a live match trim offset to non-zero velocity setpoints, in RPS.
+   * Nudges all future non-zero speed targets up or down by {@code deltaRps} (live <em>trim
+   * offset</em> so an operator can compensate for worn balls or battery droop mid-match). Does not
+   * stop {@code 0 RPS} from coasting to a stop.
    *
-   * @param deltaRps incremental speed trim in RPS
+   * @param deltaRps incremental speed adjustment in RPS
    */
   public void addOffsetRps(double deltaRps) {
     if (Double.isFinite(deltaRps)) {
@@ -387,55 +411,60 @@ public class FlywheelMechanism extends BaseMechanism {
     }
   }
 
-  /** Clears any accumulated live velocity trim offset back to {@code 0.0} RPS. */
+  /** Resets any live operator speed trim offset back to {@code 0.0} RPS. */
   public void clearOffset() {
     manualOffsetRps = 0.0;
   }
 
   /**
-   * Returns the current live velocity trim offset, in RPS.
+   * Returns the current live operator speed trim offset, in RPS.
    *
-   * @return live offset in RPS
+   * @return active speed trim offset in RPS
    */
   public double getOffsetRps() {
     return manualOffsetRps;
   }
 
   /**
-   * Returns a command that continuously holds {@code rps} until interrupted.
+   * Returns a command that spins the flywheel at {@code rps} rotations per second continuously
+   * until interrupted.
    *
    * @param rps target speed in RPS
-   * @return hold-velocity command requiring this subsystem
+   * @return continuous velocity-hold command requiring this subsystem
    */
   public Command holdVelocityRps(double rps) {
     return run(() -> setTargetVelocityRps(rps));
   }
 
   /**
-   * Returns a command that continuously holds {@code rpm} until interrupted.
+   * Returns a command that spins the flywheel at {@code rpm} revolutions per minute continuously
+   * until interrupted.
    *
    * @param rpm target speed in RPM
-   * @return hold-velocity command requiring this subsystem
+   * @return continuous velocity-hold command requiring this subsystem
    */
   public Command holdVelocityRpm(double rpm) {
     return holdVelocityRps(MechanismMath.rpmToRps(rpm));
   }
 
   /**
-   * Returns a command that spins up to {@code rps} and finishes once {@link #isAtTarget()} holds.
+   * Returns a command that spins the flywheel up to {@code rps} and automatically finishes once
+   * {@link #isAtTarget()} becomes {@code true} (handy before starting a feed command in
+   * autonomous).
    *
    * @param rps target speed in RPS
-   * @return spin-up command requiring this subsystem
+   * @return spin-up command that finishes once at speed
    */
   public Command spinUpToRps(double rps) {
     return holdVelocityRps(rps).until(this::isAtTarget);
   }
 
   /**
-   * Returns a command that continuously tracks {@code rpsSupplier} until interrupted.
+   * Returns a command that continuously adjusts flywheel speed from {@code rpsSupplier} every 20 ms
+   * tick.
    *
-   * @param rpsSupplier supplier of target speed in RPS
-   * @return tracking command requiring this subsystem
+   * @param rpsSupplier supplier returning desired speed in RPS
+   * @return continuous velocity-tracking command requiring this subsystem
    */
   public Command trackVelocityRps(DoubleSupplier rpsSupplier) {
     Objects.requireNonNull(rpsSupplier, "rpsSupplier");
@@ -443,12 +472,14 @@ public class FlywheelMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns a command that continuously tracks flywheel RPS from live {@link ShotSolution}
-   * distances via {@code distanceToRpsTable}.
+   * Returns a command that continuously reads the robot's live shoot-on-the-move {@link
+   * ShotSolution}, looks up the matching speed for {@code virtualDistanceMeters} in {@code
+   * distanceToRpsTable}, and holds the flywheel at that exact speed (holding the previous valid
+   * speed if the solution briefly becomes invalid).
    *
-   * @param solutionSupplier supplier of the active {@link ShotSolution}
-   * @param distanceToRpsTable lookup table mapping virtual distance (m) to flywheel RPS
-   * @return shot-tracking command requiring this subsystem
+   * @param solutionSupplier supplier providing the latest {@link ShotSolution}
+   * @param distanceToRpsTable lookup table mapping shot distance (meters) to flywheel speed (RPS)
+   * @return continuous shot-tracking command requiring this subsystem
    */
   public Command trackShotSolution(
       Supplier<ShotSolution> solutionSupplier, InterpolatingTable distanceToRpsTable) {
@@ -465,8 +496,8 @@ public class FlywheelMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns a command that holds the configured warm idle speed (or coasts at {@code 0 V} when
-   * {@code idleVelocityRps == 0}).
+   * Returns a command that holds the configured warm standby speed ({@code idleVelocityRps}), or
+   * coasts freely at {@code 0 V} if {@code idleVelocityRps == 0}. Great as a default command.
    *
    * @return idle command requiring this subsystem
    */

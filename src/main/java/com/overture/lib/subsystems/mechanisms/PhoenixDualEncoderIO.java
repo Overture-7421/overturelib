@@ -12,8 +12,8 @@ import java.util.Objects;
 import org.wpilib.units.measure.Angle;
 
 /**
- * Production Phoenix 6 implementation of {@link DualEncoderIO} backed by two {@link OverCANCoder}
- * absolute encoders refreshed in a single batched CAN call.
+ * Real-hardware Phoenix 6 implementation of {@link DualEncoderIO} that reads two absolute {@link
+ * OverCANCoder} sensors in one batched CAN call for Vernier / CRT turrets.
  */
 final class PhoenixDualEncoderIO implements DualEncoderIO {
   private static final double kUpdateHz = 50.0;
@@ -25,9 +25,10 @@ final class PhoenixDualEncoderIO implements DualEncoderIO {
   private final BaseStatusSignal[] batchedSignals;
 
   /**
-   * Constructs both absolute CANcoders on {@code canBus} and prepares batched status reads.
+   * Creates both absolute CANcoders on {@code canBus}, sets their 50 Hz CAN update rate, and
+   * performs an initial batched read.
    *
-   * @param config dual-encoder gear and CANcoder wiring configuration
+   * @param config dual-encoder gear tooth counts and CANcoder wiring settings
    * @param canBus CAN bus hosting both CANcoders
    */
   PhoenixDualEncoderIO(DualEncoderConfig config, CANBus canBus) {
