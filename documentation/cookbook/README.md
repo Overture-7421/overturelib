@@ -112,12 +112,14 @@ SwerveChassisConfig.builder()
     .mainBreakerRatingAmps(120.0)
     // ...
 
-// Register mechanism consumers in RobotContainer (lower number = higher priority).
-// Inside each setter, dispatch blocking Phoenix apply(...) writes via HardwareConfigQueue.enqueue(...):
+// Register any OvertureLib mechanism in one line (also available as .energyBudget(...) in its Config.builder):
+elevator.registerWithEnergyBudget(chassis.getEnergyBudget(), EnergyBudget.kPriorityCritical);
+intake.registerWithEnergyBudget(chassis.getEnergyBudget(), EnergyBudget.kPriorityAuxiliary);
+
+// For custom non-BaseMechanism subsystems, register a callback directly and dispatch blocking
+// Phoenix apply(...) writes via HardwareConfigQueue.enqueue(...):
 chassis.getEnergyBudget().registerConsumer(
-    "Intake", EnergyBudget.kPriorityAuxiliary, 15.0, 60.0, intake::setSupplyLimitAmps);
-chassis.getEnergyBudget().registerConsumer(
-    "Shooter", EnergyBudget.kPriorityCritical, 40.0, 120.0, shooter::setSupplyLimitAmps);
+    "CustomShooter", EnergyBudget.kPriorityCritical, 40.0, 120.0, customShooter::setSupplyLimitAmps);
 ```
 
 **Watch in logs:** `/Energy/BreakerHeat`, `/Energy/TotalCurrentA`, `/Energy/DriveCeilingA`.
@@ -235,3 +237,65 @@ turret.setDefaultCommand(
 See [documentation/mechanisms/README.md](../mechanisms/README.md) for plain-English explanations of all terms (hysteresis, deadband, PID/feedforward, stator vs. supply limits, CRT dual encoders) and copy-paste recipes for all five mechanisms.
 
 **Watch in logs:** `/<Name>/AngleDeg` or `/<Name>/HeightM` or `/<Name>/VelocityRps`, `/<Name>/SupplyCurrentA`, `/Turret/DualEncoder/ResidualDeg`.
+
+---
+
+## 14. Alliance-Aware Swerve Dodge (`SwerveDodge` / Matador Cut)
+
+Hold `RB` and flick the Right Stick in any 2D field direction to arc around a defender while keeping Left-Stick driving uninterrupted. Releasing `RB` mid-arc stops immediately for a quick lane change; keeping `RB` held finishes the 180-degree return back onto your original line.
+
+```java
+// Default feel (live-tunable under /Tunables/Swerve/Dodge/...):
+driver.rightBumper().whileTrue(chassis.dodge(driver.rightBumper()::getAsBoolean, driver));
+
+// Optional custom feel in SwerveChassisConfig.builder():
+SwerveDodge.Config dodgeCfg = new SwerveDodge.Config();
+dodgeCfg.maxDodgeMeters = 1.0;
+// .dodgeConfig(dodgeCfg)
+```
+
+**Watch in logs:** `/Swerve/Chassis/Dodge/Active`.
+
+---
+
+## 15. Driver & Operator Controllers (`OverXboxController` & `OverConsole`)
+
+Adds radial stick deadzones, non-conflicting chorded bumper/trigger helpers (`leftBumperOnly`, `rightBumperOnly`, `bothBumpers`, `leftTriggerOnly`, `rightTriggerOnly`, `bothTriggers`), rumble commands, and automatic Driver Station disconnect alerts.
+
+```java
+OverXboxController driver = new OverXboxController(0, 0.12, 0.15);
+OverConsole operator = new OverConsole(1);
+
+// Non-conflicting bumper bindings + snap-to-heading + rumble alert:
+driver.leftBumperOnly().whileTrue(chassis.scaleSpeed(0.45));
+driver.bothBumpers().whileTrue(chassis.holdXMode());
+driver.a().onTrue(driver.getRumbleCommand(0.6).withTimeout(0.25));
+operator.button(1).whileTrue(elevator.holdMeters(1.20));
+
+// Call once per tick in OverRobot.afterLoop():
+driver.updateTelemetry();
+operator.updateTelemetry();
+```
+
+**Watch in logs:** `/Controllers/XboxController-0/IsConnected`, `/Controllers/ConsolePad-1/IsConnected`.
+
+---
+
+## 16. Addressable LEDs with Named Slices (`LedsManager`)
+
+Splits one physical PWM LED strip into named zones (with optional `reversed = true` for U-shaped strips) and drives them with built-in commands like `StaticEffect` and `BlinkEffect`.
+
+```java
+LedsManager leds = new LedsManager(0, 40, Map.of(
+    "all", new LedsManager.LedStripRange(0, 39),
+    "left", new LedsManager.LedStripRange(0, 19),
+    "right", new LedsManager.LedStripRange(20, 39, true)));
+
+leds.setDefaultCommand(new StaticEffect(leds, "all", new Color8Bit(0, 80, 255)));
+
+// Fast green blink while vision sees an AprilTag:
+new Trigger(vision::hasAnyTarget)
+    .whileTrue(new BlinkEffect(leds, "all", new Color8Bit(0, 255, 0), 0.35));
+```
+
+Pass `addRequirement = false` to `StaticEffect` / `BlinkEffect` when lighting separate slices (`"left"` and `"right"`) in parallel without cancelling each other.

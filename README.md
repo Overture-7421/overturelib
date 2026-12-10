@@ -88,8 +88,9 @@ with the driver station, gamepads and NetworkTables). Pass `false` to skip the w
 
 ## Documentation
 
-Start with the [Architecture Guide](documentation/architecture.md) for a one-page mentor map of
-the 20 ms loop, hardware seams, and where to make changes. Topic guides and example robot code
+Start with the [Student Quickstart](documentation/quickstart/README.md) for a zero-to-driving
+robot setup, or the [Architecture Guide](documentation/architecture.md) for a one-page mentor map
+of the 20 ms loop, hardware seams, and where to make changes. Topic guides and example robot code
 live in [documentation/](documentation/README.md). The examples are based on Shelby's code and
 are not compiled by this build.
 
