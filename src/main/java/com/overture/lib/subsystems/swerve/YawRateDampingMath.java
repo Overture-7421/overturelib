@@ -8,12 +8,12 @@ import java.util.Objects;
 import org.wpilib.math.util.Units;
 
 /**
- * Pure gyro yaw-rate damping math for {@link MaintainHeadingCommand}.
+ * Pure gyro yaw-rate damping math for {@link SwerveChassis}'s built-in 100 Hz teleop damper.
  *
- * <p>When the driver's rotation input is inside {@code inputDeadband} and no aiming modifier owns
- * rotation, low-pass filters measured gyro angular velocity with a sign-and-magnitude clamp ({@code
- * |omega_filt| <= |omega_meas|}, reset on zero crossings) and commands a counter-rotation rate
- * proportional to the filtered rate beyond {@code omegaDeadbandRadPerSec}.
+ * <p>When teleop rotation is uncommanded, low-pass filters measured IMU gyro angular velocity with
+ * a sign-and-magnitude clamp ({@code |omega_filt| <= |omega_meas|}, reset on zero crossings) and
+ * commands a counter-rotation rate proportional to the filtered rate beyond {@code
+ * omegaDeadbandRadPerSec}.
  *
  * <p>The low-pass filter rolls off gain well below unity at the closed-loop phase-crossover
  * frequency (~4-5 Hz) to prevent straight-line yaw hunting/jitter, while preserving strong DC
@@ -21,10 +21,7 @@ import org.wpilib.math.util.Units;
  * rate and resets when disarmed or crossing zero, it never stores an old heading setpoint and never
  * rebounds or snaps back after shooting or manual turns.
  */
-public final class HeadingHoldMath {
-  /** Default driver rotation input deadband below which yaw-rate damping engages. */
-  public static final double kDefaultInputDeadband = 0.06;
-
+public final class YawRateDampingMath {
   /** Default measured yaw-rate deadband suppressing stationary gyro noise, in rad/s (1.5 deg/s). */
   public static final double kDefaultOmegaDeadbandRadPerSec = Units.degreesToRadians(1.5);
 
@@ -41,10 +38,8 @@ public final class HeadingHoldMath {
   public static final double kDefaultMaxCorrectionRadPerSec = 2.0;
 
   /**
-   * Tuning parameters for gyro yaw-rate damping ({@link HeadingHoldMath}).
+   * Tuning parameters for built-in teleop gyro yaw-rate damping ({@link YawRateDampingMath}).
    *
-   * @param inputDeadband magnitude threshold on driver rotation input below which input is treated
-   *     as neutral
    * @param omegaDeadbandRadPerSec minimum absolute filtered yaw rate before damping acts, in rad/s
    * @param dampingGain dimensionless proportional DC gain opposing sustained yaw rate
    * @param filterTimeConstantSeconds first-order low-pass time constant in seconds ({@code 0.0}
@@ -53,7 +48,6 @@ public final class HeadingHoldMath {
    *     rad/s
    */
   public record Config(
-      double inputDeadband,
       double omegaDeadbandRadPerSec,
       double dampingGain,
       double filterTimeConstantSeconds,
@@ -61,9 +55,6 @@ public final class HeadingHoldMath {
 
     /** Validates that all thresholds, time constants, and gains are finite and non-negative. */
     public Config {
-      if (!Double.isFinite(inputDeadband) || inputDeadband < 0.0) {
-        throw new IllegalArgumentException("inputDeadband must be finite and >= 0");
-      }
       if (!Double.isFinite(omegaDeadbandRadPerSec) || omegaDeadbandRadPerSec < 0.0) {
         throw new IllegalArgumentException("omegaDeadbandRadPerSec must be finite and >= 0");
       }
@@ -79,14 +70,13 @@ public final class HeadingHoldMath {
     }
 
     /**
-     * Returns standard competition defaults (0.06 stick deadband, 1.5 deg/s gyro deadband, gain
-     * 2.5, 0.35 s low-pass time constant, 2.0 rad/s clamp).
+     * Returns standard competition defaults (1.5 deg/s gyro deadband, gain 2.5, 0.35 s low-pass
+     * time constant, 2.0 rad/s clamp).
      *
      * @return default yaw-rate damping configuration
      */
     public static Config defaults() {
       return new Config(
-          kDefaultInputDeadband,
           kDefaultOmegaDeadbandRadPerSec,
           kDefaultDampingGain,
           kDefaultFilterTimeConstantSeconds,
@@ -99,7 +89,7 @@ public final class HeadingHoldMath {
      * @return disabled yaw-rate damping configuration
      */
     public static Config disabled() {
-      return new Config(kDefaultInputDeadband, 0.0, 0.0, 0.0, 0.0);
+      return new Config(0.0, 0.0, 0.0, 0.0);
     }
 
     /**
@@ -124,23 +114,7 @@ public final class HeadingHoldMath {
       boolean active, double filteredOmegaRadPerSec, double dampingOmegaRadPerSec) {}
 
   /** Utility class; not instantiable. */
-  private HeadingHoldMath() {}
-
-  /**
-   * Returns whether gyro yaw-rate damping is armed (robot enabled, no external aim override, and
-   * driver rotation stick centered inside {@code inputDeadband}).
-   *
-   * @param active {@code true} when enabled and no higher-priority aim modifier owns rotation
-   * @param rotationInput driver rotation input (normalized stick or rad/s)
-   * @param config deadband and gain configuration
-   * @return {@code true} when yaw-rate damping is armed
-   */
-  public static boolean isArmed(boolean active, double rotationInput, Config config) {
-    Objects.requireNonNull(config, "config");
-    return active
-        && Double.isFinite(rotationInput)
-        && Math.abs(rotationInput) <= config.inputDeadband();
-  }
+  private YawRateDampingMath() {}
 
   /**
    * Advances the sign-and-magnitude-clamped low-pass yaw-rate damper by {@code dtSeconds} and
@@ -148,8 +122,7 @@ public final class HeadingHoldMath {
    *
    * @param previousFilteredOmegaRadPerSec filtered yaw rate from the previous control tick, in
    *     rad/s
-   * @param active {@code true} when enabled and no higher-priority aim modifier owns rotation
-   * @param rotationInput driver rotation input (normalized stick or rad/s)
+   * @param active {@code true} when enabled in teleop with no rotation command or override active
    * @param measuredOmegaRadPerSec measured chassis yaw angular velocity from the gyro, in rad/s
    * @param dtSeconds elapsed time since the previous tick, in seconds
    * @param config deadband, gain, filter time constant, and saturation configuration
@@ -158,13 +131,11 @@ public final class HeadingHoldMath {
   public static Result step(
       double previousFilteredOmegaRadPerSec,
       boolean active,
-      double rotationInput,
       double measuredOmegaRadPerSec,
       double dtSeconds,
       Config config) {
-    if (!config.isEnabled()
-        || !isArmed(active, rotationInput, config)
-        || !Double.isFinite(measuredOmegaRadPerSec)) {
+    Objects.requireNonNull(config, "config");
+    if (!config.isEnabled() || !active || !Double.isFinite(measuredOmegaRadPerSec)) {
       return new Result(false, 0.0, 0.0);
     }
 

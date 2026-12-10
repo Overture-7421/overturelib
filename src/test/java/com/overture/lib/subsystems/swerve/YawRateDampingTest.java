@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.overture.lib.robots.OvertureLoop;
 import com.overture.lib.utils.Logging;
 import com.overture.lib.utils.MockLogSink;
 import org.junit.jupiter.api.AfterEach;
@@ -23,7 +24,8 @@ import org.wpilib.math.util.Units;
 import org.wpilib.tunable.MockTunableBackend;
 import org.wpilib.tunable.TunableRegistry;
 
-class MaintainHeadingCommandTest {
+/** Tests for {@link YawRateDampingMath} and built-in 100 Hz damping in {@link SwerveChassis}. */
+class YawRateDampingTest {
   private MockLogSink logSink;
   private MockTunableBackend tunableBackend;
 
@@ -49,10 +51,10 @@ class MaintainHeadingCommandTest {
 
   @Test
   void yawRateDampingAttenuates5HzJitterHoldsDcRejectionAndNeverRebounds() {
-    HeadingHoldMath.Config cfg = HeadingHoldMath.Config.defaults();
+    YawRateDampingMath.Config cfg = YawRateDampingMath.Config.defaults();
 
     // Within gyro deadband: armed with zero correction.
-    HeadingHoldMath.Result idle = HeadingHoldMath.step(0.0, true, 0.0, 0.02, 0.02, cfg);
+    YawRateDampingMath.Result idle = YawRateDampingMath.step(0.0, true, 0.02, 0.02, cfg);
     assertTrue(idle.active());
     assertEquals(0.0, idle.dampingOmegaRadPerSec(), 1e-9);
 
@@ -63,7 +65,7 @@ class MaintainHeadingCommandTest {
     for (int i = 0; i < 60; i++) {
       double t = i * 0.01;
       double meas = Math.sin(2.0 * Math.PI * 5.0 * t);
-      HeadingHoldMath.Result r = HeadingHoldMath.step(filt, true, 0.0, meas, 0.01, cfg);
+      YawRateDampingMath.Result r = YawRateDampingMath.step(filt, true, meas, 0.01, cfg);
       filt = r.filteredOmegaRadPerSec();
       if (i >= 20) {
         peak5Hz = Math.max(peak5Hz, Math.abs(r.dampingOmegaRadPerSec()));
@@ -75,24 +77,25 @@ class MaintainHeadingCommandTest {
 
     // Sustained +1.0 rad/s drift converges toward full DC damping clamped to maxCorrection.
     filt = 0.0;
-    HeadingHoldMath.Result steady = new HeadingHoldMath.Result(false, 0.0, 0.0);
+    YawRateDampingMath.Result steady = new YawRateDampingMath.Result(false, 0.0, 0.0);
     for (int i = 0; i < 150; i++) {
-      steady = HeadingHoldMath.step(filt, true, 0.0, 1.0, 0.02, cfg);
+      steady = YawRateDampingMath.step(filt, true, 1.0, 0.02, cfg);
       filt = steady.filteredOmegaRadPerSec();
     }
     assertEquals(-cfg.maxCorrectionRadPerSec(), steady.dampingOmegaRadPerSec(), 1e-3);
 
     // Decelerating spin crosses zero -> filtered state clamps immediately to 0 (zero rebound).
-    HeadingHoldMath.Result zeroCross = HeadingHoldMath.step(filt, true, 0.0, 0.0, 0.02, cfg);
+    YawRateDampingMath.Result zeroCross = YawRateDampingMath.step(filt, true, 0.0, 0.02, cfg);
     assertEquals(0.0, zeroCross.filteredOmegaRadPerSec(), 1e-9);
     assertEquals(0.0, zeroCross.dampingOmegaRadPerSec(), 1e-9);
 
-    // Driver moves stick outside deadband or disabled -> disarmed and resets filter state.
-    HeadingHoldMath.Result disarmed = HeadingHoldMath.step(0.8, true, 0.25, 1.5, 0.02, cfg);
+    // Disarmed or disabled config -> resets filter state and outputs 0.
+    YawRateDampingMath.Result disarmed = YawRateDampingMath.step(0.8, false, 1.5, 0.02, cfg);
     assertFalse(disarmed.active());
     assertEquals(0.0, disarmed.filteredOmegaRadPerSec(), 1e-9);
     assertEquals(0.0, disarmed.dampingOmegaRadPerSec(), 1e-9);
-    HeadingHoldMath.Result disabled = HeadingHoldMath.step(0.8, false, 0.0, 1.5, 0.02, cfg);
+    YawRateDampingMath.Result disabled =
+        YawRateDampingMath.step(0.8, true, 1.5, 0.02, YawRateDampingMath.Config.disabled());
     assertFalse(disabled.active());
     assertEquals(0.0, disabled.dampingOmegaRadPerSec(), 1e-9);
   }
@@ -125,16 +128,10 @@ class MaintainHeadingCommandTest {
     double[] now = {1.0};
     boolean[] teleop = {true};
     try (SwerveChassis chassis =
-        new SwerveChassis(
-            cfg,
-            io,
-            () -> now[0],
-            () -> true,
-            () -> teleop[0],
-            new com.overture.lib.robots.OvertureLoop())) {
+        new SwerveChassis(cfg, io, () -> now[0], () -> true, () -> teleop[0], new OvertureLoop())) {
       assertTrue(chassis.isBuiltInYawRateDampingEnabled());
 
-      // No MaintainHeadingCommand scheduled: sustained +1.0 rad/s spin in teleop -> damped.
+      // Sustained +1.0 rad/s spin in teleop with zero commanded omega -> damped automatically.
       io.gyroOmegaRadPerSec = 1.0;
       for (int i = 0; i < 20; i++) {
         now[0] += 0.02;
@@ -205,38 +202,6 @@ class MaintainHeadingCommandTest {
       }
       assertFalse(chassis.isYawRateDampingActive());
       assertEquals(0.0, chassis.getLastYawRateDampingOmegaRadPerSec(), 1e-9);
-    }
-  }
-
-  @Test
-  @SuppressWarnings("deprecation")
-  void deprecatedCommandStillWorksWhenBuiltInDampingDisabled() {
-    SwerveChassisConfig cfg = baseConfigBuilder().disableYawRateDamping().build();
-    InMemoryDrivetrainIO io = new InMemoryDrivetrainIO();
-    double[] now = {1.0};
-    double[] stick = {0.0};
-    try (SwerveChassis chassis = new SwerveChassis(cfg, io, () -> now[0], () -> true)) {
-      MaintainHeadingCommand cmd =
-          new MaintainHeadingCommand(
-              chassis, () -> stick[0], HeadingHoldMath.Config.defaults(), () -> true);
-      assertTrue(cmd.getRequirements().isEmpty());
-      cmd.initialize();
-
-      // Sustained +1.0 rad/s spin while rotation stick is centered -> builds negative counter-rate.
-      io.gyroOmegaRadPerSec = 1.0;
-      for (int i = 0; i < 20; i++) {
-        now[0] += 0.02;
-        chassis.periodic();
-        chassis.setTargetSpeeds(new ChassisVelocities());
-        cmd.execute();
-        chassis.flushOutputs();
-      }
-      assertTrue(cmd.isActive());
-      assertTrue(cmd.getLastDampingOmegaRadPerSec() < -1.0);
-      assertTrue(
-          io.lastCommandedChassisSpeeds(cfg).omega < -0.5,
-          "expected counter-rotating omega to damp sustained +1.0 rad/s spin");
-      assertTrue(logSink.booleans.get("/Swerve/MaintainHeading/Active"));
     }
   }
 }

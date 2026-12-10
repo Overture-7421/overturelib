@@ -11,20 +11,20 @@ import java.util.function.BooleanSupplier;
 import org.wpilib.math.kinematics.ChassisVelocities;
 
 /**
- * Package-private stateful wrapper around {@link HeadingHoldMath} owned by {@link
- * ChassisControlLoop} to execute built-in 100 Hz teleop gyro yaw-rate damping.
+ * Package-private stateful wrapper around {@link YawRateDampingMath} owned by {@link
+ * ChassisAuxLifecycle} to execute built-in 100 Hz teleop gyro yaw-rate damping.
  */
 final class YawRateDamper {
   private static final double kExternalOmegaOverrideRadPerSec = 0.02;
 
-  private final HeadingHoldMath.Config config;
+  private final YawRateDampingMath.Config config;
   private final BooleanSupplier teleopSupplier;
   private double filteredOmegaRadPerSec = 0.0;
   private volatile boolean active = false;
   private volatile double lastOmegaRadPerSec = 0.0;
 
   /** Creates a built-in yaw-rate damper using {@code config} and {@code teleopSupplier}. */
-  YawRateDamper(HeadingHoldMath.Config config, BooleanSupplier teleopSupplier) {
+  YawRateDamper(YawRateDampingMath.Config config, BooleanSupplier teleopSupplier) {
     this.config = Objects.requireNonNull(config, "config");
     this.teleopSupplier = Objects.requireNonNull(teleopSupplier, "teleopSupplier");
   }
@@ -74,8 +74,8 @@ final class YawRateDamper {
             && Math.abs(desired.omega) <= kExternalOmegaOverrideRadPerSec;
     double measuredOmega =
         Double.isFinite(gyroOmegaRadPerSec) ? gyroOmegaRadPerSec : fallbackWheelOmegaRadPerSec;
-    HeadingHoldMath.Result result =
-        HeadingHoldMath.step(filteredOmegaRadPerSec, armed, 0.0, measuredOmega, dtSeconds, config);
+    YawRateDampingMath.Result result =
+        YawRateDampingMath.step(filteredOmegaRadPerSec, armed, measuredOmega, dtSeconds, config);
     active = result.active();
     filteredOmegaRadPerSec = result.filteredOmegaRadPerSec();
     lastOmegaRadPerSec = result.dampingOmegaRadPerSec();

@@ -294,9 +294,9 @@ public final class SwerveChassisConfig {
 
   /**
    * Tuning parameters for built-in 100 Hz teleop gyro yaw-rate damping inside {@link SwerveChassis}
-   * (defaults to {@link HeadingHoldMath.Config#defaults()}).
+   * (defaults to {@link YawRateDampingMath.Config#defaults()}).
    */
-  public final HeadingHoldMath.Config yawRateDampingConfig;
+  public final YawRateDampingMath.Config yawRateDampingConfig;
 
   /** Minimum battery voltage target (V) used by the brownout-prevention current budgeter. */
   public final double batteryVoltageFloorV;
@@ -359,7 +359,9 @@ public final class SwerveChassisConfig {
             : HeadingController.fromProfile(this.profile);
     this.dodgeConfig = b.dodgeConfig != null ? b.dodgeConfig : new SwerveDodge.Config();
     this.yawRateDampingConfig =
-        b.yawRateDampingConfig != null ? b.yawRateDampingConfig : HeadingHoldMath.Config.defaults();
+        b.yawRateDampingConfig != null
+            ? b.yawRateDampingConfig
+            : YawRateDampingMath.Config.defaults();
     this.batteryVoltageFloorV = b.batteryVoltageFloorV;
     this.minDrivetrainBudgetAmps = b.minDrivetrainBudgetAmps;
     this.maxDrivetrainBudgetAmps = b.maxDrivetrainBudgetAmps;
@@ -438,7 +440,7 @@ public final class SwerveChassisConfig {
     SlipAwarePoseEstimator.Config estimatorConfig = new SlipAwarePoseEstimator.Config();
     HeadingController headingController;
     SwerveDodge.Config dodgeConfig;
-    HeadingHoldMath.Config yawRateDampingConfig = HeadingHoldMath.Config.defaults();
+    YawRateDampingMath.Config yawRateDampingConfig = YawRateDampingMath.Config.defaults();
     double batteryVoltageFloorV = 9.4;
     double minDrivetrainBudgetAmps = 55.0;
     double maxDrivetrainBudgetAmps = 115.0;
@@ -855,13 +857,13 @@ public final class SwerveChassisConfig {
 
     /**
      * Configures the built-in 100 Hz teleop gyro yaw-rate damper (enabled by default with {@link
-     * HeadingHoldMath.Config#defaults()}). Pass custom gains/filter constants to tune response or
-     * {@link HeadingHoldMath.Config#disabled()} to turn it off.
+     * YawRateDampingMath.Config#defaults()}). Pass custom gains/filter constants to tune response
+     * or {@link YawRateDampingMath.Config#disabled()} to turn it off.
      *
      * @param config yaw-rate damping configuration
      * @return this builder for chaining
      */
-    public Builder yawRateDamping(HeadingHoldMath.Config config) {
+    public Builder yawRateDamping(YawRateDampingMath.Config config) {
       this.yawRateDampingConfig = Objects.requireNonNull(config, "config");
       return this;
     }
@@ -873,7 +875,7 @@ public final class SwerveChassisConfig {
      * @return this builder for chaining
      */
     public Builder disableYawRateDamping() {
-      this.yawRateDampingConfig = HeadingHoldMath.Config.disabled();
+      this.yawRateDampingConfig = YawRateDampingMath.Config.disabled();
       return this;
     }
 
