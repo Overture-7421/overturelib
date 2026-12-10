@@ -22,7 +22,7 @@ package is `com.overture.lib`:
 | `gamepads` | `OverXboxController`, `OverConsole` |
 | `math` | `SlipAwarePoseEstimator`, `VisionMeasurement`, interpolation, targeting while moving, axis filters |
 | `motorcontrollers` | `OverTalonFX` |
-| `robots` | `OvertureLoop`, `RobotConstants` |
+| `robots` | `OverRobot`, `OvertureLoop`, `RobotConstants` |
 | `sensors` | `OverCANCoder`, `OverPigeon` |
 | `subsystems.leds` | `LedsManager` and its effects |
 | `subsystems.swerve` | `SwerveChassis`, `SwerveChassisConfig`, `ModuleWiring`, `DriveControlMode`, `SwerveDodge`, `dynamics` (`DrivetrainDynamics`, `SwerveSetpointGenerator`, `GripEstimator`, `BatteryBudget`) |
@@ -57,16 +57,17 @@ package is `com.overture.lib`:
   [limelightlib-wpijava](https://github.com/LimelightVision/limelightlib-wpijava) (v1.14).
   Only its `package` declaration and one malformed Javadoc tag were changed.
 
-## Starting the logs
+## Starting the robot and logs
 
-The library does not start logging on its own. Call `Logging.startLogging()` once, from
-the robot's constructor:
+Extend `OverRobot` instead of `TimedRobot` so `OvertureLoop` runs automatically on every 20 ms
+tick (override `afterLoop()` for per-tick telemetry or dashboard updates). The library does not
+start logging on its own — call `Logging.startLogging()` once from the robot's constructor:
 
 ```java
+import com.overture.lib.robots.OverRobot;
 import com.overture.lib.utils.Logging;
-import edu.wpi.first.wpilibj.TimedRobot;
 
-public class Robot extends TimedRobot {
+public class Robot extends OverRobot {
   public Robot() {
     Logging.startLogging();
   }
@@ -159,8 +160,10 @@ changed underneath it:
   automatically (no manual acceleration overrides needed). See
   [documentation/swerve](documentation/swerve/README.md) and
   [documentation/pose-estimator](documentation/pose-estimator/README.md).
-- **`OverRobot` is gone.** It only existed to drive the simulation. Extend `TimedRobot`
-  and call `Logging.startLogging()` in the constructor, as shown above.
+- **`OverRobot` now wires `OvertureLoop` instead of simulation.** Extend `OverRobot` instead of
+  `TimedRobot` so tunables, `CommandScheduler`, and zero-lag post-flush hooks run automatically on
+  every tick. Override `afterLoop()` (or `beforeLoop()`) instead of `robotPeriodic()`, and call
+  `Logging.startLogging()` in the constructor, as shown above.
 - **`OverContainer` is gone** along with it. Drop `implements OverContainer` from
   `RobotContainer`.
 - **`RobotConstants.kTimingOffset` is gone.** Nothing in the library ever read it.

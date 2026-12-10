@@ -10,6 +10,7 @@ import com.ctre.phoenix6.StatusSignal;
 import com.ctre.phoenix6.configs.MountPoseConfigs;
 import com.ctre.phoenix6.configs.Pigeon2Configuration;
 import com.ctre.phoenix6.hardware.Pigeon2;
+import com.overture.lib.utils.PhoenixUtil;
 import edu.wpi.first.hal.SimDevice;
 import edu.wpi.first.hal.SimDouble;
 import edu.wpi.first.units.measure.Angle;
@@ -130,12 +131,16 @@ final class PhoenixPigeonIO implements PigeonIO {
     };
   }
 
-  /** Applies default 250 Hz odometry and 100 Hz motion/tilt update rates on the Pigeon 2. */
+  /**
+   * Applies default 250 Hz odometry and 100 Hz motion/tilt update rates on the Pigeon 2 and
+   * optimizes unused status signals to CTRE's 4 Hz logging floor.
+   */
   private void configureSignalFrequencies() {
     BaseStatusSignal.setUpdateFrequencyForAll(
         kDefaultOdometrySignalHz, yawSignal, angularVelocityZWorldSignal);
     BaseStatusSignal.setUpdateFrequencyForAll(kDefaultMotionSignalHz, linearAccelSignals);
     BaseStatusSignal.setUpdateFrequencyForAll(kDefaultMotionSignalHz, simTiltSignals);
+    PhoenixUtil.tryUntilOK(PhoenixUtil.kDefaultBootAttempts, device::optimizeBusUtilization);
   }
 
   @Override
@@ -224,12 +229,16 @@ final class PhoenixPigeonIO implements PigeonIO {
 
   @Override
   public boolean applyConfig(Pigeon2Configuration config) {
-    return device.getConfigurator().apply(config).isOK();
+    return PhoenixUtil.tryUntilOK(
+            PhoenixUtil.kDefaultBootAttempts, () -> device.getConfigurator().apply(config))
+        .isOK();
   }
 
   @Override
   public boolean readMountPose(MountPoseConfigs out) {
-    return device.getConfigurator().refresh(out).isOK();
+    return PhoenixUtil.tryUntilOK(
+            PhoenixUtil.kDefaultBootAttempts, () -> device.getConfigurator().refresh(out))
+        .isOK();
   }
 
   @Override

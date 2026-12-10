@@ -7,6 +7,7 @@ package com.overture.lib.sensors;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.configs.CANcoderConfiguration;
 import com.ctre.phoenix6.hardware.CANcoder;
+import com.overture.lib.utils.PhoenixUtil;
 import edu.wpi.first.wpilibj.Alert;
 
 /** A CANcoder preconfigured from a {@link CanCoderConfig}. */
@@ -14,11 +15,14 @@ public class OverCANCoder extends CANcoder {
   private final CANcoderConfiguration canCoderConfiguration = new CANcoderConfiguration();
 
   private final Alert isConnectedAlert;
+  private final Alert configFailedAlert;
+  private final boolean configApplied;
 
   /**
-   * Constructs an {@code OverCANCoder}, applies the magnet sensor settings from {@code config}, and
-   * registers a disconnection alert under {@code "Devices"}. Use this in a subsystem that tracks an
-   * absolute mechanism angle (such as a turret, arm, or wrist).
+   * Constructs an {@code OverCANCoder}, applies the magnet sensor settings from {@code config} with
+   * bounded retries, and registers disconnection and configuration-failure alerts under {@code
+   * "Devices"}. Use this in a subsystem that tracks an absolute mechanism angle (such as a turret,
+   * arm, or wrist).
    *
    * @param config the CANcoder ID, offset, direction, and discontinuity configuration
    * @param bus the CAN bus the CANcoder lives on
@@ -31,14 +35,40 @@ public class OverCANCoder extends CANcoder {
     canCoderConfiguration.MagnetSensor.withMagnetOffset(config.Offset);
     canCoderConfiguration.MagnetSensor.withSensorDirection(config.SensorDirection);
 
-    getConfigurator().apply(canCoderConfiguration);
-
-    String busLabel = (bus != null && !bus.getName().isEmpty()) ? ("@" + bus.getName()) : "";
+    String busLabel = PhoenixUtil.formatBusLabel(bus);
     isConnectedAlert =
         new Alert(
             "Devices",
             "CANCoder " + config.CanCoderId + busLabel + " is not connected",
             Alert.AlertType.kWarning);
+    configFailedAlert =
+        new Alert(
+            "Devices",
+            "CANCoder " + config.CanCoderId + busLabel + " failed to apply configuration",
+            Alert.AlertType.kError);
+    configApplied =
+        PhoenixUtil.applyWithAlert(
+            PhoenixUtil.kDefaultBootAttempts,
+            () -> getConfigurator().apply(canCoderConfiguration),
+            configFailedAlert,
+            "CANCoder " + config.CanCoderId + busLabel);
+  }
+
+  /**
+   * Returns whether this CANcoder accepted its startup magnet sensor configuration. When {@code
+   * false}, an error-level Driver Station alert is latched under {@code "Devices"}.
+   *
+   * @return {@code true} if startup configuration succeeded within the retry budget
+   */
+  public boolean isConfigApplied() {
+    return configApplied;
+  }
+
+  @Override
+  public void close() {
+    isConnectedAlert.close();
+    configFailedAlert.close();
+    super.close();
   }
 
   /**

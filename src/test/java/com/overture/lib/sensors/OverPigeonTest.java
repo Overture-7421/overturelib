@@ -35,6 +35,7 @@ class OverPigeonTest {
     final CANBus bus = new CANBus("TestBus");
     MountPoseConfigs storedMountPose = new MountPoseConfigs();
     boolean mountPoseReadSucceeds = true;
+    boolean applyConfigSucceeds = true;
     boolean simAccelActive = false;
     boolean connected = true;
 
@@ -133,6 +134,9 @@ class OverPigeonTest {
 
     @Override
     public boolean applyConfig(Pigeon2Configuration config) {
+      if (!applyConfigSucceeds) {
+        return false;
+      }
       this.lastAppliedConfig = config;
       this.storedMountPose = config.MountPose;
       return true;
@@ -313,5 +317,22 @@ class OverPigeonTest {
     io.connected = false;
     assertFalse(pigeon.isConnected());
     pigeon.updateConnectionAlert();
+  }
+
+  @Test
+  void configureTracksConfigAppliedStateAcrossFailureAndRecovery() {
+    HAL.initialize(500, 0);
+    FakePigeonIO io = new FakePigeonIO();
+    try (OverPigeon pigeon = new OverPigeon(105, io.bus, io)) {
+      assertTrue(pigeon.isConfigApplied());
+
+      io.applyConfigSucceeds = false;
+      assertFalse(pigeon.configure(new Pigeon2Configuration()));
+      assertFalse(pigeon.isConfigApplied());
+
+      io.applyConfigSucceeds = true;
+      assertTrue(pigeon.configure(new Pigeon2Configuration()));
+      assertTrue(pigeon.isConfigApplied());
+    }
   }
 }

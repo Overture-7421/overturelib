@@ -6,6 +6,10 @@ Team 7421's shared FRC robot library covering swerve drivetrain control, slip-aw
 
 ### Match Loop
 
+**Over Robot**:
+The `TimedRobot` base class (`OverRobot`) that automatically executes the **Overture Loop** inside a `final` `robotPeriodic()` and exposes `beforeLoop()` / `afterLoop()` hooks so teams never forget loop wiring.
+_Avoid_: Custom TimedRobot, base robot wrapper
+
 **Overture Loop**:
 The single per-period robot cycle that updates tunables, executes scheduled commands, and flushes pending hardware outputs on the same tick.
 _Avoid_: Main loop, periodic helper, flush pipeline

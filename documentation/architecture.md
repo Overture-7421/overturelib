@@ -7,19 +7,22 @@ See [GLOSSARY.md](../GLOSSARY.md) for the exact domain terms used in code and do
 
 ## How one 20 ms robot tick runs
 
-Call `OvertureLoop.run()` once in `Robot.robotPeriodic()`. It enforces one fixed order so commands
-take effect on the **same** 20 ms cycle (zero one-tick lag):
+Extend `OverRobot` instead of `TimedRobot` (or call `OvertureLoop.run()` manually in
+`Robot.robotPeriodic()`). `OverRobot.robotPeriodic()` is `final` and runs `OvertureLoop` in one
+fixed order so commands take effect on the **same** 20 ms cycle (zero one-tick lag):
 
 ```text
-Robot.robotPeriodic()
-  └── OvertureLoop.run()
-        ├── 1. Tunables / TunableRegistry update    (poll live dashboard knobs)
-        ├── 2. CommandScheduler.run()
-        │     ├── SwerveChassis.periodic()          (batched CAN read → odometry → observeSensors)
-        │     ├── OverVision.periodic()             (poll Vision Cameras → feed Vision Observations)
-        │     └── Scheduled commands execute        (setTargetSpeeds, SpeedModifiers, pivot, dodge)
-        └── 3. Post-Flush Hooks
-              └── SwerveChassis.flushOutputs()      (resolve intent → DrivetrainDynamics → Drivetrain I/O → Logging)
+OverRobot.robotPeriodic()
+  ├── beforeLoop()                                  (optional pre-loop hook)
+  ├── OvertureLoop.executeCycle()
+  │     ├── 1. Tunables / TunableRegistry update    (poll live dashboard knobs)
+  │     ├── 2. CommandScheduler.run()
+  │     │     ├── SwerveChassis.periodic()          (batched CAN read → odometry → observeSensors)
+  │     │     ├── OverVision.periodic()             (poll Vision Cameras → feed Vision Observations)
+  │     │     └── Scheduled commands execute        (setTargetSpeeds, SpeedModifiers, pivot, dodge)
+  │     └── 3. Post-Flush Hooks
+  │           └── SwerveChassis.flushOutputs()      (resolve intent → DrivetrainDynamics → Drivetrain I/O → Logging)
+  └── afterLoop()                                   (optional post-flush telemetry/dashboard hook)
 ```
 
 ## Modules and hardware seams

@@ -7,7 +7,9 @@ package com.overture.lib.subsystems.mechanisms;
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.hardware.ParentDevice;
 import com.overture.lib.sensors.OverCANCoder;
+import com.overture.lib.utils.PhoenixUtil;
 import edu.wpi.first.units.measure.Angle;
 import java.util.Objects;
 
@@ -39,6 +41,9 @@ final class PhoenixDualEncoderIO implements DualEncoderIO {
     this.encoder1Signal = encoder1.getAbsolutePosition(false);
     this.encoder2Signal = encoder2.getAbsolutePosition(false);
     BaseStatusSignal.setUpdateFrequencyForAll(kUpdateHz, encoder1Signal, encoder2Signal);
+    PhoenixUtil.tryUntilOK(
+        PhoenixUtil.kDefaultBootAttempts,
+        () -> ParentDevice.optimizeBusUtilizationForAll(encoder1, encoder2));
     this.batchedSignals = new BaseStatusSignal[] {encoder1Signal, encoder2Signal};
     BaseStatusSignal.refreshAll(batchedSignals);
   }

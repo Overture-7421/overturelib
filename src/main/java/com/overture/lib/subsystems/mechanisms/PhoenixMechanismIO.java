@@ -19,6 +19,7 @@ import com.ctre.phoenix6.controls.MotionMagicVoltage;
 import com.ctre.phoenix6.controls.PositionVoltage;
 import com.ctre.phoenix6.controls.VelocityVoltage;
 import com.ctre.phoenix6.controls.VoltageOut;
+import com.ctre.phoenix6.hardware.ParentDevice;
 import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
 import com.ctre.phoenix6.signals.GravityTypeValue;
 import com.ctre.phoenix6.signals.InvertedValue;
@@ -28,6 +29,7 @@ import com.overture.lib.motorcontrollers.OverTalonFX;
 import com.overture.lib.sensors.OverCANCoder;
 import com.overture.lib.subsystems.NeutralMode;
 import com.overture.lib.utils.HardwareConfigQueue;
+import com.overture.lib.utils.PhoenixUtil;
 import edu.wpi.first.units.measure.Angle;
 import edu.wpi.first.units.measure.AngularVelocity;
 import edu.wpi.first.units.measure.Current;
@@ -52,6 +54,8 @@ import java.util.Objects;
 final class PhoenixMechanismIO implements MechanismIO {
   private static final double kSlowSignalHz = 4.0;
   private static final double kMediumSignalHz = 50.0;
+  private static final double kFollowerLeaderSignalHz = 100.0;
+  private static final double kRemoteSensorSignalHz = 100.0;
   private static final double kConfigApplyTimeoutSec = 0.05;
 
   private final OverTalonFX leader;
@@ -174,7 +178,34 @@ final class PhoenixMechanismIO implements MechanismIO {
       absEncoderSignal.setUpdateFrequency(config.positionUpdateHz());
       all.add(absEncoderSignal);
     }
+    optimizeMechanismBus(config);
     return all.toArray(BaseStatusSignal[]::new);
+  }
+
+  /**
+   * Preserves follower leader outputs and fused/remote CANcoder feedback signals before optimizing
+   * all unused mechanism signals down to CTRE's default 4 Hz logging floor.
+   */
+  private void optimizeMechanismBus(MechanismMotorConfig config) {
+    if (allMotors.length > 1) {
+      double leaderHz = Math.max(config.positionUpdateHz(), kFollowerLeaderSignalHz);
+      BaseStatusSignal.setUpdateFrequencyForAll(
+          leaderHz, leader.getDutyCycle(false), voltageSignal, leader.getTorqueCurrent(false));
+    }
+    AbsoluteEncoderConfig absCfg = config.absoluteEncoder();
+    if (absoluteEncoder != null && absCfg != null) {
+      if (absCfg.mode() == AbsoluteEncoderConfig.FeedbackMode.FUSED_CANCODER
+          || absCfg.mode() == AbsoluteEncoderConfig.FeedbackMode.REMOTE_CANCODER) {
+        double remoteHz = Math.max(config.positionUpdateHz(), kRemoteSensorSignalHz);
+        BaseStatusSignal.setUpdateFrequencyForAll(
+            remoteHz, absoluteEncoder.getPosition(false), absoluteEncoder.getVelocity(false));
+      }
+      PhoenixUtil.tryUntilOK(
+          PhoenixUtil.kDefaultBootAttempts, absoluteEncoder::optimizeBusUtilization);
+    }
+    PhoenixUtil.tryUntilOK(
+        PhoenixUtil.kDefaultBootAttempts,
+        () -> ParentDevice.optimizeBusUtilizationForAll(allMotors));
   }
 
   /**
@@ -326,7 +357,9 @@ final class PhoenixMechanismIO implements MechanismIO {
             if (RobotBase.isSimulation() && !RobotState.isEnabled()) {
               return;
             }
-            motor.getConfigurator().apply(next, kConfigApplyTimeoutSec);
+            PhoenixUtil.applyRuntimeConfig(
+                () -> motor.getConfigurator().apply(next, kConfigApplyTimeoutSec),
+                "Mechanism motor " + motor.getDeviceID());
           }
         });
   }
@@ -452,7 +485,9 @@ final class PhoenixMechanismIO implements MechanismIO {
             if (!coast && RobotBase.isSimulation() && !RobotState.isEnabled()) {
               return;
             }
-            motor.getConfigurator().apply(next, kConfigApplyTimeoutSec);
+            PhoenixUtil.applyRuntimeConfig(
+                () -> motor.getConfigurator().apply(next, kConfigApplyTimeoutSec),
+                "Mechanism motor " + motor.getDeviceID());
           }
         });
   }
