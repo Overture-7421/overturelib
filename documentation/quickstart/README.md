@@ -171,12 +171,59 @@ public class RobotContainer {
   }
 
   public Command getAutonomousCommand() {
-    return Commands.none(); // Wire PathPlanner or BLine here; see documentation/swerve/README.md
+    return autoChooser.getSelected();
   }
 }
 ```
 
-## 5. First-Time Pit Bring-Up Checklist
+## 5. Wire Autonomous Path Following (PathPlanner or BLine)
+
+OvertureLib is path-follower agnostic: `SwerveChassis` exposes the exact five hooks every
+holonomic follower expects (`chassis::getEstimatedPose`, `chassis::resetPose`,
+`chassis::getCurrentSpeeds`, `chassis::setTargetSpeeds`, and `chassis` as the subsystem
+requirement). Pick **either** PathPlanner or BLine in your robot project:
+
+### Option A: PathPlanner
+
+1. Install the PathPlanner vendordep (`https://3015rangerrobotics.github.io/pathplannerlib/PathplannerLib.json`)
+   and enter your robot's mass, gear ratio, wheel radius, and module positions in the PathPlanner
+   app (`src/main/deploy/pathplanner/settings.json`).
+2. Copy [PathPlannerConfig.java](../swerve/examples/PathPlannerConfig.java) next to `Chassis.java`.
+3. In `RobotContainer`'s constructor, register any `NamedCommands`, call
+   `PathPlannerConfig.configure(chassis)`, and build the auto chooser **after** both:
+
+```java
+NamedCommands.registerCommand("RaiseElevator", elevator.goToMeters(1.20));
+PathPlannerConfig.configure(chassis);
+
+autoChooser = AutoBuilder.buildAutoChooser();
+SmartDashboard.putData("Auto Chooser", autoChooser);
+```
+
+### Option B: BLine
+
+1. Install the BLine vendordep (`https://bline-metrics.edan-liahovetsky.workers.dev/vendor/BLine-Lib.json`)
+   and place your exported paths in `src/main/deploy/autos/paths/<name>.json`.
+2. Copy [BLinePaths.java](../swerve/examples/BLinePaths.java) next to `Chassis.java`.
+3. Build your autos in `RobotContainer`'s constructor using `resetAndFollow(...)` for the **first**
+   path only and `follow(...)` for every path after it:
+
+```java
+BLinePaths paths = new BLinePaths(chassis);
+autoChooser.setDefaultOption("None", Commands.none());
+autoChooser.addOption(
+    "Two-Piece Left",
+    Commands.sequence(
+        paths.resetAndFollow("LeftPart1"),
+        elevator.goToMeters(1.20),
+        paths.follow("LeftPart2")));
+SmartDashboard.putData("Auto Chooser", autoChooser);
+```
+
+See [Swerve & Path Following](../swerve/README.md) for full PathPlanner and BLine details,
+`resetPose` vs. `resetOdometry`, and PID tuning notes.
+
+## 6. First-Time Pit Bring-Up Checklist
 
 Run these steps once on a new chassis before driving at full speed:
 

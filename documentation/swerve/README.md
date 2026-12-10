@@ -99,14 +99,14 @@ it, in `frc.robot.Subsystems.Chassis`, and switching is a matter of which one
    `RobotConfig.fromGUISettings()` reads. Nothing checks it against the chassis, so the
    numbers have to be kept in step by hand. For Shelby:
 
-    | `settings.json` | Value | Same number in `Chassis.java` |
-    | --------------- | ----- | ----------------------------- |
-    | `robotMass` | 68.04 | `.massKg(...)` |
-    | `driveGearing` | 7.03 | `kDriveGearRatio` |
-    | `driveWheelRadius` | 0.0508 | `kWheelRadiusInches` (2 in) |
-    | `maxDriveSpeed` | 4.541 | `getMaxModuleSpeed()` |
-    | `flModuleX`, `flModuleY` | 0.282575, 0.276225 | `kTrackXInches`, `kTrackYInches` (11.125 in, 10.875 in) |
-    | `driveCurrentLimit` | 60.0 | `SupplyCurrentLimit` |
+    | `settings.json` | Value | Matching `SwerveChassisConfig.Builder` call |
+    | --------------- | ----- | ------------------------------------------- |
+    | `robotMass` | `68.04` | `.massKg(68.04)` |
+    | `driveGearing` | `7.03` | `.drivetrain(..., 7.03, ...)` |
+    | `driveWheelRadius` | `0.0508` | `.drivetrain(..., Units.inchesToMeters(4.0))` (diameter = `2 * radius`) |
+    | `maxDriveSpeed` | `4.541` | `chassis.getMaxModuleSpeed()` |
+    | `flModuleX`, `flModuleY` | `0.282575`, `0.276225` | `.moduleGeometryMeters(wheelbase, trackwidth)` (half of each) |
+    | `driveCurrentLimit` | `60.0` | `.currentLimitsAmps(120.0, 60.0)` (supply limit) |
 
 3. Copy [PathPlannerConfig.java](examples/PathPlannerConfig.java) next to the chassis and
    call it from `RobotContainer`:

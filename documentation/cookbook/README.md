@@ -403,3 +403,47 @@ driver.b().whileTrue(elevator.sysIdQuasistatic(SysIdRoutine.Direction.kReverse))
 driver.x().whileTrue(elevator.sysIdDynamic(SysIdRoutine.Direction.kForward));
 driver.y().whileTrue(elevator.sysIdDynamic(SysIdRoutine.Direction.kReverse));
 ```
+
+---
+
+## 22. Wire PathPlanner Autonomous (`AutoBuilder`)
+
+Connects `SwerveChassis` to PathPlanner using `resetPose` (not `resetOdometry`) and alliance
+flipping. See [PathPlannerConfig.java](../swerve/examples/PathPlannerConfig.java) and
+[Swerve & Path Following](../swerve/README.md#pathplanner).
+
+```java
+AutoBuilder.configure(
+    chassis::getEstimatedPose,
+    chassis::resetPose,
+    chassis::getCurrentSpeeds,
+    (ChassisVelocities speeds) -> chassis.setTargetSpeeds(speeds),
+    new PPHolonomicDriveController(new PIDConstants(6.0, 0.0, 0.0), new PIDConstants(6.0, 0.0, 0.0)),
+    RobotConfig.fromGUISettings(),
+    UtilityFunctions::isRedAlliance,
+    chassis);
+// Register NamedCommands before AutoBuilder.buildAutoChooser().
+```
+
+---
+
+## 23. Wire BLine Autonomous (`FollowPathV2`)
+
+Connects `SwerveChassis` to BLine. Use `withPoseReset()` on the **first** path of an auto only so
+later segments keep vision-fused pose updates. See
+[BLinePaths.java](../swerve/examples/BLinePaths.java) and
+[Swerve & Path Following](../swerve/README.md#bline).
+
+```java
+FollowPathV2.Builder bline = new FollowPathV2.Builder(
+    DriveType.SWERVE, chassis,
+    chassis::getEstimatedPose, chassis::resetPose,
+    chassis::getCurrentSpeeds, chassis::setTargetSpeeds,
+    new PIDController(3.5, 0.0, 0.15),
+    new PIDController(6.0, 0.0, 0.3),
+    new PIDController(4.0, 0.0, 0.0)).withDefaultShouldFlip();
+
+Command auto = Commands.sequence(
+    bline.build(new Path("Part1")).withPoseReset(),
+    bline.build(new Path("Part2")));
+```
