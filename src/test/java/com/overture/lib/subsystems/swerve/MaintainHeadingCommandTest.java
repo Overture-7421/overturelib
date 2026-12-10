@@ -97,29 +97,121 @@ class MaintainHeadingCommandTest {
     assertEquals(0.0, disabled.dampingOmegaRadPerSec(), 1e-9);
   }
 
-  @Test
-  void commandDampsUnwantedSpinYieldsToAimOverrideAndNeverSnapsBackAfterAiming() {
-    SwerveChassisConfig cfg =
-        SwerveChassisConfig.builder()
-            .canBus("rio")
-            .pigeonId(13)
-            .moduleGeometryMeters(Units.inchesToMeters(22.25), Units.inchesToMeters(21.75))
-            .drivetrain(
-                DCMotor.getKrakenX60Foc(1),
-                DCMotor.getKrakenX44Foc(1),
-                7.03,
-                287.0 / 11.0,
-                Units.inchesToMeters(4.0))
-            .massKg(60.0)
-            .centerOfMass(new Translation3d(0.0, 0.0, 0.20))
-            .currentLimitsAmps(120.0, 60.0)
-            .modules(
-                new ModuleWiring("Front Left", 4, 3, 12, 0.0),
-                new ModuleWiring("Front Right", 8, 7, 11, 0.0),
-                new ModuleWiring("Back Left", 2, 1, 9, 0.0),
-                new ModuleWiring("Back Right", 6, 5, 10, 0.0))
-            .build();
+  private static SwerveChassisConfig.Builder baseConfigBuilder() {
+    return SwerveChassisConfig.builder()
+        .canBus("rio")
+        .pigeonId(13)
+        .moduleGeometryMeters(Units.inchesToMeters(22.25), Units.inchesToMeters(21.75))
+        .drivetrain(
+            DCMotor.getKrakenX60Foc(1),
+            DCMotor.getKrakenX44Foc(1),
+            7.03,
+            287.0 / 11.0,
+            Units.inchesToMeters(4.0))
+        .massKg(60.0)
+        .centerOfMass(new Translation3d(0.0, 0.0, 0.20))
+        .currentLimitsAmps(120.0, 60.0)
+        .modules(
+            new ModuleWiring("Front Left", 4, 3, 12, 0.0),
+            new ModuleWiring("Front Right", 8, 7, 11, 0.0),
+            new ModuleWiring("Back Left", 2, 1, 9, 0.0),
+            new ModuleWiring("Back Right", 6, 5, 10, 0.0));
+  }
 
+  @Test
+  void builtInChassisDampingIsEnabledByDefaultInTeleopAndBypassesAutoXModeAndDisable() {
+    SwerveChassisConfig cfg = baseConfigBuilder().build();
+    InMemoryDrivetrainIO io = new InMemoryDrivetrainIO();
+    double[] now = {1.0};
+    boolean[] teleop = {true};
+    try (SwerveChassis chassis =
+        new SwerveChassis(
+            cfg,
+            io,
+            () -> now[0],
+            () -> true,
+            () -> teleop[0],
+            new com.overture.lib.robots.OvertureLoop())) {
+      assertTrue(chassis.isBuiltInYawRateDampingEnabled());
+
+      // No MaintainHeadingCommand scheduled: sustained +1.0 rad/s spin in teleop -> damped.
+      io.gyroOmegaRadPerSec = 1.0;
+      for (int i = 0; i < 20; i++) {
+        now[0] += 0.02;
+        chassis.periodic();
+        chassis.setTargetSpeeds(new ChassisSpeeds());
+        chassis.flushOutputs();
+      }
+      assertTrue(chassis.isYawRateDampingActive());
+      assertTrue(chassis.getLastYawRateDampingOmegaRadPerSec() < -1.0);
+      assertTrue(
+          io.lastCommandedChassisSpeeds(cfg).omegaRadiansPerSecond < -0.5,
+          "expected built-in damping to oppose sustained +1.0 rad/s spin");
+      assertTrue(logSink.booleans.get("/Swerve/YawRateDamping/Active"));
+
+      // Aiming modifier commands +2.0 rad/s -> built-in damping disarms cleanly.
+      io.yaw = Rotation2d.fromDegrees(45.0);
+      io.gyroOmegaRadPerSec = 2.0;
+      now[0] += 0.02;
+      chassis.periodic();
+      chassis.setTargetSpeeds(new ChassisSpeeds());
+      chassis.addSpeedModifier((desired, state) -> desired.omegaRadiansPerSecond = 2.0);
+      chassis.flushOutputs();
+      assertFalse(chassis.isYawRateDampingActive());
+      assertEquals(0.0, chassis.getLastYawRateDampingOmegaRadPerSec(), 1e-9);
+
+      // Aiming ends with robot stationary at +45 deg -> zero snap-back toward 0 deg.
+      io.gyroOmegaRadPerSec = 0.0;
+      now[0] += 0.02;
+      chassis.periodic();
+      chassis.setTargetSpeeds(new ChassisSpeeds());
+      chassis.flushOutputs();
+      assertTrue(chassis.isYawRateDampingActive());
+      assertEquals(0.0, chassis.getLastYawRateDampingOmegaRadPerSec(), 1e-9);
+
+      // Autonomous mode -> built-in damping bypasses cleanly.
+      teleop[0] = false;
+      io.gyroOmegaRadPerSec = 1.0;
+      now[0] += 0.02;
+      chassis.periodic();
+      chassis.setTargetSpeeds(new ChassisSpeeds());
+      chassis.flushOutputs();
+      assertFalse(chassis.isYawRateDampingActive());
+      assertEquals(0.0, chassis.getLastYawRateDampingOmegaRadPerSec(), 1e-9);
+
+      // X-mode in teleop -> built-in damping bypasses cleanly.
+      teleop[0] = true;
+      now[0] += 0.02;
+      chassis.periodic();
+      chassis.requestXMode();
+      chassis.flushOutputs();
+      assertFalse(chassis.isYawRateDampingActive());
+      assertEquals(0.0, chassis.getLastYawRateDampingOmegaRadPerSec(), 1e-9);
+    }
+
+    // Explicit opt-out via SwerveChassisConfig.Builder.disableYawRateDamping().
+    SwerveChassisConfig disabledCfg = baseConfigBuilder().disableYawRateDamping().build();
+    InMemoryDrivetrainIO disabledIo = new InMemoryDrivetrainIO();
+    now[0] = 1.0;
+    try (SwerveChassis chassis =
+        new SwerveChassis(disabledCfg, disabledIo, () -> now[0], () -> true)) {
+      assertFalse(chassis.isBuiltInYawRateDampingEnabled());
+      disabledIo.gyroOmegaRadPerSec = 1.5;
+      for (int i = 0; i < 10; i++) {
+        now[0] += 0.02;
+        chassis.periodic();
+        chassis.setTargetSpeeds(new ChassisSpeeds());
+        chassis.flushOutputs();
+      }
+      assertFalse(chassis.isYawRateDampingActive());
+      assertEquals(0.0, chassis.getLastYawRateDampingOmegaRadPerSec(), 1e-9);
+    }
+  }
+
+  @Test
+  @SuppressWarnings("deprecation")
+  void deprecatedCommandStillWorksWhenBuiltInDampingDisabled() {
+    SwerveChassisConfig cfg = baseConfigBuilder().disableYawRateDamping().build();
     InMemoryDrivetrainIO io = new InMemoryDrivetrainIO();
     double[] now = {1.0};
     double[] stick = {0.0};
@@ -145,27 +237,6 @@ class MaintainHeadingCommandTest {
           io.lastCommandedChassisSpeeds(cfg).omegaRadiansPerSecond < -0.5,
           "expected counter-rotating omega to damp sustained +1.0 rad/s spin");
       assertTrue(logSink.booleans.get("/Swerve/MaintainHeading/Active"));
-
-      // Aiming override rotates robot to +45 deg with desired omega = +2.0 rad/s -> yields cleanly.
-      io.yaw = Rotation2d.fromDegrees(45.0);
-      io.gyroOmegaRadPerSec = 2.0;
-      now[0] += 0.02;
-      chassis.periodic();
-      chassis.setTargetSpeeds(new ChassisSpeeds(0.0, 0.0, 2.0));
-      cmd.execute();
-      chassis.flushOutputs();
-      assertFalse(cmd.isActive());
-      assertEquals(0.0, cmd.getLastDampingOmegaRadPerSec(), 1e-9);
-
-      // Aiming ends with robot stationary at +45 deg -> zero snap-back toward 0 deg.
-      io.gyroOmegaRadPerSec = 0.0;
-      now[0] += 0.02;
-      chassis.periodic();
-      chassis.setTargetSpeeds(new ChassisSpeeds());
-      cmd.execute();
-      chassis.flushOutputs();
-      assertTrue(cmd.isActive());
-      assertEquals(0.0, cmd.getLastDampingOmegaRadPerSec(), 1e-9);
     }
   }
 }

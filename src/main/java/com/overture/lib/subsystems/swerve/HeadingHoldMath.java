@@ -101,6 +101,24 @@ public final class HeadingHoldMath {
           kDefaultFilterTimeConstantSeconds,
           kDefaultMaxCorrectionRadPerSec);
     }
+
+    /**
+     * Returns a disabled yaw-rate damping configuration (zero gain and zero correction clamp).
+     *
+     * @return disabled yaw-rate damping configuration
+     */
+    public static Config disabled() {
+      return new Config(kDefaultInputDeadband, 0.0, 0.0, 0.0, 0.0);
+    }
+
+    /**
+     * Returns whether this configuration actively applies yaw-rate damping.
+     *
+     * @return {@code true} when both damping gain and correction limit are positive
+     */
+    public boolean isEnabled() {
+      return dampingGain > 0.0 && maxCorrectionRadPerSec > 0.0;
+    }
   }
 
   /**
@@ -153,7 +171,9 @@ public final class HeadingHoldMath {
       double measuredOmegaRadPerSec,
       double dtSeconds,
       Config config) {
-    if (!isArmed(active, rotationInput, config) || !Double.isFinite(measuredOmegaRadPerSec)) {
+    if (!config.isEnabled()
+        || !isArmed(active, rotationInput, config)
+        || !Double.isFinite(measuredOmegaRadPerSec)) {
       return new Result(false, 0.0, 0.0);
     }
 

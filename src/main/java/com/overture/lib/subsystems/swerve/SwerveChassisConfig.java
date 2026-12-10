@@ -293,6 +293,12 @@ public final class SwerveChassisConfig {
   /** Tuning parameters used by {@link SwerveChassis#dodge}. */
   public final SwerveDodge.Config dodgeConfig;
 
+  /**
+   * Tuning parameters for built-in 100 Hz teleop gyro yaw-rate damping inside {@link SwerveChassis}
+   * (defaults to {@link HeadingHoldMath.Config#defaults()}).
+   */
+  public final HeadingHoldMath.Config yawRateDampingConfig;
+
   /** Minimum battery voltage target (V) used by the brownout-prevention current budgeter. */
   public final double batteryVoltageFloorV;
 
@@ -353,6 +359,8 @@ public final class SwerveChassisConfig {
             ? b.headingController
             : HeadingController.fromProfile(this.profile);
     this.dodgeConfig = b.dodgeConfig != null ? b.dodgeConfig : new SwerveDodge.Config();
+    this.yawRateDampingConfig =
+        b.yawRateDampingConfig != null ? b.yawRateDampingConfig : HeadingHoldMath.Config.defaults();
     this.batteryVoltageFloorV = b.batteryVoltageFloorV;
     this.minDrivetrainBudgetAmps = b.minDrivetrainBudgetAmps;
     this.maxDrivetrainBudgetAmps = b.maxDrivetrainBudgetAmps;
@@ -431,6 +439,7 @@ public final class SwerveChassisConfig {
     SlipAwarePoseEstimator.Config estimatorConfig = new SlipAwarePoseEstimator.Config();
     HeadingController headingController;
     SwerveDodge.Config dodgeConfig;
+    HeadingHoldMath.Config yawRateDampingConfig = HeadingHoldMath.Config.defaults();
     double batteryVoltageFloorV = 9.4;
     double minDrivetrainBudgetAmps = 55.0;
     double maxDrivetrainBudgetAmps = 115.0;
@@ -842,6 +851,30 @@ public final class SwerveChassisConfig {
      */
     public Builder dodgeConfig(SwerveDodge.Config config) {
       this.dodgeConfig = Objects.requireNonNull(config, "config");
+      return this;
+    }
+
+    /**
+     * Configures the built-in 100 Hz teleop gyro yaw-rate damper (enabled by default with {@link
+     * HeadingHoldMath.Config#defaults()}). Pass custom gains/filter constants to tune response or
+     * {@link HeadingHoldMath.Config#disabled()} to turn it off.
+     *
+     * @param config yaw-rate damping configuration
+     * @return this builder for chaining
+     */
+    public Builder yawRateDamping(HeadingHoldMath.Config config) {
+      this.yawRateDampingConfig = Objects.requireNonNull(config, "config");
+      return this;
+    }
+
+    /**
+     * Disables the built-in teleop gyro yaw-rate damper. Useful during initial robot commissioning
+     * before verifying Pigeon 2 yaw sign polarity.
+     *
+     * @return this builder for chaining
+     */
+    public Builder disableYawRateDamping() {
+      this.yawRateDampingConfig = HeadingHoldMath.Config.disabled();
       return this;
     }
 

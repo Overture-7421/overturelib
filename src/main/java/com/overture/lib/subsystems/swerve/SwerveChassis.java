@@ -73,6 +73,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
         new PhoenixDrivetrainIO(Objects.requireNonNull(config, "config")),
         Timer::getFPGATimestamp,
         RobotState::isEnabled,
+        RobotState::isTeleop,
         OvertureLoop.defaultLoop(),
         true);
   }
@@ -91,7 +92,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
       DrivetrainIO io,
       DoubleSupplier clockSeconds,
       BooleanSupplier enabledSupplier) {
-    this(config, io, clockSeconds, enabledSupplier, OvertureLoop.defaultLoop(), false);
+    this(config, io, clockSeconds, enabledSupplier, () -> true, OvertureLoop.defaultLoop(), false);
   }
 
   /**
@@ -110,7 +111,18 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
       DoubleSupplier clockSeconds,
       BooleanSupplier enabledSupplier,
       OvertureLoop overtureLoop) {
-    this(config, io, clockSeconds, enabledSupplier, overtureLoop, false);
+    this(config, io, clockSeconds, enabledSupplier, () -> true, overtureLoop, false);
+  }
+
+  /** Package-private test constructor additionally injecting teleop mode status. */
+  SwerveChassis(
+      SwerveChassisConfig config,
+      DrivetrainIO io,
+      DoubleSupplier clockSeconds,
+      BooleanSupplier enabledSupplier,
+      BooleanSupplier teleopSupplier,
+      OvertureLoop overtureLoop) {
+    this(config, io, clockSeconds, enabledSupplier, teleopSupplier, overtureLoop, false);
   }
 
   /** Internal constructor shared by production and test entry points. */
@@ -119,6 +131,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
       DrivetrainIO io,
       DoubleSupplier clockSeconds,
       BooleanSupplier enabledSupplier,
+      BooleanSupplier teleopSupplier,
       OvertureLoop overtureLoop,
       boolean startHighRateLoop) {
     Objects.requireNonNull(config, "config");
@@ -131,6 +144,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
             Objects.requireNonNull(io, "io"),
             Objects.requireNonNull(clockSeconds, "clockSeconds"),
             Objects.requireNonNull(enabledSupplier, "enabledSupplier"),
+            Objects.requireNonNull(teleopSupplier, "teleopSupplier"),
             startHighRateLoop);
     this.sysIdRoutine = controlLoop.createDriveSysIdRoutine(this);
     this.steerSysIdRoutine = controlLoop.createSteerSysIdRoutine(this);
@@ -756,26 +770,32 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   }
 
   /**
-   * Returns a non-requiring command that applies stateless gyro yaw-rate damping whenever {@code
-   * rotationInput} is neutral and no aiming modifier owns rotation. Schedule alongside teleop
-   * driving to suppress weight-transfer yaw drift and defender pushes without ever snapping back to
-   * an old heading after shooting or manual turns.
+   * Returns a deprecated compatibility wrapper for teleop gyro yaw-rate damping.
    *
+   * @deprecated Gyro yaw-rate damping is now enabled automatically at 100 Hz inside {@link
+   *     SwerveChassis} during teleop. Configure or disable it via {@link
+   *     SwerveChassisConfig.Builder#yawRateDamping(HeadingHoldMath.Config)} or {@link
+   *     SwerveChassisConfig.Builder#disableYawRateDamping()} and remove {@code maintainHeading}
+   *     bindings from robot code.
    * @param rotationInput supplier returning the driver's rotation stick or omega input
-   * @return non-requiring gyro yaw-rate damping assist command
+   * @return non-requiring compatibility command
    */
+  @Deprecated
   public MaintainHeadingCommand maintainHeading(DoubleSupplier rotationInput) {
     return new MaintainHeadingCommand(this, rotationInput);
   }
 
   /**
-   * Returns a non-requiring gyro yaw-rate damping assist command with custom deadband, gain, and
-   * saturation limits.
+   * Returns a deprecated gyro yaw-rate damping command with custom deadband, gain, and saturation
+   * limits.
    *
+   * @deprecated Configure custom parameters via {@link
+   *     SwerveChassisConfig.Builder#yawRateDamping(HeadingHoldMath.Config)} instead.
    * @param rotationInput supplier returning the driver's rotation stick or omega input
    * @param config deadband, damping gain, and saturation configuration
-   * @return non-requiring gyro yaw-rate damping assist command
+   * @return non-requiring compatibility command
    */
+  @Deprecated
   public MaintainHeadingCommand maintainHeading(
       DoubleSupplier rotationInput, HeadingHoldMath.Config config) {
     return new MaintainHeadingCommand(this, rotationInput, config);
@@ -932,6 +952,21 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   public double calculateHeadingOmega(
       ChassisState state, Rotation2d targetHeading, double targetOmegaFeedforwardRadPerSec) {
     return calculateHeadingOmega(state, targetHeading, targetOmegaFeedforwardRadPerSec, 0.0);
+  }
+
+  /** Returns whether built-in 100 Hz teleop gyro yaw-rate damping is enabled in config. */
+  boolean isBuiltInYawRateDampingEnabled() {
+    return controlLoop.yawRateDamper().isEnabled();
+  }
+
+  /** Returns whether built-in teleop gyro yaw-rate damping was armed on the last control step. */
+  boolean isYawRateDampingActive() {
+    return controlLoop.yawRateDamper().isActive();
+  }
+
+  /** Returns the corrective angular velocity commanded by built-in yaw-rate damping, in rad/s. */
+  double getLastYawRateDampingOmegaRadPerSec() {
+    return controlLoop.yawRateDamper().getLastOmegaRadPerSec();
   }
 
   /**

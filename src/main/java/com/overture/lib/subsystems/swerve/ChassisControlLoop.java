@@ -97,6 +97,7 @@ final class ChassisControlLoop implements AutoCloseable {
       DrivetrainIO io,
       DoubleSupplier clockSeconds,
       BooleanSupplier enabledSupplier,
+      BooleanSupplier teleopSupplier,
       boolean startHighRateLoop) {
     this.profile = config.profile;
     this.io = io;
@@ -119,7 +120,7 @@ final class ChassisControlLoop implements AutoCloseable {
             config.estimatorConfig);
     this.dynamics =
         ChassisAuxLifecycle.createDynamics(config, profile, kinematics, ioInputs.moduleStates);
-    this.aux = new ChassisAuxLifecycle(config, io, profile);
+    this.aux = new ChassisAuxLifecycle(config, io, profile, teleopSupplier);
     this.aux.restorePersistedGrip(dynamics, profile);
     if (startHighRateLoop) {
       this.aux.startHighRateNotifier(intents.highRateHz(), this::stepHighRateTick);
@@ -249,7 +250,8 @@ final class ChassisControlLoop implements AutoCloseable {
   }
 
   /**
-   * Resolves {@code intent}, steps {@link DrivetrainDynamics}, and dispatches {@link DrivetrainIO}.
+   * Resolves {@code intent}, applies built-in teleop gyro yaw-rate damping when rotation is
+   * uncommanded, steps {@link DrivetrainDynamics}, and dispatches {@link DrivetrainIO}.
    */
   private void dispatchControlStep(ChassisState state, ControlIntent intent) {
     activeCenterOfRotation = intent.centerOfRotation();
@@ -257,7 +259,8 @@ final class ChassisControlLoop implements AutoCloseable {
         ChassisIntentBuffer.resolveStepOutput(state, intent);
     StepResult step =
         dynamics.step(
-            resolved.speeds(),
+            aux.applyYawRateDamping(
+                resolved.speeds(), enabledSupplier.getAsBoolean(), intent, ioInputs, state),
             currentSpeeds,
             activeCenterOfRotation,
             intent.xMode(),
@@ -268,6 +271,11 @@ final class ChassisControlLoop implements AutoCloseable {
     ChassisAuxLifecycle.copyWheelTargets(
         step.moduleCommands(), wheelTargetScratch, lastCommandedStates);
     io.applyOutput(new DrivetrainCommand.ClosedLoop(wheelTargetScratch, intent.xMode()));
+  }
+
+  /** Returns the built-in teleop gyro yaw-rate damper owned by this control loop. */
+  YawRateDamper yawRateDamper() {
+    return aux.yawRateDamper();
   }
 
   /** Measures elapsed time since the previous control step with spike fallback. */

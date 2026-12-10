@@ -4,17 +4,19 @@ Short copy-paste recipes (3-8 lines each) for common robot behaviors, plus the e
 
 ---
 
-## 1. Damp Heading Drift While Driving (`maintainHeading`)
+## 1. Built-In Teleop Gyro Yaw-Rate Damping
 
-Applies stateless gyro yaw-rate damping whenever the driver's right stick is centered and no aiming command is active. Suppresses weight-transfer yaw drift and defender pushes without ever snapping back to an old heading after shooting or manual turns.
+`SwerveChassis` automatically runs a 100 Hz low-pass-filtered gyro yaw-rate damper during teleop whenever no rotation rate is commanded (`|desired.omegaRadiansPerSecond| <= 0.02 rad/s`). No extra command binding is needed in `RobotContainer` — it suppresses weight-transfer yaw drift and defender pushes without straight-line jitter and never snaps back after shooting or manual turns. It automatically bypasses autonomous, `driveToPose`, X-mode, and SysId.
 
 ```java
-// In RobotContainer.configureBindings():
-RobotModeTriggers.teleop().whileTrue(
-    chassis.maintainHeading(() -> driver.getRightX()));
+// Enabled automatically by default. To tune or disable (e.g. while checking Pigeon polarity):
+SwerveChassisConfig config = SwerveChassisConfig.builder()
+    // ...
+    .disableYawRateDamping() // or .yawRateDamping(new HeadingHoldMath.Config(...))
+    .build();
 ```
 
-**Watch in logs:** `/Swerve/MaintainHeading/Active`, `/Swerve/MaintainHeading/DampingOmegaRadPerSec`.
+**Watch in logs:** `/Swerve/YawRateDamping/Active`, `/Swerve/YawRateDamping/OmegaRadPerSec`.
 
 ---
 

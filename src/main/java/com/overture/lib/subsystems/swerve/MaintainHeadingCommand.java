@@ -12,17 +12,19 @@ import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 
 /**
- * Non-requiring teleop gyro yaw-rate damping assist command.
+ * Deprecated non-requiring teleop gyro yaw-rate damping assist command.
  *
- * <p>Layers a self-expiring {@link SpeedModifier} onto {@link SwerveChassis} without requiring the
- * chassis subsystem. Whenever the driver's rotation stick is centered inside {@code inputDeadband}
- * and no higher-priority aiming modifier is commanding {@code desired.omegaRadiansPerSecond},
- * commands a smooth counter-rotation proportional to low-pass-filtered gyro angular velocity
- * ({@link HeadingHoldMath#step}) to suppress weight-transfer yaw drift and defender pushes without
- * high-frequency straight-line jitter. Because it damps yaw rate rather than latching a heading
- * angle, the robot never snaps back to an earlier heading after aiming, shooting, or releasing the
- * rotation stick.
+ * <p>Gyro yaw-rate damping is now built directly into {@link SwerveChassis}'s 100 Hz control loop
+ * and enabled by default during teleop. When constructed with default settings on a chassis that
+ * already has built-in yaw-rate damping enabled, this command acts as a non-doubling compatibility
+ * shim that mirrors the chassis's built-in damping status.
+ *
+ * @deprecated Configure or disable built-in yaw-rate damping via {@link
+ *     SwerveChassisConfig.Builder#yawRateDamping(HeadingHoldMath.Config)} or {@link
+ *     SwerveChassisConfig.Builder#disableYawRateDamping()} and remove {@code maintainHeading}
+ *     bindings from robot code.
  */
+@Deprecated
 public final class MaintainHeadingCommand extends Command {
   private static final double kExternalOmegaOverrideRadPerSec = 0.02;
 
@@ -30,26 +32,24 @@ public final class MaintainHeadingCommand extends Command {
   private final DoubleSupplier rotationInput;
   private final HeadingHoldMath.Config config;
   private final BooleanSupplier enabledSupplier;
+  private final boolean customConfig;
 
   private volatile boolean dampingActive;
   private volatile double filteredOmegaRadPerSec;
   private volatile double lastDampingOmegaRadPerSec;
 
   /**
-   * Creates a gyro yaw-rate damping assist command with default thresholds and gain. Prefer {@link
-   * SwerveChassis#maintainHeading(DoubleSupplier)} in robot code.
+   * Creates a deprecated gyro yaw-rate damping compatibility command with default thresholds.
    *
    * @param chassis target swerve chassis
    * @param rotationInput supplier returning the driver's raw rotation input (stick axis or rad/s)
    */
   public MaintainHeadingCommand(SwerveChassis chassis, DoubleSupplier rotationInput) {
-    this(chassis, rotationInput, HeadingHoldMath.Config.defaults(), RobotState::isEnabled);
+    this(chassis, rotationInput, HeadingHoldMath.Config.defaults(), RobotState::isEnabled, false);
   }
 
   /**
-   * Creates a gyro yaw-rate damping assist command with custom {@link HeadingHoldMath.Config}.
-   * Prefer {@link SwerveChassis#maintainHeading(DoubleSupplier, HeadingHoldMath.Config)} in robot
-   * code.
+   * Creates a deprecated gyro yaw-rate damping command with custom {@link HeadingHoldMath.Config}.
    *
    * @param chassis target swerve chassis
    * @param rotationInput supplier returning the driver's rotation input
@@ -57,7 +57,7 @@ public final class MaintainHeadingCommand extends Command {
    */
   public MaintainHeadingCommand(
       SwerveChassis chassis, DoubleSupplier rotationInput, HeadingHoldMath.Config config) {
-    this(chassis, rotationInput, config, RobotState::isEnabled);
+    this(chassis, rotationInput, config, RobotState::isEnabled, true);
   }
 
   /** Package-private constructor injecting enabled status for deterministic unit tests. */
@@ -66,10 +66,21 @@ public final class MaintainHeadingCommand extends Command {
       DoubleSupplier rotationInput,
       HeadingHoldMath.Config config,
       BooleanSupplier enabledSupplier) {
+    this(chassis, rotationInput, config, enabledSupplier, true);
+  }
+
+  /** Internal constructor tracking whether a custom config overrides built-in chassis damping. */
+  private MaintainHeadingCommand(
+      SwerveChassis chassis,
+      DoubleSupplier rotationInput,
+      HeadingHoldMath.Config config,
+      BooleanSupplier enabledSupplier,
+      boolean customConfig) {
     this.chassis = Objects.requireNonNull(chassis, "chassis");
     this.rotationInput = Objects.requireNonNull(rotationInput, "rotationInput");
     this.config = Objects.requireNonNull(config, "config");
     this.enabledSupplier = Objects.requireNonNull(enabledSupplier, "enabledSupplier");
+    this.customConfig = customConfig;
   }
 
   @Override
@@ -81,6 +92,11 @@ public final class MaintainHeadingCommand extends Command {
 
   @Override
   public void execute() {
+    if (!customConfig && chassis.isBuiltInYawRateDampingEnabled()) {
+      dampingActive = chassis.isYawRateDampingActive();
+      lastDampingOmegaRadPerSec = chassis.getLastYawRateDampingOmegaRadPerSec();
+      return;
+    }
     double input = rotationInput.getAsDouble();
     boolean enabled = enabledSupplier.getAsBoolean();
     chassis.addSpeedModifier((desired, state) -> applyDamping(desired, state, enabled, input));
