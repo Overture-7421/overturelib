@@ -6,9 +6,9 @@ package com.overture.lib.subsystems.mechanisms;
 
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
-import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.overture.lib.energy.EnergyBudget;
-import com.overture.lib.subsystems.swerve.CoastRequest;
+import com.overture.lib.subsystems.CoastRequest;
+import com.overture.lib.subsystems.NeutralMode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -34,7 +34,7 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   final List<FollowerConfig> followers = new ArrayList<>();
 
   boolean inverted = false;
-  NeutralModeValue neutralMode;
+  NeutralMode neutralMode;
   boolean enableFOC = true;
   double statorCurrentLimitAmps = MechanismMotorConfig.kDefaultStatorCurrentLimitAmps;
   double supplyCurrentLimitAmps = MechanismMotorConfig.kDefaultSupplyCurrentLimitAmps;
@@ -76,7 +76,7 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
       String name,
       int leaderCanId,
       CANBus canBus,
-      NeutralModeValue defaultNeutralMode,
+      NeutralMode defaultNeutralMode,
       CoastRequest defaultCoastRequest) {
     if (Objects.requireNonNull(name, "name").isBlank()) {
       throw new IllegalArgumentException("Mechanism name must not be blank");
@@ -141,15 +141,16 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   }
 
   /**
-   * Sets the motor's <em>neutral mode</em> -- how the motor acts when commanded to 0 volts. {@code
-   * Brake} electrically resists spinning so the mechanism stays put (best for elevators, arms,
-   * wrists, turrets, and indexers); {@code Coast} lets the shaft spin freely with minimal drag
-   * (best for fast flywheels and intake rollers so gearboxes do not take shock loads).
+   * Sets the motor's <em>neutral mode</em> -- how the motor acts when commanded to 0 volts. {@link
+   * NeutralMode#BRAKE} electrically resists spinning so the mechanism stays put (best for
+   * elevators, arms, wrists, turrets, and indexers); {@link NeutralMode#COAST} lets the shaft spin
+   * freely with minimal drag (best for fast flywheels and intake rollers so gearboxes do not take
+   * shock loads).
    *
-   * @param neutralMode {@code NeutralModeValue.Brake} or {@code NeutralModeValue.Coast}
+   * @param neutralMode {@link NeutralMode#BRAKE} or {@link NeutralMode#COAST}
    * @return this builder
    */
-  public B neutralMode(NeutralModeValue neutralMode) {
+  public B neutralMode(NeutralMode neutralMode) {
     this.neutralMode = Objects.requireNonNull(neutralMode, "neutralMode");
     return self();
   }
@@ -383,8 +384,7 @@ public abstract class MechanismBuilder<B extends MechanismBuilder<B>> {
   /**
    * Chooses whether motors switch to <em>Coast</em> (free-spinning for easy hand movement in the
    * pit) while the robot is disabled. When the robot is enabled, active control ALWAYS restores the
-   * configured {@link #neutralMode(NeutralModeValue)} so mechanisms never lose braking during a
-   * match.
+   * configured {@link #neutralMode(NeutralMode)} so mechanisms never lose braking during a match.
    *
    * @param coastRequest {@link CoastRequest#ALWAYS_BRAKE}, {@link CoastRequest#AUTOMATIC} (coasts
    *     0.5 s after coming to rest while disabled), or {@link CoastRequest#ALWAYS_COAST}

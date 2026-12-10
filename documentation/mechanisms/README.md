@@ -27,8 +27,8 @@ Every default mechanism extends `BaseMechanism` (a WPILib `SubsystemBase`) and a
 
 - **Leader + aligned/opposed followers** via `OverTalonFX` (extra motors bolted to the same shaft/gearbox automatically mirror the leader), with Driver Station disconnection alerts on every motor and CANcoder.
 - **Batched CAN reads** (`BaseStatusSignal.refreshAll`) once per 20 ms tick at tailored update frequencies (fast 100 Hz position/velocity, 50 Hz current/voltage, 4 Hz temperature) to keep CAN bus traffic lean.
-- **`EnergyBudget` + `MechanismCurrentLimiter` integration**: register in one line via `mech.registerWithEnergyBudget(budget, priority)` (or `.energyBudget(budget, priority)` in the config builder). Supply limits are split evenly across all motors, dispatched off the main loop through `HardwareConfigQueue`, and live supply current is reported automatically every tick.
-- **Disabled coast policy** (`CoastRequest.ALWAYS_BRAKE`, `AUTOMATIC`, or `ALWAYS_COAST`), always restoring active neutral mode (typically Brake) when enabled.
+- **`EnergyBudget` + `SupplyCurrentPolicy` integration**: register in one line via `mech.registerWithEnergyBudget(budget, priority)` (or `.energyBudget(budget, priority)` in the config builder). Supply limits are split evenly across all motors with a uniform 2.5 A/motor hysteresis deadband, dispatched off the main loop through `HardwareConfigQueue`, and live supply current is reported automatically every tick.
+- **Shared disabled coast policy** (`com.overture.lib.subsystems.CoastRequest`: `ALWAYS_BRAKE`, `AUTOMATIC`, or `ALWAYS_COAST`), always restoring active neutral mode (`NeutralMode.BRAKE` / `COAST`) when enabled.
 - **Over-temperature alerts**, unified `/<Name>/...` telemetry via `Logging`, manual voltage overrides (`runVoltage`), and built-in `SysIdRoutine` commands (`sysIdQuasistatic`, `sysIdDynamic`).
 - **Escape hatch**: `.customizeTalonConfig(cfg -> ...)` lets you adjust any raw Phoenix 6 setting before it is applied.
 
@@ -176,7 +176,7 @@ Commanding `0` RPS or `stop()` automatically applies `0 V` coast so high-inertia
 ```java
 RollerMechanism indexer = new RollerMechanism(
     RollerMechanism.Config.builder("Indexer", 25, Chassis.kMechBus)
-        .neutralMode(NeutralModeValue.Brake)
+        .neutralMode(NeutralMode.BRAKE)
         .currentLimitsAmps(60.0, 35.0)
         .stallDetection(new StallDetectionConfig(25.0, 5.0, 0.12))
         .build());

@@ -12,13 +12,17 @@ import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.sensors.CanCoderConfig;
 import com.overture.lib.sensors.OverPigeon;
 import com.overture.lib.subsystems.swerve.dynamics.ChassisProfile;
+import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics;
 import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.DoubleSupplier;
 import java.util.function.Supplier;
 import org.wpilib.hardware.power.PowerDistribution;
+import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
+import org.wpilib.math.kinematics.SwerveDriveKinematics;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
 import org.wpilib.math.system.DCMotor;
 
 /**
@@ -30,225 +34,85 @@ import org.wpilib.math.system.DCMotor;
  * com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics} always share one source of truth.
  */
 public final class SwerveChassisConfig {
-  /** Immutable, fully resolved actuator configuration for a single swerve corner. */
-  public static final class ResolvedModuleConfig {
-    private final String moduleName;
-    private final CANBus canBus;
-    private final int driveMotorId;
-    private final int turnMotorId;
-    private final double wheelDiameterMeters;
-    private final double driveGearRatio;
-    private final double turnGearRatio;
-    private final double couplingGearRatio;
-    private final boolean useFOCDrive;
-    private final boolean useFOCTurn;
-    private final DriveControlMode driveControlMode;
-    private final boolean useTorqueCurrentControl;
-    private final double turnDeadbandDegrees;
-    private final TalonFXConfiguration driveMotorConfig;
-    private final TalonFXConfiguration turnMotorConfig;
-    private final CanCoderConfig encoderConfig;
+  /**
+   * Immutable, vendor-free resolved actuator configuration for a single swerve corner.
+   *
+   * <p>All Phoenix 6 struct construction happens behind {@link PhoenixSwerveModuleIO} via {@link
+   * PhoenixSwerveConfigTranslator}; in-memory and replay adapters read these values directly.
+   *
+   * @param moduleName corner display name (e.g. {@code "Front Left"})
+   * @param canBus CAN bus handle shared by this corner's motors and CANcoder
+   * @param driveMotorId CAN ID of the drive TalonFX
+   * @param turnMotorId CAN ID of the azimuth TalonFX
+   * @param canCoderId CAN ID of the fused CANcoder
+   * @param encoderOffsetRotations absolute CANcoder magnet zero offset, in rotations
+   * @param driveInverted {@code true} for clockwise-positive drive polarity
+   * @param turnInverted {@code true} for clockwise-positive azimuth polarity
+   * @param wheelDiameterMeters resolved tire outer diameter, in meters
+   * @param driveGearRatio drive motor-to-wheel gear reduction
+   * @param turnGearRatio azimuth motor-to-module gear reduction
+   * @param couplingGearRatio mechanical drive-to-steer bevel coupling ratio (0 when uncoupled)
+   * @param useFOCDrive {@code true} to enable Phoenix Pro FOC on drive
+   * @param useFOCTurn {@code true} to enable Phoenix Pro FOC on steer
+   * @param driveControlMode configured drive closed-loop control strategy
+   * @param useTorqueCurrentControl {@code true} when running torque-current FOC velocity control
+   * @param turnDeadbandDegrees idle azimuth deadband, in degrees
+   * @param driveStatorCurrentLimitAmps drive stator current limit, in amps
+   * @param driveSupplyCurrentLimitAmps drive peak supply current limit, in amps
+   * @param driveSupplyCurrentLowerLimitAmps drive sustained lower supply limit, in amps
+   * @param turnSupplyCurrentLimitAmps steer supply current limit, in amps
+   * @param driveSlot0KP drive Slot 0 voltage proportional gain
+   * @param driveSlot0KS drive Slot 0 static friction voltage feedforward
+   * @param driveSlot0KV drive Slot 0 velocity voltage feedforward
+   * @param driveSlot0KA drive Slot 0 acceleration voltage feedforward
+   * @param driveSlot1KP drive Slot 1 torque-current proportional gain
+   * @param driveSlot1KS drive Slot 1 static friction torque-current feedforward
+   * @param driveSlot1KV drive Slot 1 viscous torque-current feedforward
+   * @param turnKP steer Slot 0 proportional gain
+   * @param turnKD steer Slot 0 derivative gain
+   * @param turnKS steer Slot 0 static friction feedforward
+   * @param turnKV steer Slot 0 velocity feedforward
+   */
+  public record ResolvedModuleConfig(
+      String moduleName,
+      CANBus canBus,
+      int driveMotorId,
+      int turnMotorId,
+      int canCoderId,
+      double encoderOffsetRotations,
+      boolean driveInverted,
+      boolean turnInverted,
+      double wheelDiameterMeters,
+      double driveGearRatio,
+      double turnGearRatio,
+      double couplingGearRatio,
+      boolean useFOCDrive,
+      boolean useFOCTurn,
+      DriveControlMode driveControlMode,
+      boolean useTorqueCurrentControl,
+      double turnDeadbandDegrees,
+      double driveStatorCurrentLimitAmps,
+      double driveSupplyCurrentLimitAmps,
+      double driveSupplyCurrentLowerLimitAmps,
+      double turnSupplyCurrentLimitAmps,
+      double driveSlot0KP,
+      double driveSlot0KS,
+      double driveSlot0KV,
+      double driveSlot0KA,
+      double driveSlot1KP,
+      double driveSlot1KS,
+      double driveSlot1KV,
+      double turnKP,
+      double turnKD,
+      double turnKS,
+      double turnKV) {}
 
-    /** Constructs an immutable resolved configuration for one swerve corner. */
-    ResolvedModuleConfig(
-        String moduleName,
-        CANBus canBus,
-        int driveMotorId,
-        int turnMotorId,
-        double wheelDiameterMeters,
-        double driveGearRatio,
-        double turnGearRatio,
-        double couplingGearRatio,
-        boolean useFOCDrive,
-        boolean useFOCTurn,
-        DriveControlMode driveControlMode,
-        boolean useTorqueCurrentControl,
-        double turnDeadbandDegrees,
-        TalonFXConfiguration driveMotorConfig,
-        TalonFXConfiguration turnMotorConfig,
-        CanCoderConfig encoderConfig) {
-      this.moduleName = moduleName;
-      this.canBus = canBus;
-      this.driveMotorId = driveMotorId;
-      this.turnMotorId = turnMotorId;
-      this.wheelDiameterMeters = wheelDiameterMeters;
-      this.driveGearRatio = driveGearRatio;
-      this.turnGearRatio = turnGearRatio;
-      this.couplingGearRatio = couplingGearRatio;
-      this.useFOCDrive = useFOCDrive;
-      this.useFOCTurn = useFOCTurn;
-      this.driveControlMode = driveControlMode;
-      this.useTorqueCurrentControl = useTorqueCurrentControl;
-      this.turnDeadbandDegrees = turnDeadbandDegrees;
-      this.driveMotorConfig = driveMotorConfig;
-      this.turnMotorConfig = turnMotorConfig;
-      this.encoderConfig = encoderConfig;
-    }
-
-    /**
-     * Returns this corner's human-readable name (e.g. {@code "Front Left"}).
-     *
-     * @return module display name
-     */
-    public String moduleName() {
-      return moduleName;
-    }
-
-    /**
-     * Returns the CAN bus handle shared by this module's motors and CANcoder.
-     *
-     * @return CAN bus handle
-     */
-    public CANBus canBus() {
-      return canBus;
-    }
-
-    /**
-     * Returns the CAN ID of this corner's drive TalonFX.
-     *
-     * @return drive motor CAN ID
-     */
-    public int driveMotorId() {
-      return driveMotorId;
-    }
-
-    /**
-     * Returns the CAN ID of this corner's azimuth (steer) TalonFX.
-     *
-     * @return turn motor CAN ID
-     */
-    public int turnMotorId() {
-      return turnMotorId;
-    }
-
-    /**
-     * Returns the resolved wheel diameter in meters.
-     *
-     * @return wheel diameter, in meters
-     */
-    public double wheelDiameterMeters() {
-      return wheelDiameterMeters;
-    }
-
-    /**
-     * Returns the drive motor-to-wheel gear reduction ratio.
-     *
-     * @return drive gear ratio
-     */
-    public double driveGearRatio() {
-      return driveGearRatio;
-    }
-
-    /**
-     * Returns the turn motor-to-azimuth gear reduction ratio.
-     *
-     * @return turn gear ratio
-     */
-    public double turnGearRatio() {
-      return turnGearRatio;
-    }
-
-    /**
-     * Returns the mechanical drive-to-steer coupling gear ratio (drive rotor rotations per azimuth
-     * rotation; {@code 0.0} when uncoupled). Use this when inspecting module coupling parameters.
-     *
-     * @return drive-to-steer coupling ratio, in drive rotor rotations per azimuth rotation
-     */
-    public double couplingGearRatio() {
-      return couplingGearRatio;
-    }
-
-    /**
-     * Returns whether Phoenix Pro FOC is enabled for the drive motor.
-     *
-     * @return {@code true} if FOC is enabled for drive
-     */
-    public boolean useFOCDrive() {
-      return useFOCDrive;
-    }
-
-    /**
-     * Returns whether Phoenix Pro FOC is enabled for the turn motor.
-     *
-     * @return {@code true} if FOC is enabled for steering
-     */
-    public boolean useFOCTurn() {
-      return useFOCTurn;
-    }
-
-    /**
-     * Returns the configured drive closed-loop control strategy.
-     *
-     * @return drive control mode
-     */
-    public DriveControlMode driveControlMode() {
-      return driveControlMode;
-    }
-
-    /**
-     * Returns whether this module runs {@code VelocityTorqueCurrentFOC} rather than {@code
-     * VelocityVoltage} on the drive motor.
-     *
-     * @return {@code true} when torque-current velocity control is active
-     */
-    public boolean useTorqueCurrentControl() {
-      return useTorqueCurrentControl;
-    }
-
-    /**
-     * Returns the steering deadband in degrees below which idle wheels drop to 0 V to prevent
-     * chatter.
-     *
-     * @return turn deadband, in degrees
-     */
-    public double turnDeadbandDegrees() {
-      return turnDeadbandDegrees;
-    }
-
-    /**
-     * Returns a defensive clone of the resolved drive {@link TalonFXConfiguration}. Use this in
-     * tests or diagnostics to verify derived gains and current limits without mutating the config.
-     *
-     * @return cloned drive motor configuration
-     */
-    public TalonFXConfiguration driveMotorConfig() {
-      return driveMotorConfig.clone();
-    }
-
-    /**
-     * Returns a defensive clone of the resolved turn {@link TalonFXConfiguration}. Use this in
-     * tests or diagnostics to inspect azimuth PID gains and fused CANcoder wiring.
-     *
-     * @return cloned turn motor configuration
-     */
-    public TalonFXConfiguration turnMotorConfig() {
-      return turnMotorConfig.clone();
-    }
-
-    /**
-     * Returns a defensive copy of this corner's {@link CanCoderConfig}. Use this in tests or
-     * diagnostics to verify CANcoder ID and zero offset.
-     *
-     * @return copied CANcoder configuration
-     */
-    public CanCoderConfig encoderConfig() {
-      return new CanCoderConfig(encoderConfig);
-    }
-
-    /** Package-private direct accessor for the resolved drive TalonFX configuration. */
-    TalonFXConfiguration driveMotorConfigInternal() {
-      return driveMotorConfig;
-    }
-
-    /** Package-private direct accessor for the resolved steer TalonFX configuration. */
-    TalonFXConfiguration turnMotorConfigInternal() {
-      return turnMotorConfig;
-    }
-
-    /** Package-private direct accessor for the resolved CANcoder configuration. */
-    CanCoderConfig encoderConfigInternal() {
-      return encoderConfig;
-    }
+  /** Package-private bundle of optional Phoenix 6 escape-hatch customizer callbacks. */
+  record PhoenixCustomizers(
+      Consumer<TalonFXConfiguration> driveMotor,
+      Consumer<TalonFXConfiguration> turnMotor,
+      Consumer<CanCoderConfig> canCoder) {
+    static final PhoenixCustomizers NONE = new PhoenixCustomizers(null, null, null);
   }
 
   /** Resolved configuration for the front-left swerve module. */
@@ -329,6 +193,9 @@ public final class SwerveChassisConfig {
   /** Target inner swerve control loop frequency in Hz (default {@code 100.0 Hz}). */
   public final double controlLoopHz;
 
+  /** Package-private optional Phoenix 6 adapter escape-hatch customizers. */
+  final PhoenixCustomizers phoenixCustomizers;
+
   /** Resolves the chassis profile, CAN bus, four corners, and controllers from {@code b}. */
   private SwerveChassisConfig(Builder b) {
     this.profile = b.profileBuilder.build();
@@ -339,6 +206,8 @@ public final class SwerveChassisConfig {
     }
     this.pigeon = b.pigeon;
     this.pigeonId = b.pigeonId;
+    this.phoenixCustomizers =
+        new PhoenixCustomizers(b.driveMotorCustomizer, b.turnMotorCustomizer, b.canCoderCustomizer);
 
     double derivedKV = this.profile.derivedKVVoltsPerWheelRps();
     double derivedTurnKV = this.profile.derivedTurnKVVoltsPerAzimuthRps();
@@ -350,8 +219,8 @@ public final class SwerveChassisConfig {
     this.backLeft = resolved[2];
     this.backRight = resolved[3];
 
-    this.brakeDragKSAmps = this.frontLeft.driveMotorConfigInternal().Slot1.kS;
-    this.brakeDragKVAmpsPerWheelRps = this.frontLeft.driveMotorConfigInternal().Slot1.kV;
+    this.brakeDragKSAmps = this.frontLeft.driveSlot1KS();
+    this.brakeDragKVAmpsPerWheelRps = this.frontLeft.driveSlot1KV();
     this.estimatorConfig = new SlipAwarePoseEstimator.Config(b.estimatorConfig);
     this.headingController =
         b.headingController != null
@@ -371,19 +240,98 @@ public final class SwerveChassisConfig {
     this.controlLoopHz = b.controlLoopHz;
   }
 
-  /** Resolves all four swerve corner configurations using {@link ModuleConfigResolver}. */
+  /** Resolves all four immutable vendor-free swerve corner configurations. */
   private ResolvedModuleConfig[] resolveCorners(
       Builder b, double derivedKV, double derivedTurnKV, double slot1Kp) {
     return new ResolvedModuleConfig[] {
-      ModuleConfigResolver.resolve(
-          b, this.profile, this.canBus, b.frontLeftWiring, derivedKV, derivedTurnKV, slot1Kp),
-      ModuleConfigResolver.resolve(
-          b, this.profile, this.canBus, b.frontRightWiring, derivedKV, derivedTurnKV, slot1Kp),
-      ModuleConfigResolver.resolve(
-          b, this.profile, this.canBus, b.backLeftWiring, derivedKV, derivedTurnKV, slot1Kp),
-      ModuleConfigResolver.resolve(
-          b, this.profile, this.canBus, b.backRightWiring, derivedKV, derivedTurnKV, slot1Kp)
+      resolveCorner(b, b.frontLeftWiring, derivedKV, derivedTurnKV, slot1Kp),
+      resolveCorner(b, b.frontRightWiring, derivedKV, derivedTurnKV, slot1Kp),
+      resolveCorner(b, b.backLeftWiring, derivedKV, derivedTurnKV, slot1Kp),
+      resolveCorner(b, b.backRightWiring, derivedKV, derivedTurnKV, slot1Kp)
     };
+  }
+
+  /** Private resolved drive-mode and feedforward gains passed into corner assembly. */
+  private record ResolvedGains(
+      DriveControlMode mode,
+      boolean useTorqueCurrent,
+      double slot0KV,
+      double slot1KP,
+      double turnKV) {}
+
+  /** Resolves one swerve corner into an immutable {@link ResolvedModuleConfig}. */
+  private ResolvedModuleConfig resolveCorner(
+      Builder b, ModuleWiring w, double derivedKV, double derivedTurnKV, double slot1Kp) {
+    Objects.requireNonNull(w, "All four swerve modules must be configured via modules(...)");
+    DriveControlMode mode = resolveControlMode(b);
+    boolean useTorqueCurrent =
+        mode == DriveControlMode.VELOCITY_TORQUE_CURRENT_FOC
+            || (mode == DriveControlMode.PREFER_TORQUE_CURRENT_FOC && b.useFOCDrive);
+    double s0kV = Double.isFinite(b.driveSlot0KV) ? b.driveSlot0KV : derivedKV;
+    double s1kP = Double.isFinite(b.driveSlot1KP) ? b.driveSlot1KP : slot1Kp;
+    return assembleModuleConfig(
+        b, w, new ResolvedGains(mode, useTorqueCurrent, s0kV, s1kP, derivedTurnKV));
+  }
+
+  /** Assembles an immutable {@link ResolvedModuleConfig} from resolved corner inputs. */
+  private ResolvedModuleConfig assembleModuleConfig(Builder b, ModuleWiring w, ResolvedGains g) {
+    return new ResolvedModuleConfig(
+        w.name(),
+        this.canBus,
+        w.driveMotorId(),
+        w.turnMotorId(),
+        w.canCoderId(),
+        w.encoderOffsetRotations(),
+        w.driveInverted(),
+        w.turnInverted(),
+        this.profile.wheelRadiusMeters() * 2.0,
+        this.profile.driveGearRatio(),
+        this.profile.turnGearRatio(),
+        b.couplingGearRatio,
+        b.useFOCDrive,
+        b.useFOCTurn,
+        g.mode(),
+        g.useTorqueCurrent(),
+        b.turnDeadbandDegrees,
+        this.profile.statorCurrentLimitAmps(),
+        this.profile.supplyCurrentLimitAmps(),
+        b.supplyCurrentLowerLimitAmps,
+        b.turnSupplyCurrentLimitAmps,
+        b.driveSlot0KP,
+        b.driveSlot0KS,
+        g.slot0KV(),
+        b.driveSlot0KA,
+        g.slot1KP(),
+        b.driveSlot1KS,
+        b.driveSlot1KV,
+        b.turnKP,
+        b.turnKD,
+        b.turnKS,
+        g.turnKV());
+  }
+
+  /** Returns configured drive control mode, defaulting to torque-current FOC preference. */
+  private static DriveControlMode resolveControlMode(Builder b) {
+    return b.driveControlMode != null
+        ? b.driveControlMode
+        : DriveControlMode.PREFER_TORQUE_CURRENT_FOC;
+  }
+
+  /** Package-private factory creating {@link DrivetrainDynamics} from this config and wheels. */
+  DrivetrainDynamics createDynamics(
+      SwerveDriveKinematics kinematics, SwerveModuleVelocity[] initialStates) {
+    Rotation2d[] initAngles = {
+      initialStates[0].angle, initialStates[1].angle, initialStates[2].angle, initialStates[3].angle
+    };
+    return new DrivetrainDynamics(
+        this.profile,
+        kinematics,
+        this.batteryVoltageFloorV,
+        this.minDrivetrainBudgetAmps,
+        this.maxDrivetrainBudgetAmps,
+        this.brakeDragKSAmps,
+        this.brakeDragKVAmpsPerWheelRps,
+        initAngles);
   }
 
   /**
@@ -433,6 +381,13 @@ public final class SwerveChassisConfig {
     double turnKD = 0.40;
     double turnKS = 0.15;
     double turnDeadbandDegrees = 0.5;
+    double driveSlot0KP = 0.5;
+    double driveSlot0KS = 0.2;
+    double driveSlot0KV = Double.NaN;
+    double driveSlot0KA = 0.0;
+    double driveSlot1KP = Double.NaN;
+    double driveSlot1KS = 1.5;
+    double driveSlot1KV = 0.35;
     Consumer<TalonFXConfiguration> driveMotorCustomizer;
     Consumer<TalonFXConfiguration> turnMotorCustomizer;
     Consumer<CanCoderConfig> canCoderCustomizer;
@@ -642,6 +597,40 @@ public final class SwerveChassisConfig {
       this.turnKP = kP;
       this.turnKD = kD;
       this.turnKS = kS;
+      return this;
+    }
+
+    /**
+     * Overrides the drive motor voltage-velocity ({@code Slot0}) feedback and feedforward gains.
+     * Pass {@link Double#NaN} for {@code kV} to keep the CAD-derived velocity feedforward.
+     *
+     * @param kP proportional gain (volts per wheel rps error)
+     * @param kS static friction feedforward (volts)
+     * @param kV velocity feedforward (volts per wheel rps, or {@code NaN} for CAD-derived)
+     * @param kA acceleration feedforward (volts per wheel rps^2)
+     * @return this builder for chaining
+     */
+    public Builder driveSlot0(double kP, double kS, double kV, double kA) {
+      this.driveSlot0KP = kP;
+      this.driveSlot0KS = kS;
+      this.driveSlot0KV = kV;
+      this.driveSlot0KA = kA;
+      return this;
+    }
+
+    /**
+     * Overrides the drive motor torque-current FOC ({@code Slot1}) gains and active braking drag
+     * parameters. Pass {@link Double#NaN} for {@code kP} to keep the CAD-derived gain.
+     *
+     * @param kP proportional gain (amps per wheel rps error, or {@code NaN} for CAD-derived)
+     * @param kS static friction torque-current feedforward (amps)
+     * @param kV viscous torque-current feedforward (amps per wheel rps)
+     * @return this builder for chaining
+     */
+    public Builder driveSlot1(double kP, double kS, double kV) {
+      this.driveSlot1KP = kP;
+      this.driveSlot1KS = kS;
+      this.driveSlot1KV = kV;
       return this;
     }
 

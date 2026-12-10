@@ -5,32 +5,33 @@
 package com.overture.lib.subsystems.mechanisms;
 
 import com.ctre.phoenix6.CANBus;
-import com.ctre.phoenix6.configs.CurrentLimitsConfigs;
-import com.ctre.phoenix6.configs.FeedbackConfigs;
-import com.ctre.phoenix6.configs.MotionMagicConfigs;
-import com.ctre.phoenix6.configs.MotorOutputConfigs;
-import com.ctre.phoenix6.configs.Slot0Configs;
-import com.ctre.phoenix6.configs.SoftwareLimitSwitchConfigs;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
-import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
-import com.ctre.phoenix6.signals.GravityTypeValue;
-import com.ctre.phoenix6.signals.InvertedValue;
-import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.overture.lib.energy.EnergyBudget;
-import com.overture.lib.subsystems.swerve.CoastRequest;
+import com.overture.lib.subsystems.CoastRequest;
+import com.overture.lib.subsystems.NeutralMode;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
- * Immutable (read-only) snapshot of all motor, sensor, PID/feedforward, Motion Magic, soft-limit,
- * current-limit, and energy-budget settings built by {@link MechanismBuilder}.
+ * Immutable (read-only), vendor-free snapshot of all motor, sensor, PID/feedforward, Motion Magic,
+ * soft-limit, current-limit, and energy-budget settings built by {@link MechanismBuilder}.
  *
  * <p>Students do not construct this directly; each mechanism's {@code Config.builder(...).build()}
- * creates one and passes it to the hardware layer so leader and follower motors always share the
- * exact same configuration.
+ * creates one and passes it across {@link MechanismIO}, where {@link PhoenixMechanismIO} translates
+ * these values into Phoenix 6 configurations and applies any optional customizer escape hatch.
  */
 public final class MechanismMotorConfig {
+  /** Library-owned gravity compensation profile translated by {@link PhoenixMechanismIO}. */
+  enum GravityCompensation {
+    /** No gravity compensation term. */
+    NONE,
+    /** Constant vertical gravity compensation for linear elevators. */
+    ELEVATOR_STATIC,
+    /** Cosine-scaled gravity compensation for pivoting arms (0 deg = horizontal). */
+    ARM_COSINE
+  }
+
   /** Default per-motor stator (torque/heat) current limit, in amps. */
   public static final double kDefaultStatorCurrentLimitAmps = 60.0;
 
@@ -52,19 +53,61 @@ public final class MechanismMotorConfig {
   /** Default rate (in Hz) at which motor velocity readings are published over CAN. */
   public static final double kDefaultVelocityUpdateHz = 100.0;
 
+  /** Private immutable bundle of current limits and energy floor. */
+  private record CurrentLimits(
+      double statorAmps,
+      double supplyAmps,
+      double lowerSupplyAmps,
+      double lowerSupplyTimeSec,
+      double minSupplyPerMotorAmps) {
+    /** Builds validated current limits from {@code b}. */
+    static CurrentLimits from(MechanismBuilder<?> b) {
+      double lower =
+          (b.supplyCurrentLowerLimitAmps > 0.0 && b.supplyCurrentLowerTimeSec > 0.0)
+              ? Math.min(b.supplyCurrentLowerLimitAmps, b.supplyCurrentLimitAmps)
+              : 0.0;
+      double lowerTime = lower > 0.0 ? b.supplyCurrentLowerTimeSec : 0.0;
+      double minSupply = Math.min(b.minSupplyCurrentPerMotorAmps, b.supplyCurrentLimitAmps);
+      return new CurrentLimits(
+          b.statorCurrentLimitAmps, b.supplyCurrentLimitAmps, lower, lowerTime, minSupply);
+    }
+  }
+
+  /** Private immutable bundle of Slot 0 PID and feedforward gains. */
+  private record Gains(
+      double kP, double kI, double kD, double kS, double kV, double kG, double kA) {
+    /** Builds gains snapshot from {@code b}. */
+    static Gains from(MechanismBuilder<?> b) {
+      return new Gains(b.kP, b.kI, b.kD, b.kS, b.kV, b.kG, b.kA);
+    }
+  }
+
+  /** Private immutable bundle of Motion Magic profile limits. */
+  private record MotionProfile(double cruiseVelocity, double acceleration, double jerk) {
+    /** Builds profile snapshot from {@code b}. */
+    static MotionProfile from(MechanismBuilder<?> b) {
+      return new MotionProfile(
+          b.motionMagicCruiseVelocity, b.motionMagicAcceleration, b.motionMagicJerk);
+    }
+  }
+
+  /** Private immutable bundle of forward/reverse software limit switch bounds. */
+  private record SoftLimits(
+      boolean forwardEnabled, double forwardUnits, boolean reverseEnabled, double reverseUnits) {}
+
   private final String name;
   private final int leaderCanId;
   private final CANBus canBus;
   private final List<FollowerConfig> followers;
   private final boolean inverted;
-  private final NeutralModeValue neutralMode;
+  private final NeutralMode neutralMode;
   private final boolean enableFOC;
   private final double sensorToMechanismRatio;
-  private final CurrentLimitsConfigs currentLimits;
-  private final double minSupplyCurrentPerMotorAmps;
-  private final Slot0Configs slot0;
-  private final MotionMagicConfigs motionMagic;
-  private final SoftwareLimitSwitchConfigs softLimits;
+  private final GravityCompensation gravityCompensation;
+  private final CurrentLimits currentLimits;
+  private final Gains gains;
+  private final MotionProfile motionProfile;
+  private final SoftLimits softLimits;
   private final AbsoluteEncoderConfig absoluteEncoder;
   private final EnergyBudget energyBudget;
   private final int energyPriority;
@@ -78,7 +121,7 @@ public final class MechanismMotorConfig {
   MechanismMotorConfig(
       MechanismBuilder<?> builder,
       double sensorToMechanismRatio,
-      GravityTypeValue gravityType,
+      GravityCompensation gravityCompensation,
       boolean forwardSoftLimitEnabled,
       double forwardSoftLimitUnits,
       boolean reverseSoftLimitEnabled,
@@ -93,13 +136,13 @@ public final class MechanismMotorConfig {
     this.enableFOC = builder.enableFOC;
     this.sensorToMechanismRatio =
         validatePositive("sensorToMechanismRatio", sensorToMechanismRatio);
-    this.currentLimits = buildCurrentLimits(builder);
-    this.minSupplyCurrentPerMotorAmps =
-        Math.min(builder.minSupplyCurrentPerMotorAmps, builder.supplyCurrentLimitAmps);
-    this.slot0 = buildSlot0(builder, gravityType);
-    this.motionMagic = buildMotionMagic(builder);
+    this.gravityCompensation =
+        gravityCompensation != null ? gravityCompensation : GravityCompensation.NONE;
+    this.currentLimits = CurrentLimits.from(builder);
+    this.gains = Gains.from(builder);
+    this.motionProfile = MotionProfile.from(builder);
     this.softLimits =
-        buildSoftLimits(
+        new SoftLimits(
             forwardSoftLimitEnabled,
             forwardSoftLimitUnits,
             reverseSoftLimitEnabled,
@@ -115,146 +158,158 @@ public final class MechanismMotorConfig {
   }
 
   /**
-   * Builds a fresh Phoenix 6 {@link TalonFXConfiguration} containing every motor, sensor ratio,
-   * current-limit, PID/feedforward, Motion Magic, and soft-limit setting from this config (plus any
-   * customizer callback). Useful for inspecting or unit-testing the exact settings sent to
-   * hardware.
+   * Returns whether positive direction is inverted (clockwise positive).
    *
-   * @return ready-to-apply {@link TalonFXConfiguration}
+   * @return {@code true} if inverted
    */
-  public TalonFXConfiguration toTalonFXConfiguration() {
-    TalonFXConfiguration cfg =
-        new TalonFXConfiguration()
-            .withMotorOutput(buildMotorOutput())
-            .withFeedback(buildFeedback())
-            .withCurrentLimits(copyCurrentLimits(currentLimits))
-            .withSlot0(copySlot0(slot0))
-            .withMotionMagic(copyMotionMagic(motionMagic))
-            .withSoftwareLimitSwitch(copySoftLimits(softLimits));
-    if (talonCustomizer != null) {
-      talonCustomizer.accept(cfg);
-    }
-    return cfg;
+  public boolean inverted() {
+    return inverted;
   }
 
-  /** Builds {@link MotorOutputConfigs} from inversion and neutral-mode settings. */
-  private MotorOutputConfigs buildMotorOutput() {
-    return new MotorOutputConfigs()
-        .withNeutralMode(neutralMode)
-        .withInverted(
-            inverted ? InvertedValue.Clockwise_Positive : InvertedValue.CounterClockwise_Positive);
+  /**
+   * Returns the configured active motor neutral mode ({@link NeutralMode#BRAKE} or {@link
+   * NeutralMode#COAST}).
+   *
+   * @return active neutral mode
+   */
+  public NeutralMode neutralMode() {
+    return neutralMode;
   }
 
-  /** Builds {@link FeedbackConfigs} from ratio and optional fused/remote CANcoder. */
-  private FeedbackConfigs buildFeedback() {
-    FeedbackConfigs fb = new FeedbackConfigs().withSensorToMechanismRatio(sensorToMechanismRatio);
-    if (absoluteEncoder != null) {
-      if (absoluteEncoder.mode() == AbsoluteEncoderConfig.FeedbackMode.FUSED_CANCODER) {
-        fb.withFeedbackSensorSource(FeedbackSensorSourceValue.FusedCANcoder)
-            .withFeedbackRemoteSensorID(absoluteEncoder.canCoder().CanCoderId)
-            .withRotorToSensorRatio(absoluteEncoder.rotorToSensorRatio())
-            .withSensorToMechanismRatio(absoluteEncoder.sensorToMechanismRatio());
-      } else if (absoluteEncoder.mode() == AbsoluteEncoderConfig.FeedbackMode.REMOTE_CANCODER) {
-        fb.withFeedbackSensorSource(FeedbackSensorSourceValue.RemoteCANcoder)
-            .withFeedbackRemoteSensorID(absoluteEncoder.canCoder().CanCoderId)
-            .withSensorToMechanismRatio(absoluteEncoder.sensorToMechanismRatio());
-      }
-    }
-    return fb;
+  /** Package-private gravity compensation profile used by {@link PhoenixMechanismIO}. */
+  GravityCompensation gravityCompensation() {
+    return gravityCompensation;
   }
 
-  /** Builds {@link CurrentLimitsConfigs} from builder stator and supply limits. */
-  private static CurrentLimitsConfigs buildCurrentLimits(MechanismBuilder<?> builder) {
-    CurrentLimitsConfigs limits =
-        new CurrentLimitsConfigs()
-            .withStatorCurrentLimitEnable(builder.statorCurrentLimitAmps > 0.0)
-            .withStatorCurrentLimit(builder.statorCurrentLimitAmps)
-            .withSupplyCurrentLimitEnable(builder.supplyCurrentLimitAmps > 0.0)
-            .withSupplyCurrentLimit(builder.supplyCurrentLimitAmps);
-    if (builder.supplyCurrentLowerLimitAmps > 0.0 && builder.supplyCurrentLowerTimeSec > 0.0) {
-      limits
-          .withSupplyCurrentLowerLimit(
-              Math.min(builder.supplyCurrentLowerLimitAmps, builder.supplyCurrentLimitAmps))
-          .withSupplyCurrentLowerTime(builder.supplyCurrentLowerTimeSec);
-    }
-    return limits;
+  /**
+   * Returns the per-motor stator (torque/heat) current limit, in amps.
+   *
+   * @return stator current limit in amps
+   */
+  public double statorCurrentLimitAmps() {
+    return currentLimits.statorAmps();
   }
 
-  /** Builds {@link Slot0Configs} from builder PID/FF gains and optional gravity type. */
-  private static Slot0Configs buildSlot0(
-      MechanismBuilder<?> builder, GravityTypeValue gravityType) {
-    Slot0Configs cfg =
-        new Slot0Configs()
-            .withKP(builder.kP)
-            .withKI(builder.kI)
-            .withKD(builder.kD)
-            .withKS(builder.kS)
-            .withKV(builder.kV)
-            .withKG(builder.kG)
-            .withKA(builder.kA);
-    if (gravityType != null) {
-      cfg.withGravityType(gravityType);
-    }
-    return cfg;
+  /**
+   * Returns the sustained two-stage lower supply current ceiling, in amps ({@code 0.0} if unused).
+   *
+   * @return lower supply current limit in amps
+   */
+  public double supplyCurrentLowerLimitAmps() {
+    return currentLimits.lowerSupplyAmps();
   }
 
-  /** Builds {@link MotionMagicConfigs} from builder cruise velocity, acceleration, and jerk. */
-  private static MotionMagicConfigs buildMotionMagic(MechanismBuilder<?> builder) {
-    return new MotionMagicConfigs()
-        .withMotionMagicCruiseVelocity(builder.motionMagicCruiseVelocity)
-        .withMotionMagicAcceleration(builder.motionMagicAcceleration)
-        .withMotionMagicJerk(builder.motionMagicJerk);
+  /**
+   * Returns the duration before stepping down to the lower supply current ceiling, in seconds.
+   *
+   * @return lower supply current time in seconds
+   */
+  public double supplyCurrentLowerTimeSec() {
+    return currentLimits.lowerSupplyTimeSec();
   }
 
-  /** Builds {@link SoftwareLimitSwitchConfigs} from soft-limit enable flags and thresholds. */
-  private static SoftwareLimitSwitchConfigs buildSoftLimits(
-      boolean fwdEnable, double fwdUnits, boolean revEnable, double revUnits) {
-    return new SoftwareLimitSwitchConfigs()
-        .withForwardSoftLimitEnable(fwdEnable)
-        .withForwardSoftLimitThreshold(fwdUnits)
-        .withReverseSoftLimitEnable(revEnable)
-        .withReverseSoftLimitThreshold(revUnits);
+  /**
+   * Returns the Slot 0 proportional gain ({@code kP}).
+   *
+   * @return proportional gain
+   */
+  public double kP() {
+    return gains.kP();
   }
 
-  /** Defensively copies {@link CurrentLimitsConfigs}. */
-  private static CurrentLimitsConfigs copyCurrentLimits(CurrentLimitsConfigs src) {
-    return new CurrentLimitsConfigs()
-        .withStatorCurrentLimitEnable(src.StatorCurrentLimitEnable)
-        .withStatorCurrentLimit(src.StatorCurrentLimit)
-        .withSupplyCurrentLimitEnable(src.SupplyCurrentLimitEnable)
-        .withSupplyCurrentLimit(src.SupplyCurrentLimit)
-        .withSupplyCurrentLowerLimit(src.SupplyCurrentLowerLimit)
-        .withSupplyCurrentLowerTime(src.SupplyCurrentLowerTime);
+  /**
+   * Returns the Slot 0 integral gain ({@code kI}).
+   *
+   * @return integral gain
+   */
+  public double kI() {
+    return gains.kI();
   }
 
-  /** Defensively copies {@link Slot0Configs}. */
-  private static Slot0Configs copySlot0(Slot0Configs src) {
-    return new Slot0Configs()
-        .withKP(src.kP)
-        .withKI(src.kI)
-        .withKD(src.kD)
-        .withKS(src.kS)
-        .withKV(src.kV)
-        .withKG(src.kG)
-        .withKA(src.kA)
-        .withGravityType(src.GravityType);
+  /**
+   * Returns the Slot 0 derivative gain ({@code kD}).
+   *
+   * @return derivative gain
+   */
+  public double kD() {
+    return gains.kD();
   }
 
-  /** Defensively copies {@link MotionMagicConfigs}. */
-  private static MotionMagicConfigs copyMotionMagic(MotionMagicConfigs src) {
-    return new MotionMagicConfigs()
-        .withMotionMagicCruiseVelocity(src.MotionMagicCruiseVelocity)
-        .withMotionMagicAcceleration(src.MotionMagicAcceleration)
-        .withMotionMagicJerk(src.MotionMagicJerk);
+  /**
+   * Returns the Slot 0 static friction feedforward gain ({@code kS}).
+   *
+   * @return static friction feedforward in volts
+   */
+  public double kS() {
+    return gains.kS();
   }
 
-  /** Defensively copies {@link SoftwareLimitSwitchConfigs}. */
-  private static SoftwareLimitSwitchConfigs copySoftLimits(SoftwareLimitSwitchConfigs src) {
-    return new SoftwareLimitSwitchConfigs()
-        .withForwardSoftLimitEnable(src.ForwardSoftLimitEnable)
-        .withForwardSoftLimitThreshold(src.ForwardSoftLimitThreshold)
-        .withReverseSoftLimitEnable(src.ReverseSoftLimitEnable)
-        .withReverseSoftLimitThreshold(src.ReverseSoftLimitThreshold);
+  /**
+   * Returns the Slot 0 velocity feedforward gain ({@code kV}).
+   *
+   * @return velocity feedforward
+   */
+  public double kV() {
+    return gains.kV();
+  }
+
+  /**
+   * Returns the Slot 0 gravity feedforward gain ({@code kG}).
+   *
+   * @return gravity feedforward in volts
+   */
+  public double kG() {
+    return gains.kG();
+  }
+
+  /**
+   * Returns the Slot 0 acceleration feedforward gain ({@code kA}).
+   *
+   * @return acceleration feedforward
+   */
+  public double kA() {
+    return gains.kA();
+  }
+
+  /**
+   * Returns whether the forward software limit switch is enabled.
+   *
+   * @return {@code true} when forward soft limit is active
+   */
+  public boolean forwardSoftLimitEnabled() {
+    return softLimits.forwardEnabled();
+  }
+
+  /**
+   * Returns the forward software limit threshold in mechanism units.
+   *
+   * @return forward soft limit threshold
+   */
+  public double forwardSoftLimitUnits() {
+    return softLimits.forwardUnits();
+  }
+
+  /**
+   * Returns whether the reverse software limit switch is enabled.
+   *
+   * @return {@code true} when reverse soft limit is active
+   */
+  public boolean reverseSoftLimitEnabled() {
+    return softLimits.reverseEnabled();
+  }
+
+  /**
+   * Returns the reverse software limit threshold in mechanism units.
+   *
+   * @return reverse soft limit threshold
+   */
+  public double reverseSoftLimitUnits() {
+    return softLimits.reverseUnits();
+  }
+
+  /** Package-private optional Phoenix 6 escape-hatch customizer callback. */
+  Consumer<TalonFXConfiguration> talonCustomizer() {
+    return talonCustomizer;
   }
 
   /**
@@ -329,7 +384,7 @@ public final class MechanismMotorConfig {
    * @return nominal per-motor supply limit in amps
    */
   public double supplyCurrentLimitAmps() {
-    return currentLimits.SupplyCurrentLimit;
+    return currentLimits.supplyAmps();
   }
 
   /**
@@ -339,7 +394,7 @@ public final class MechanismMotorConfig {
    * @return minimum per-motor supply floor in amps
    */
   public double minSupplyCurrentPerMotorAmps() {
-    return minSupplyCurrentPerMotorAmps;
+    return currentLimits.minSupplyPerMotorAmps();
   }
 
   /**
@@ -349,7 +404,7 @@ public final class MechanismMotorConfig {
    * @return Motion Magic cruise velocity
    */
   public double motionMagicCruiseVelocity() {
-    return motionMagic.MotionMagicCruiseVelocity;
+    return motionProfile.cruiseVelocity();
   }
 
   /**
@@ -359,7 +414,7 @@ public final class MechanismMotorConfig {
    * @return Motion Magic acceleration
    */
   public double motionMagicAcceleration() {
-    return motionMagic.MotionMagicAcceleration;
+    return motionProfile.acceleration();
   }
 
   /**
@@ -369,7 +424,7 @@ public final class MechanismMotorConfig {
    * @return Motion Magic jerk in mechanism units per second cubed
    */
   public double motionMagicJerk() {
-    return motionMagic.MotionMagicJerk;
+    return motionProfile.jerk();
   }
 
   /**

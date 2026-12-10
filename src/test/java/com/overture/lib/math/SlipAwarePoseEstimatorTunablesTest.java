@@ -113,9 +113,9 @@ class SlipAwarePoseEstimatorTunablesTest {
     TunableRegistry.update();
 
     SlipAwarePoseEstimator.Config snap = est.getConfigSnapshot();
-    assertEquals(4.5, snap.slip().reactionThresholdMps2(), 1e-12);
-    assertTrue(snap.imuBlend().enabled());
-    assertEquals(2.5, snap.vision().trustScale(), 1e-12);
+    assertEquals(4.5, snap.get(PoseEstimatorParam.DoubleParam.SLIP_REACTION_THRESHOLD_MPS2), 1e-12);
+    assertTrue(snap.get(PoseEstimatorParam.BoolParam.IMU_VELOCITY_BLEND_ENABLED));
+    assertEquals(2.5, snap.get(PoseEstimatorParam.DoubleParam.VISION_TRUST_SCALE), 1e-12);
 
     // Out-of-bounds values clamp cleanly (including unified 15.0 max on Slip/ReactionThreshold and
     // cross-field TiltMaxDeg >= TiltStartDeg + 1.0 invariant)
@@ -127,11 +127,12 @@ class SlipAwarePoseEstimatorTunablesTest {
     TunableRegistry.update();
 
     snap = est.getConfigSnapshot();
-    assertEquals(15.0, snap.slip().reactionThresholdMps2(), 1e-12);
-    assertEquals(0.1, snap.vision().trustScale(), 1e-12);
-    assertEquals(1, snap.gates().recoveryConsecutiveRejects());
-    assertEquals(18.0, snap.tilt().deweightStartDegrees(), 1e-12);
-    assertEquals(19.0, snap.tilt().deweightMaxDegrees(), 1e-12);
+    assertEquals(
+        15.0, snap.get(PoseEstimatorParam.DoubleParam.SLIP_REACTION_THRESHOLD_MPS2), 1e-12);
+    assertEquals(0.1, snap.get(PoseEstimatorParam.DoubleParam.VISION_TRUST_SCALE), 1e-12);
+    assertEquals(1, snap.get(PoseEstimatorParam.IntParam.RECOVERY_CONSECUTIVE_REJECTS));
+    assertEquals(18.0, snap.get(PoseEstimatorParam.DoubleParam.TILT_DEWEIGHT_START_DEG), 1e-12);
+    assertEquals(19.0, snap.get(PoseEstimatorParam.DoubleParam.TILT_DEWEIGHT_MAX_DEG), 1e-12);
 
     // NaN / Infinity are ignored without corrupting the current value
     backend.setDouble(kRoot + "/Vision/TrustScale", Double.NaN);
@@ -139,8 +140,9 @@ class SlipAwarePoseEstimatorTunablesTest {
     TunableRegistry.update();
 
     snap = est.getConfigSnapshot();
-    assertEquals(0.1, snap.vision().trustScale(), 1e-12);
-    assertEquals(15.0, snap.slip().reactionThresholdMps2(), 1e-12);
+    assertEquals(0.1, snap.get(PoseEstimatorParam.DoubleParam.VISION_TRUST_SCALE), 1e-12);
+    assertEquals(
+        15.0, snap.get(PoseEstimatorParam.DoubleParam.SLIP_REACTION_THRESHOLD_MPS2), 1e-12);
 
     // Restore nominal vision trust before testing camera offset learning, freeze, and reset.
     backend.setDouble(kRoot + "/Vision/TrustScale", 1.0);
@@ -199,8 +201,10 @@ class SlipAwarePoseEstimatorTunablesTest {
     Thread reader =
         new Thread(() -> {
           while (running.get()) {
-            PoseEstimatorConfigGroups.TiltSettings t = cfg.tilt();
-            if (t.deweightMaxDegrees() < t.deweightStartDegrees() + 1.0 - 1e-9) {
+            SlipAwarePoseEstimator.Config snap = new SlipAwarePoseEstimator.Config(cfg);
+            double start = snap.get(PoseEstimatorParam.DoubleParam.TILT_DEWEIGHT_START_DEG);
+            double max = snap.get(PoseEstimatorParam.DoubleParam.TILT_DEWEIGHT_MAX_DEG);
+            if (max < start + 1.0 - 1e-9) {
               sawViolation.set(true);
               break;
             }
@@ -219,5 +223,40 @@ class SlipAwarePoseEstimatorTunablesTest {
       reader.join(5000);
     }
     assertFalse(sawViolation.get());
+  }
+
+  @Test
+  void allPoseEstimatorParamDescriptorsHaveValidBoundsDefaultsAndTunablePaths() {
+    SlipAwarePoseEstimator.Config defaults = SlipAwarePoseEstimator.Config.defaults();
+    SlipAwarePoseEstimator est =
+        new SlipAwarePoseEstimator(
+            kKinematics, Rotation2d.ZERO, zeroPositions(), Pose2d.ZERO, defaults);
+    Tunables.publish(kRoot, est);
+    TunableRegistry.update();
+
+    for (PoseEstimatorParam.DoubleParam p : PoseEstimatorParam.DoubleParam.values()) {
+      assertTrue(p.defaultValue() >= p.min() && p.defaultValue() <= p.max(), "Bounds: " + p);
+      assertEquals(p.defaultValue(), defaults.get(p), 1e-12, "Default mismatch: " + p);
+      assertEquals(p.min(), p.clamp(p.min() - 100.0), 1e-12);
+      assertEquals(p.max(), p.clamp(p.max() + 100.0), 1e-12);
+      assertEquals(p.defaultValue(), p.clamp(Double.NaN), 1e-12);
+      if (p.ntKey() != null) {
+        String path = kRoot + (p.isAdvanced() ? "/Advanced/" : "/") + p.ntKey();
+        assertNotNull(backend.getTunable(path), "Missing tunable for " + p);
+      }
+    }
+    for (PoseEstimatorParam.IntParam p : PoseEstimatorParam.IntParam.values()) {
+      assertTrue(p.defaultValue() >= p.min() && p.defaultValue() <= p.max(), "Bounds: " + p);
+      assertEquals(p.defaultValue(), defaults.get(p));
+      if (p.ntKey() != null) {
+        String path = kRoot + (p.isAdvanced() ? "/Advanced/" : "/") + p.ntKey();
+        assertNotNull(backend.getTunable(path), "Missing tunable for " + p);
+      }
+    }
+    for (PoseEstimatorParam.BoolParam p : PoseEstimatorParam.BoolParam.values()) {
+      assertEquals(p.defaultValue(), defaults.get(p));
+      String path = kRoot + (p.isAdvanced() ? "/Advanced/" : "/") + p.ntKey();
+      assertNotNull(backend.getTunable(path), "Missing tunable for " + p);
+    }
   }
 }

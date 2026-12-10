@@ -4,21 +4,21 @@
 
 package com.overture.lib.subsystems.swerve;
 
-import com.overture.lib.energy.EnergyBudget;
 import com.overture.lib.math.ChassisAccels;
 import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.math.VisionMeasurement;
 import com.overture.lib.robots.RobotConstants;
 import com.overture.lib.subsystems.swerve.ChassisIntentBuffer.ControlIntent;
 import com.overture.lib.subsystems.swerve.DrivetrainCommand.WheelTarget;
-import com.overture.lib.subsystems.swerve.dynamics.ChassisProfile;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.StepResult;
+import com.overture.lib.utils.Logging;
 import com.overture.lib.utils.LoopTimer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
@@ -31,6 +31,7 @@ import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
+import org.wpilib.system.Notifier;
 
 /**
  * Deep package-private control-loop module owning the complete 50 Hz / 100 Hz swerve tick state
@@ -44,7 +45,6 @@ final class ChassisControlLoop implements AutoCloseable {
 
   private static final Translation2d kOrigin = new Translation2d();
 
-  private final ChassisProfile profile;
   private final DrivetrainIO io;
   private final DoubleSupplier clockSeconds;
   private final BooleanSupplier enabledSupplier;
@@ -54,9 +54,12 @@ final class ChassisControlLoop implements AutoCloseable {
   private final DrivetrainDynamics dynamics;
   private final ChassisTelemetry telemetry;
   private final LoopTimer loopTimer;
-  private final ChassisAuxLifecycle aux;
+  private final ChassisMatchPolicy matchPolicy;
+  private final YawRateDamper yawRateDamper;
   private final ChassisIntentBuffer intents;
   private final ReentrantLock controlLock = new ReentrantLock();
+  private final AtomicBoolean highRateRunning = new AtomicBoolean(false);
+  private Notifier highRateNotifier;
 
   private final List<OdometrySample> midTickScratch = new ArrayList<>(16);
   private final WheelTarget[] wheelTargetScratch = new WheelTarget[4];
@@ -99,7 +102,6 @@ final class ChassisControlLoop implements AutoCloseable {
       BooleanSupplier enabledSupplier,
       BooleanSupplier teleopSupplier,
       boolean startHighRateLoop) {
-    this.profile = config.profile;
     this.io = io;
     this.clockSeconds = clockSeconds;
     this.enabledSupplier = enabledSupplier;
@@ -107,7 +109,7 @@ final class ChassisControlLoop implements AutoCloseable {
     this.telemetry = new ChassisTelemetry(config.modules(), config.motorTempWarnC);
     this.loopTimer = new LoopTimer("/Swerve/LoopTime");
     this.intents = new ChassisIntentBuffer(config.controlLoopHz);
-    this.kinematics = new SwerveDriveKinematics(profile.moduleLocations());
+    this.kinematics = new SwerveDriveKinematics(config.profile.moduleLocations());
 
     io.readInputs(ioInputs);
     Rotation2d initialGyro = Objects.requireNonNullElse(ioInputs.yaw, Rotation2d.ZERO);
@@ -118,12 +120,12 @@ final class ChassisControlLoop implements AutoCloseable {
             ioInputs.modulePositions,
             new Pose2d(),
             config.estimatorConfig);
-    this.dynamics =
-        ChassisAuxLifecycle.createDynamics(config, profile, kinematics, ioInputs.moduleStates);
-    this.aux = new ChassisAuxLifecycle(config, io, profile, teleopSupplier);
-    this.aux.restorePersistedGrip(dynamics, profile);
+    this.dynamics = config.createDynamics(kinematics, ioInputs.moduleStates);
+    this.yawRateDamper = new YawRateDamper(config.yawRateDampingConfig, teleopSupplier);
+    this.matchPolicy = new ChassisMatchPolicy(config, io, config.profile);
+    this.matchPolicy.restorePersistedGrip(dynamics, config.profile);
     if (startHighRateLoop) {
-      this.aux.startHighRateNotifier(intents.highRateHz(), this::stepHighRateTick);
+      startHighRateNotifier(intents.highRateHz());
     }
   }
 
@@ -136,20 +138,21 @@ final class ChassisControlLoop implements AutoCloseable {
     loopTimer.begin();
     io.readInputs(ioInputs);
     loopTimer.mark("Sensors");
+    double dt;
     controlLock.lock();
     try {
-      double dt = measurePeriod();
+      dt = measurePeriod();
       latestChassisState = updateOdometry(dt);
-      aux.updateCoastState(enabledSupplier.getAsBoolean(), currentSpeeds, dt, io);
     } finally {
       controlLock.unlock();
     }
-    aux.pollStartPoseAlerts();
+    matchPolicy.updateCoastState(enabledSupplier.getAsBoolean(), currentSpeeds, dt, io);
+    matchPolicy.pollStartPoseAlerts();
     loopTimer.mark("Odometry");
     outputsFlushed = false;
   }
 
-  /** Updates disabled odometry trust, clears expired intents, and persists grip on disable edge. */
+  /** Updates disabled odometry trust, clears expired intents, resets damper, and persists grip. */
   private void handleEnableTransition() {
     boolean enabled = enabledSupplier.getAsBoolean();
     if (!enabled) {
@@ -158,8 +161,11 @@ final class ChassisControlLoop implements AutoCloseable {
     controlLock.lock();
     try {
       odometry.setDisabled(!enabled);
+      if (!enabled) {
+        yawRateDamper.reset();
+      }
       if (wasEnabled && !enabled) {
-        aux.persistGripOnDisable(dynamics);
+        matchPolicy.persistGripOnDisable(dynamics);
       }
       wasEnabled = enabled;
     } finally {
@@ -204,19 +210,24 @@ final class ChassisControlLoop implements AutoCloseable {
    * Publishes loop telemetry and captures one replay frame when an {@link InputRecorder} is set.
    */
   private void publishTelemetryAndRecord(ChassisState state, int reportedSteps) {
-    aux.publishTelemetry(
-        telemetry,
-        state,
+    telemetry.publishAll(
+        state.timestampSeconds(),
         latestPose,
         currentSpeeds,
         activeCenterOfRotation,
         dynamics,
         odometry,
         lastOdometrySampleCount,
+        matchPolicy.isAppliedNeutralCoast(),
         ioInputs,
         lastCommandedStates,
-        io,
-        reportedSteps);
+        io);
+    Logging.logDouble(
+        "/Swerve/LoopTime/ControlStepsPerLoop",
+        reportedSteps,
+        "count",
+        Logging.Destination.LOG_ONLY);
+    yawRateDamper.logTelemetry();
     InputRecorder rec = inputRecorder;
     if (rec != null) {
       rec.recordTick(
@@ -257,10 +268,17 @@ final class ChassisControlLoop implements AutoCloseable {
     activeCenterOfRotation = intent.centerOfRotation();
     HighRateChassisController.ControlOutput resolved =
         ChassisIntentBuffer.resolveStepOutput(state, intent);
+    ChassisVelocities damped =
+        yawRateDamper.apply(
+            resolved.speeds(),
+            enabledSupplier.getAsBoolean(),
+            intent,
+            ioInputs.gyroOmegaRadPerSec,
+            state.measuredSpeeds().omega,
+            state.dtSeconds());
     StepResult step =
         dynamics.step(
-            aux.applyYawRateDamping(
-                resolved.speeds(), enabledSupplier.getAsBoolean(), intent, ioInputs, state),
+            damped,
             currentSpeeds,
             activeCenterOfRotation,
             intent.xMode(),
@@ -268,14 +286,29 @@ final class ChassisControlLoop implements AutoCloseable {
             state.dtSeconds(),
             state.timestampSeconds(),
             resolved.forces());
-    ChassisAuxLifecycle.copyWheelTargets(
+    DrivetrainCommand.copyWheelTargets(
         step.moduleCommands(), wheelTargetScratch, lastCommandedStates);
     io.applyOutput(new DrivetrainCommand.ClosedLoop(wheelTargetScratch, intent.xMode()));
   }
 
   /** Returns the built-in teleop gyro yaw-rate damper owned by this control loop. */
   YawRateDamper yawRateDamper() {
-    return aux.yawRateDamper();
+    return yawRateDamper;
+  }
+
+  /** Returns the match-wide policy module (grip persistence, coast, energy, start-pose alerts). */
+  ChassisMatchPolicy matchPolicy() {
+    return matchPolicy;
+  }
+
+  /** Returns the cross-rate intent buffer owned by this control loop. */
+  ChassisIntentBuffer intents() {
+    return intents;
+  }
+
+  /** Returns the vehicle physics module owned by this control loop. */
+  DrivetrainDynamics dynamics() {
+    return dynamics;
   }
 
   /** Measures elapsed time since the previous control step with spike fallback. */
@@ -316,7 +349,7 @@ final class ChassisControlLoop implements AutoCloseable {
         imuAccel,
         dt,
         now);
-    aux.updateEnergyBudget(dynamics, ioInputs.driveSupplyCurrentsA, dt, now);
+    matchPolicy.updateEnergyBudget(dynamics, ioInputs.driveSupplyCurrentsA, dt, now);
     return new ChassisState(latestPose, currentSpeeds, currentAccels, dt, now);
   }
 
@@ -387,11 +420,34 @@ final class ChassisControlLoop implements AutoCloseable {
     return true;
   }
 
+  /**
+   * Starts the HAL {@link Notifier} running {@link #stepHighRateTick()} when {@code rateHz > 50}.
+   */
+  private void startHighRateNotifier(double rateHz) {
+    if (rateHz <= 50.0 + 1e-6 || !highRateRunning.compareAndSet(false, true)) {
+      return;
+    }
+    highRateNotifier =
+        new Notifier(() -> {
+          if (highRateRunning.get()) {
+            stepHighRateTick();
+          }
+        });
+    highRateNotifier.setName("OvertureSwerveControl100Hz");
+    highRateNotifier.startPeriodic(1.0 / rateHz);
+  }
+
   /** Releases the high-rate notifier, hardware sampler, alerts, telemetry, and loop timer. */
   @Override
   public void close() {
     intents.clearLatest();
-    aux.close();
+    highRateRunning.set(false);
+    if (highRateNotifier != null) {
+      highRateNotifier.stop();
+      highRateNotifier.close();
+      highRateNotifier = null;
+    }
+    matchPolicy.close();
     io.close();
     telemetry.close();
     loopTimer.close();
@@ -417,7 +473,7 @@ final class ChassisControlLoop implements AutoCloseable {
       Supplier<Pose2d> expectedStartPose,
       double positionToleranceMeters,
       Rotation2d headingTolerance) {
-    return aux.registerStartPoseAlert(
+    return matchPolicy.registerStartPoseAlert(
         () -> latestPose,
         expectedStartPose,
         enabledSupplier,
@@ -430,7 +486,7 @@ final class ChassisControlLoop implements AutoCloseable {
     controlLock.lock();
     try {
       dynamics.resetEstimatedMu();
-      aux.clearPersistedGrip();
+      matchPolicy.clearPersistedGrip();
     } finally {
       controlLock.unlock();
     }
@@ -491,7 +547,7 @@ final class ChassisControlLoop implements AutoCloseable {
 
   /** Returns defensive copy of latest measured swerve module positions. */
   SwerveModulePosition[] getModulePositionsCopy() {
-    return ChassisAuxLifecycle.copyModulePositions(ioInputs.modulePositions);
+    return DrivetrainCommand.copyModulePositions(ioInputs.modulePositions);
   }
 
   /** Dispatches open-loop drive SysId voltage across {@link DrivetrainIO}. */
@@ -534,29 +590,9 @@ final class ChassisControlLoop implements AutoCloseable {
     return ioInputs.gyroOmegaRadPerSec;
   }
 
-  /** Returns resolved physical chassis profile. */
-  ChassisProfile getProfile() {
-    return profile;
-  }
-
   /** Returns whether collision detection is currently triggered. */
   boolean isColliding() {
     return dynamics.isColliding(clockSeconds.getAsDouble());
-  }
-
-  /** Returns live estimated carpet grip coefficient. */
-  double getEstimatedMu() {
-    return dynamics.getEstimatedMu();
-  }
-
-  /** Returns live estimated battery internal resistance in ohms. */
-  double getEstimatedBatteryResistanceOhm() {
-    return dynamics.getEstimatedBatteryResistanceOhm();
-  }
-
-  /** Returns live drivetrain supply-current budget in amps. */
-  double getCurrentBudgetA() {
-    return dynamics.getCurrentBudgetA();
   }
 
   /** Returns learned mounting offset for {@code cameraId}. */
@@ -574,63 +610,8 @@ final class ChassisControlLoop implements AutoCloseable {
     characterizing = active;
   }
 
-  /** Installs or clears an active high-rate inner-loop controller callback. */
-  void setHighRateController(HighRateChassisController controller) {
-    intents.setHighRateController(controller);
-  }
-
   /** Attaches or detaches an {@link InputRecorder}. */
   void setInputRecorder(InputRecorder recorder) {
     inputRecorder = recorder;
-  }
-
-  /** Sets desired disabled-mode neutral coast request. */
-  void setCoastRequest(CoastRequest request) {
-    aux.setCoastRequest(request);
-  }
-
-  /** Returns active disabled-mode coast request. */
-  CoastRequest getCoastRequest() {
-    return aux.getCoastRequest();
-  }
-
-  /** Returns whether motors are currently commanded to Coast mode. */
-  boolean isCoasting() {
-    return aux.isCoasting();
-  }
-
-  /** Returns the whole-robot {@link EnergyBudget}. */
-  EnergyBudget getEnergyBudget() {
-    return aux.getEnergyBudget();
-  }
-
-  /** Reports non-drivetrain mechanism supply current draw. */
-  void reportCurrentUsage(String subsystemName, double supplyCurrentAmps) {
-    aux.reportCurrentUsage(subsystemName, supplyCurrentAmps);
-  }
-
-  /** Records desired robot-relative speeds for this tick only (clearing external force FF). */
-  void setTargetSpeeds(ChassisVelocities speeds) {
-    intents.setTargetSpeeds(speeds, ChassisForces.ZERO);
-  }
-
-  /** Records desired robot-relative speeds and optional force feedforward for this tick only. */
-  void setTargetSpeeds(ChassisVelocities speeds, ChassisForces forces) {
-    intents.setTargetSpeeds(speeds, forces);
-  }
-
-  /** Requests defensive X-mode wheel lock for this tick only. */
-  void requestXMode() {
-    intents.requestXMode();
-  }
-
-  /** Registers a self-expiring {@link SpeedModifier} for this tick. */
-  void addSpeedModifier(SpeedModifier modifier) {
-    intents.addSpeedModifier(modifier);
-  }
-
-  /** Sets the off-center pivot point for this tick only. */
-  void setCenterOfRotation(Translation2d centerOfRotationMeters) {
-    intents.setCenterOfRotation(centerOfRotationMeters);
   }
 }

@@ -63,18 +63,24 @@ class ArmMechanismTest {
             .feedforward(0.0, 4.8, 0.25)
             .motionMagic(2.0, 8.0)
             .absoluteEncoder(AbsoluteEncoderConfig.fused(cc, 40.0, 1.0))
+            .customizeTalonConfig(t -> t.ClosedLoopRamps.withVoltageClosedLoopRampPeriod(0.04))
             .build();
 
-    TalonFXConfiguration talonCfg = cfg.motorConfig().toTalonFXConfiguration();
+    assertEquals(
+        MechanismMotorConfig.GravityCompensation.ARM_COSINE,
+        cfg.motorConfig().gravityCompensation());
+    TalonFXConfiguration talonCfg = PhoenixMechanismIO.buildTalonFXConfiguration(cfg.motorConfig());
     assertEquals(GravityTypeValue.Arm_Cosine, talonCfg.Slot0.GravityType);
     assertEquals(FeedbackSensorSourceValue.FusedCANcoder, talonCfg.Feedback.FeedbackSensorSource);
     assertEquals(31, talonCfg.Feedback.FeedbackRemoteSensorID);
     assertEquals(40.0, talonCfg.Feedback.RotorToSensorRatio, 1e-6);
     assertEquals(1.0, talonCfg.Feedback.SensorToMechanismRatio, 1e-6);
+    assertEquals(0.04, talonCfg.ClosedLoopRamps.VoltageClosedLoopRampPeriod, 1e-6);
 
     InMemoryMechanismIO io = new InMemoryMechanismIO(1);
     io.positionUnits = 80.0 / 360.0;
     try (ArmMechanism pivot = new ArmMechanism(cfg, io, () -> 1.0, () -> true)) {
+      assertEquals(1, io.updateInputsCalls);
       assertEquals(0.0, pivot.getFractionBetween(80.0, 4.0), 1e-6);
       io.positionUnits = 42.0 / 360.0;
       pivot.periodic();

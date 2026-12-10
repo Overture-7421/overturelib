@@ -199,4 +199,42 @@ class TurretMechanismTest {
                 .dualEncoders(tooSmall)
                 .build());
   }
+
+  @Test
+  void retriesDualEncoderCrtSeedingAutomaticallyOnceSensorsConnectAfterBoot() {
+    CanCoderConfig e1 = new CanCoderConfig();
+    e1.CanCoderId = 31;
+    CanCoderConfig e2 = new CanCoderConfig();
+    e2.CanCoderId = 32;
+    DualEncoderConfig dualCfg =
+        DualEncoderConfig.of(e1, e2, 100.0, 28.0, 26.0).withVerifyContinuously(false);
+    TurretMechanism.Config cfg =
+        TurretMechanism.Config.builder("DelayedCrtTurret", 29, new CANBus("rio"))
+            .gearRatio(50.0)
+            .rangeDegrees(-205.0, 205.0)
+            .dualEncoders(dualCfg)
+            .build();
+
+    InMemoryMechanismIO io = new InMemoryMechanismIO(1);
+    InMemoryDualEncoderIO dualIO = new InMemoryDualEncoderIO();
+    // Simulate CANcoders offline during robot constructor boot tick.
+    dualIO.encoder1Connected = false;
+    dualIO.encoder2Connected = false;
+
+    try (TurretMechanism turret = new TurretMechanism(cfg, io, dualIO, () -> 1.0, () -> true)) {
+      assertEquals(0.0, turret.getAngleDegrees(), 1e-6);
+      assertFalse(turret.isEncoderHealthy());
+
+      // Encoders come online on a later tick at true angle +162.5 deg -> auto-seeds without manual
+      // reseed call even when verifyContinuously is false.
+      dualIO.encoder1Connected = true;
+      dualIO.encoder2Connected = true;
+      dualIO.setTrueTurretAngleDegrees(162.5, 100.0, 28.0, 26.0);
+      turret.periodic();
+
+      assertTrue(turret.isEncoderHealthy());
+      assertEquals(162.5, turret.getAngleDegrees(), 1e-5);
+      assertEquals(162.5, turret.getTargetDegrees(), 1e-5);
+    }
+  }
 }

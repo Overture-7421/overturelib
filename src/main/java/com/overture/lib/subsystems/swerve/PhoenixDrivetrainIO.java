@@ -45,7 +45,12 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
     this.moduleIOs = new PhoenixSwerveModuleIO[4];
     this.modules = new SwerveModule[4];
     for (int i = 0; i < 4; i++) {
-      this.moduleIOs[i] = new PhoenixSwerveModuleIO(resolved[i]);
+      this.moduleIOs[i] =
+          new PhoenixSwerveModuleIO(
+              resolved[i],
+              config.phoenixCustomizers,
+              config.profile.driveMotor(),
+              config.profile.turnMotor());
       this.modules[i] = new SwerveModule(resolved[i], this.moduleIOs[i]);
     }
     boolean singleBus = sharesSingleCanBus(resolved, this.pigeon);
@@ -216,20 +221,18 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
 
   @Override
   public void setNeutralCoast(boolean coast) {
-    Runnable write =
+    HardwareConfigQueue.enqueueNeutralMode(
+        coast,
         () -> {
           for (SwerveModule m : modules) {
+            if (!coast
+                && RobotBase.isSimulation()
+                && !org.wpilib.driverstation.RobotState.isEnabled()) {
+              return;
+            }
             m.setNeutralCoast(coast);
           }
-        };
-    if (RobotBase.isSimulation()) {
-      // Neutral-mode transitions happen while disabled/transitioning; drain any in-flight async
-      // current-limit write first, then apply inline while HALSim vendor readback is quiescent.
-      HardwareConfigQueue.awaitIdle(250);
-      write.run();
-    } else {
-      HardwareConfigQueue.enqueue(write);
-    }
+        });
   }
 
   @Override

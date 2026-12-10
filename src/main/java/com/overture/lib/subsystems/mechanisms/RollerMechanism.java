@@ -5,8 +5,8 @@
 package com.overture.lib.subsystems.mechanisms;
 
 import com.ctre.phoenix6.CANBus;
-import com.ctre.phoenix6.signals.NeutralModeValue;
-import com.overture.lib.subsystems.swerve.CoastRequest;
+import com.overture.lib.subsystems.CoastRequest;
+import com.overture.lib.subsystems.NeutralMode;
 import com.overture.lib.utils.Logging;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
@@ -80,7 +80,7 @@ public class RollerMechanism extends BaseMechanism {
 
       /** Starts a roller builder defaulting to Coast mode (switch to Brake for indexers). */
       private Builder(String name, int leaderCanId, CANBus canBus) {
-        super(name, leaderCanId, canBus, NeutralModeValue.Coast, CoastRequest.ALWAYS_COAST);
+        super(name, leaderCanId, canBus, NeutralMode.COAST, CoastRequest.ALWAYS_COAST);
       }
 
       @Override
@@ -121,7 +121,15 @@ public class RollerMechanism extends BaseMechanism {
        */
       public Config build() {
         MechanismMotorConfig motor =
-            new MechanismMotorConfig(this, gearRatio, null, false, 0.0, false, 0.0, null);
+            new MechanismMotorConfig(
+                this,
+                gearRatio,
+                MechanismMotorConfig.GravityCompensation.NONE,
+                false,
+                0.0,
+                false,
+                0.0,
+                null);
         return new Config(motor, stallDetection);
       }
     }

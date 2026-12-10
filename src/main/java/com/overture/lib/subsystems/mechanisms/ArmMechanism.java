@@ -5,11 +5,10 @@
 package com.overture.lib.subsystems.mechanisms;
 
 import com.ctre.phoenix6.CANBus;
-import com.ctre.phoenix6.signals.GravityTypeValue;
-import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.overture.lib.math.InterpolatingTable;
 import com.overture.lib.math.ShotSolution;
-import com.overture.lib.subsystems.swerve.CoastRequest;
+import com.overture.lib.subsystems.CoastRequest;
+import com.overture.lib.subsystems.NeutralMode;
 import com.overture.lib.utils.Logging;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
@@ -41,7 +40,7 @@ import org.wpilib.math.geometry.Rotation2d;
  *       batched CAN reads, alerts, {@link Logging}, and SysId.
  * </ul>
  */
-public class ArmMechanism extends BaseMechanism {
+public class ArmMechanism extends PositionalMechanism {
   /** Read-only configuration bundle for {@link ArmMechanism}, built via {@link #builder}. */
   public static final class Config {
     private final MechanismMotorConfig motorConfig;
@@ -155,7 +154,7 @@ public class ArmMechanism extends BaseMechanism {
 
       /** Starts an arm builder defaulting to Brake mode so the arm will not sag when idle. */
       private Builder(String name, int leaderCanId, CANBus canBus) {
-        super(name, leaderCanId, canBus, NeutralModeValue.Brake, CoastRequest.ALWAYS_BRAKE);
+        super(name, leaderCanId, canBus, NeutralMode.BRAKE, CoastRequest.ALWAYS_BRAKE);
       }
 
       @Override
@@ -298,7 +297,10 @@ public class ArmMechanism extends BaseMechanism {
        * @return validated arm configuration
        */
       public Config build() {
-        GravityTypeValue gravity = gravityCompensation ? GravityTypeValue.Arm_Cosine : null;
+        MechanismMotorConfig.GravityCompensation gravity =
+            gravityCompensation
+                ? MechanismMotorConfig.GravityCompensation.ARM_COSINE
+                : MechanismMotorConfig.GravityCompensation.NONE;
         MechanismMotorConfig motor =
             new MechanismMotorConfig(
                 this,
@@ -321,9 +323,6 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   private final Config config;
-  private final MechanismHomingHelper homing;
-  private double targetDegrees;
-  private double manualOffsetDegrees = 0.0;
 
   /**
    * Creates an {@code ArmMechanism} wired to real Phoenix 6 motors and optional CANcoder.
@@ -342,22 +341,35 @@ public class ArmMechanism extends BaseMechanism {
   ArmMechanism(
       Config config, MechanismIO io, DoubleSupplier clockSeconds, BooleanSupplier enabledSupplier) {
     super(
-        Objects.requireNonNull(config, "config").motorConfig(), io, clockSeconds, enabledSupplier);
+        Objects.requireNonNull(config, "config").motorConfig(),
+        io,
+        clockSeconds,
+        enabledSupplier,
+        config.homingConfig(),
+        resolveInitialSeedMechanismUnits(
+            config.motorConfig(),
+            config.startingAngleDegrees(),
+            config.minAngleDegrees(),
+            config.maxAngleDegrees(),
+            true,
+            MechanismMath::degreesToRotations));
     this.config = config;
-    this.homing = new MechanismHomingHelper(config.homingConfig());
-    if (Double.isFinite(config.startingAngleDegrees())
-        && config.motorConfig().absoluteEncoder() == null) {
-      double seed =
-          MechanismMath.clamp(
-              config.startingAngleDegrees(), config.minAngleDegrees(), config.maxAngleDegrees());
-      io.setSensorPosition(MechanismMath.degreesToRotations(seed));
-      io.updateInputs(inputs);
-      this.targetDegrees = seed;
-    } else {
-      this.targetDegrees =
-          MechanismMath.clamp(
-              getAngleDegrees(), config.minAngleDegrees(), config.maxAngleDegrees());
-    }
+    initializeTargetFromSensor();
+  }
+
+  @Override
+  protected double toMechanismUnits(double userUnits) {
+    return MechanismMath.degreesToRotations(userUnits);
+  }
+
+  @Override
+  protected double fromMechanismUnits(double mechanismUnits) {
+    return MechanismMath.rotationsToDegrees(mechanismUnits);
+  }
+
+  @Override
+  protected double clampUserUnits(double userUnits) {
+    return MechanismMath.clamp(userUnits, config.minAngleDegrees(), config.maxAngleDegrees());
   }
 
   /**
@@ -378,14 +390,7 @@ public class ArmMechanism extends BaseMechanism {
    * @param arbitraryFeedForwardVolts extra voltage added on top of PID and normal feedforward
    */
   public void setTargetDegrees(double degrees, double arbitraryFeedForwardVolts) {
-    targetDegrees =
-        MechanismMath.clamp(
-            degrees + manualOffsetDegrees, config.minAngleDegrees(), config.maxAngleDegrees());
-    if (!homing.isClosedLoopAllowed()) {
-      return;
-    }
-    io.setMotionMagicPosition(
-        MechanismMath.degreesToRotations(targetDegrees), arbitraryFeedForwardVolts);
+    commandMotionMagicTarget(degrees, arbitraryFeedForwardVolts);
   }
 
   /**
@@ -398,20 +403,7 @@ public class ArmMechanism extends BaseMechanism {
    * @param accelerationScale fraction/multiplier of configured acceleration (e.g. {@code 0.3})
    */
   public void setTargetDegreesSlow(double degrees, double velocityScale, double accelerationScale) {
-    targetDegrees =
-        MechanismMath.clamp(
-            degrees + manualOffsetDegrees, config.minAngleDegrees(), config.maxAngleDegrees());
-    if (!homing.isClosedLoopAllowed()) {
-      return;
-    }
-    double cruise = Math.max(0.01, motorConfig.motionMagicCruiseVelocity() * velocityScale);
-    double accel = Math.max(0.01, motorConfig.motionMagicAcceleration() * accelerationScale);
-    io.setDynamicMotionMagicPosition(
-        MechanismMath.degreesToRotations(targetDegrees),
-        cruise,
-        accel,
-        motorConfig.motionMagicJerk(),
-        0.0);
+    commandDynamicMotionMagicSlow(degrees, velocityScale, accelerationScale, 0.0);
   }
 
   /**
@@ -430,7 +422,7 @@ public class ArmMechanism extends BaseMechanism {
    * @return measured angle in degrees
    */
   public double getAngleDegrees() {
-    return MechanismMath.rotationsToDegrees(inputs.positionMechanismUnits);
+    return getPositionUserUnits();
   }
 
   /**
@@ -448,7 +440,7 @@ public class ArmMechanism extends BaseMechanism {
    * @return measured angular speed in deg/s
    */
   public double getVelocityDegreesPerSec() {
-    return MechanismMath.rpsToDegreesPerSec(inputs.velocityMechanismUnitsPerSec);
+    return getVelocityUserUnitsPerSec();
   }
 
   /**
@@ -457,7 +449,7 @@ public class ArmMechanism extends BaseMechanism {
    * @return active target angle in degrees
    */
   public double getTargetDegrees() {
-    return targetDegrees;
+    return targetUserUnits;
   }
 
   /**
@@ -466,7 +458,7 @@ public class ArmMechanism extends BaseMechanism {
    * @return absolute angular error in degrees
    */
   public double getErrorDegrees() {
-    return Math.abs(targetDegrees - getAngleDegrees());
+    return Math.abs(targetUserUnits - getAngleDegrees());
   }
 
   /**
@@ -500,9 +492,9 @@ public class ArmMechanism extends BaseMechanism {
    * @return {@code true} when settled at target angle
    */
   public boolean isAtTarget() {
-    return homing.isHomed()
+    return isHomed()
         && MechanismMath.isWithinTolerance(
-            getAngleDegrees(), targetDegrees, config.toleranceDegrees());
+            getAngleDegrees(), targetUserUnits, config.toleranceDegrees());
   }
 
   /**
@@ -513,9 +505,8 @@ public class ArmMechanism extends BaseMechanism {
    * @return {@code true} when within tolerance of {@code angleDegrees}
    */
   public boolean isAtAngleDegrees(double angleDegrees) {
-    double clamped =
-        MechanismMath.clamp(angleDegrees, config.minAngleDegrees(), config.maxAngleDegrees());
-    return homing.isHomed()
+    double clamped = clampUserUnits(angleDegrees);
+    return isHomed()
         && MechanismMath.isWithinTolerance(getAngleDegrees(), clamped, config.toleranceDegrees());
   }
 
@@ -537,28 +528,12 @@ public class ArmMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns {@code true} if the mechanism's zero angle is trusted (always {@code true} unless
-   * {@link HomingConfig} requires homing before moving).
-   *
-   * @return {@code true} if homed
-   */
-  public boolean isHomed() {
-    return homing.isHomed();
-  }
-
-  /**
    * Manually tells the arm "you are currently at {@code degrees}" and marks it homed.
    *
    * @param degrees known physical angle right now, in degrees
    */
   public void resetPositionDegrees(double degrees) {
-    double clamped =
-        MechanismMath.clamp(degrees, config.minAngleDegrees(), config.maxAngleDegrees());
-    double rotations = MechanismMath.degreesToRotations(clamped);
-    io.setSensorPosition(rotations);
-    inputs.positionMechanismUnits = rotations;
-    targetDegrees = clamped;
-    homing.markHomed();
+    resetPositionUserUnits(degrees);
   }
 
   /**
@@ -568,14 +543,7 @@ public class ArmMechanism extends BaseMechanism {
    * @param deltaDegrees incremental angle trim in degrees
    */
   public void addOffsetDegrees(double deltaDegrees) {
-    if (Double.isFinite(deltaDegrees)) {
-      manualOffsetDegrees += deltaDegrees;
-    }
-  }
-
-  /** Resets any live operator trim offset back to {@code 0.0} degrees. */
-  public void clearOffset() {
-    manualOffsetDegrees = 0.0;
+    addOffsetUserUnits(deltaDegrees);
   }
 
   /**
@@ -584,7 +552,7 @@ public class ArmMechanism extends BaseMechanism {
    * @return active trim offset in degrees
    */
   public double getOffsetDegrees() {
-    return manualOffsetDegrees;
+    return manualOffsetUserUnits;
   }
 
   /**
@@ -675,34 +643,16 @@ public class ArmMechanism extends BaseMechanism {
       double desired =
           (sol != null && sol.valid())
               ? distanceToDegreesTable.get(sol.virtualDistanceMeters())
-              : targetDegrees - manualOffsetDegrees;
+              : targetUserUnits - manualOffsetUserUnits;
       setTargetDegrees(desired);
     });
-  }
-
-  /**
-   * Returns a command that runs <em>hard-stop homing</em>: gently drives the arm/hood into its
-   * physical zero stop (temporarily ignoring soft limits), waits until contact settles, stops the
-   * motor, resets angle to {@code homedPositionUnits}, and marks it homed.
-   *
-   * @return hard-stop homing command
-   * @throws IllegalStateException if {@link Config.Builder#homing(HomingConfig)} was not called
-   */
-  public Command homeCommand() {
-    return homing.createHomeCommand(
-        this, io::setVoltageIgnoringSoftLimits, this::resetPositionDegrees);
-  }
-
-  @Override
-  protected void onPeriodic(double dtSeconds, double timestampSeconds) {
-    homing.update(getVelocityDegreesPerSec(), getMaxStatorCurrentAmps(), dtSeconds);
   }
 
   @Override
   protected void logMechanismTelemetry() {
     String prefix = logPrefix();
     Logging.logDouble(prefix + "/AngleDeg", getAngleDegrees(), "deg", Logging.Destination.BOTH);
-    Logging.logDouble(prefix + "/TargetDeg", targetDegrees, "deg", Logging.Destination.LOG_ONLY);
+    Logging.logDouble(prefix + "/TargetDeg", targetUserUnits, "deg", Logging.Destination.LOG_ONLY);
     Logging.logDouble(
         prefix + "/VelocityDegPerS",
         getVelocityDegreesPerSec(),

@@ -39,9 +39,10 @@ final class InMemoryMechanismIO implements MechanismIO {
   double lastDynamicCruise = 0.0;
   double lastDynamicAccel = 0.0;
   double lastDynamicJerk = 0.0;
-  double lastSupplyLimitTotalAmps = Double.NaN;
+  double lastSupplyLimitPerMotorAmps = Double.NaN;
   boolean lastNeutralCoast = false;
-  final List<Double> appliedSupplyLimits = new ArrayList<>();
+  int updateInputsCalls = 0;
+  final List<Double> appliedSupplyLimitsPerMotor = new ArrayList<>();
   final List<Boolean> coastTransitions = new ArrayList<>();
   boolean closed = false;
 
@@ -51,6 +52,7 @@ final class InMemoryMechanismIO implements MechanismIO {
 
   @Override
   public void updateInputs(Inputs inputs) {
+    updateInputsCalls++;
     inputs.positionMechanismUnits = positionUnits;
     inputs.velocityMechanismUnitsPerSec = velocityUnitsPerSec;
     inputs.appliedVolts = appliedVolts;
@@ -129,9 +131,9 @@ final class InMemoryMechanismIO implements MechanismIO {
   }
 
   @Override
-  public void setSupplyCurrentLimitAmps(double totalSubsystemAmps) {
-    lastSupplyLimitTotalAmps = totalSubsystemAmps;
-    appliedSupplyLimits.add(totalSubsystemAmps);
+  public void setSupplyCurrentLimitPerMotorAmps(double perMotorAmps) {
+    lastSupplyLimitPerMotorAmps = perMotorAmps;
+    appliedSupplyLimitsPerMotor.add(perMotorAmps);
   }
 
   @Override

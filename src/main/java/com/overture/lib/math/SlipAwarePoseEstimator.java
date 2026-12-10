@@ -4,14 +4,6 @@
 
 package com.overture.lib.math;
 
-import com.overture.lib.math.PoseEstimatorConfigGroups.CameraOffsetSettings;
-import com.overture.lib.math.PoseEstimatorConfigGroups.GateSettings;
-import com.overture.lib.math.PoseEstimatorConfigGroups.ImuBlendSettings;
-import com.overture.lib.math.PoseEstimatorConfigGroups.InitSettings;
-import com.overture.lib.math.PoseEstimatorConfigGroups.OdometrySettings;
-import com.overture.lib.math.PoseEstimatorConfigGroups.SlipSettings;
-import com.overture.lib.math.PoseEstimatorConfigGroups.TiltSettings;
-import com.overture.lib.math.PoseEstimatorConfigGroups.VisionSettings;
 import com.overture.lib.math.PoseEstimatorParam.BoolParam;
 import com.overture.lib.math.PoseEstimatorParam.DoubleParam;
 import com.overture.lib.math.PoseEstimatorParam.IntParam;
@@ -47,7 +39,7 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
    * Learned planar mounting offset for one camera in the robot coordinate frame.
    *
    * <p>Represents the systematic bias observed between this camera's measurements and the fused
-   * robot pose. When {@link CameraOffsetSettings#apply()} is enabled, the estimator subtracts the
+   * robot pose. When {@link BoolParam#APPLY_CAMERA_OFFSETS} is enabled, the estimator subtracts the
    * effect of this offset from incoming measurements for that camera.
    *
    * @param xMeters forward (+X) offset in robot coordinates, in meters
@@ -63,14 +55,88 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
    * Descriptor-backed configuration for {@link SlipAwarePoseEstimator}.
    *
    * <p>All defaults, clamping bounds, cross-field invariants, defensive copying, and dashboard
-   * tunable bindings derive from {@link PoseEstimatorParam}. Construct with {@link #defaults()} or
-   * {@link #builder()}, and inspect snapshots through grouped accessors ({@link #odometry()},
-   * {@link #tilt()}, {@link #slip()}, {@link #imuBlend()}, {@link #vision()}, {@link #gates()},
-   * {@link #cameraOffsets()}, {@link #init()}).
+   * tunable bindings derive directly from {@link PoseEstimatorParam}. Construct with {@link
+   * #defaults()} or {@link #builder()}, and inspect values via {@link #get(DoubleParam)}, {@link
+   * #get(IntParam)}, and {@link #get(BoolParam)}.
    */
   public static final class Config {
     /** Immutable backing snapshot swapped atomically on live tunable edits. */
     private record Values(double[] doubles, int[] ints, boolean[] bools) {}
+
+    /**
+     * Fluent descriptor-keyed builder for {@link Config}. Obtain an instance via {@link
+     * Config#builder()} or {@link Config#toBuilder()}.
+     */
+    public static final class Builder {
+      private final double[] doubles;
+      private final int[] ints;
+      private final boolean[] bools;
+
+      /** Creates a builder seeded with simulation-tuned defaults. */
+      Builder() {
+        this.doubles = PoseEstimatorParam.defaultDoubles();
+        this.ints = PoseEstimatorParam.defaultInts();
+        this.bools = PoseEstimatorParam.defaultBools();
+      }
+
+      /** Creates a builder seeded with copied values from an existing {@link Config}. */
+      Builder(double[] doubles, int[] ints, boolean[] bools) {
+        this.doubles = Arrays.copyOf(doubles, doubles.length);
+        this.ints = Arrays.copyOf(ints, ints.length);
+        this.bools = Arrays.copyOf(bools, bools.length);
+      }
+
+      /**
+       * Sets one numeric parameter descriptor (clamped to its safe range at {@link #build()}).
+       *
+       * @param param double parameter key
+       * @param value desired value
+       * @return this builder
+       */
+      public Builder set(DoubleParam param, double value) {
+        Objects.requireNonNull(param, "param");
+        doubles[param.ordinal()] = value;
+        return this;
+      }
+
+      /**
+       * Sets one integer parameter descriptor (clamped to its safe range at {@link #build()}).
+       *
+       * @param param integer parameter key
+       * @param value desired value
+       * @return this builder
+       */
+      public Builder set(IntParam param, int value) {
+        Objects.requireNonNull(param, "param");
+        ints[param.ordinal()] = value;
+        return this;
+      }
+
+      /**
+       * Sets one boolean parameter descriptor.
+       *
+       * @param param boolean parameter key
+       * @param value desired value
+       * @return this builder
+       */
+      public Builder set(BoolParam param, boolean value) {
+        Objects.requireNonNull(param, "param");
+        bools[param.ordinal()] = value;
+        return this;
+      }
+
+      /**
+       * Validates all bounds and cross-field invariants and returns an immutable {@link Config}.
+       *
+       * @return validated estimator configuration
+       */
+      public Config build() {
+        return new Config(
+            Arrays.copyOf(doubles, doubles.length),
+            Arrays.copyOf(ints, ints.length),
+            Arrays.copyOf(bools, bools.length));
+      }
+    }
 
     private volatile Values values;
 
@@ -113,12 +179,12 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
     }
 
     /**
-     * Starts a fluent grouped builder initialized to simulation-tuned defaults.
+     * Starts a fluent descriptor-keyed builder initialized to simulation-tuned defaults.
      *
      * @return new configuration builder
      */
-    public static PoseEstimatorConfigBuilder builder() {
-      return new PoseEstimatorConfigBuilder();
+    public static Builder builder() {
+      return new Builder();
     }
 
     /**
@@ -126,90 +192,19 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
      *
      * @return builder initialized from this configuration
      */
-    public PoseEstimatorConfigBuilder toBuilder() {
+    public Builder toBuilder() {
       Values v = values;
-      return new PoseEstimatorConfigBuilder(v.doubles, v.ints, v.bools);
+      return new Builder(v.doubles, v.ints, v.bools);
     }
 
     /**
-     * Returns construction and reset prior settings.
+     * Returns the current validated value for {@code param}.
      *
-     * @return immutable init settings view
+     * @param param double parameter descriptor
+     * @return current value
      */
-    public InitSettings init() {
-      Values v = values;
-      return PoseEstimatorConfigGroups.initOf(v.doubles, v.ints);
-    }
-
-    /**
-     * Returns wheel and gyro odometry process-noise settings.
-     *
-     * @return immutable odometry settings view
-     */
-    public OdometrySettings odometry() {
-      return PoseEstimatorConfigGroups.odometryOf(values.doubles);
-    }
-
-    /**
-     * Returns tilt de-weighting and disabled noise-inflation settings.
-     *
-     * @return immutable tilt settings view
-     */
-    public TiltSettings tilt() {
-      return PoseEstimatorConfigGroups.tiltOf(values.doubles);
-    }
-
-    /**
-     * Returns wheel-slip detection thresholds and process-noise inflation gains.
-     *
-     * @return immutable slip settings view
-     */
-    public SlipSettings slip() {
-      return PoseEstimatorConfigGroups.slipOf(values.doubles);
-    }
-
-    /**
-     * Returns optional IMU velocity blending settings.
-     *
-     * @return immutable IMU blend settings view
-     */
-    public ImuBlendSettings imuBlend() {
-      Values v = values;
-      return PoseEstimatorConfigGroups.imuBlendOf(v.doubles, v.bools);
-    }
-
-    /**
-     * Returns AprilTag vision measurement noise and range settings.
-     *
-     * @return immutable vision settings view
-     */
-    public VisionSettings vision() {
-      return PoseEstimatorConfigGroups.visionOf(values.doubles);
-    }
-
-    /**
-     * Returns Mahalanobis and Euclidean outlier-gate and crash-recovery settings.
-     *
-     * @return immutable gate settings view
-     */
-    public GateSettings gates() {
-      Values v = values;
-      return PoseEstimatorConfigGroups.gatesOf(v.doubles, v.ints);
-    }
-
-    /**
-     * Returns online per-camera mounting offset learning and clamping settings.
-     *
-     * @return immutable camera-offset settings view
-     */
-    public CameraOffsetSettings cameraOffsets() {
-      Values v = values;
-      return PoseEstimatorConfigGroups.cameraOffsetsOf(v.doubles, v.bools);
-    }
-
-    /** Package-private fast indexed read for one double parameter. */
-    double get(DoubleParam param) {
-      return values.doubles[param.ordinal()];
+    public double get(DoubleParam param) {
+      return values.doubles[Objects.requireNonNull(param, "param").ordinal()];
     }
 
     /** Package-private atomic snapshot of the current backing arrays for paired-field reads. */
@@ -217,14 +212,24 @@ public class SlipAwarePoseEstimator implements ComplexTunable {
       return values;
     }
 
-    /** Package-private fast indexed read for one integer parameter. */
-    int get(IntParam param) {
-      return values.ints[param.ordinal()];
+    /**
+     * Returns the current validated value for {@code param}.
+     *
+     * @param param integer parameter descriptor
+     * @return current value
+     */
+    public int get(IntParam param) {
+      return values.ints[Objects.requireNonNull(param, "param").ordinal()];
     }
 
-    /** Package-private fast indexed read for one boolean parameter. */
-    boolean get(BoolParam param) {
-      return values.bools[param.ordinal()];
+    /**
+     * Returns the current value for {@code param}.
+     *
+     * @param param boolean parameter descriptor
+     * @return current value
+     */
+    public boolean get(BoolParam param) {
+      return values.bools[Objects.requireNonNull(param, "param").ordinal()];
     }
 
     /**

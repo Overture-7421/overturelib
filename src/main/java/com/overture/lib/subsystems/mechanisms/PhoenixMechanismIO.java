@@ -6,7 +6,12 @@ package com.overture.lib.subsystems.mechanisms;
 
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.configs.CurrentLimitsConfigs;
+import com.ctre.phoenix6.configs.FeedbackConfigs;
+import com.ctre.phoenix6.configs.MotionMagicConfigs;
 import com.ctre.phoenix6.configs.MotorOutputConfigs;
+import com.ctre.phoenix6.configs.Slot0Configs;
+import com.ctre.phoenix6.configs.SoftwareLimitSwitchConfigs;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.controls.DynamicMotionMagicVoltage;
 import com.ctre.phoenix6.controls.MotionMagicVelocityVoltage;
@@ -14,14 +19,20 @@ import com.ctre.phoenix6.controls.MotionMagicVoltage;
 import com.ctre.phoenix6.controls.PositionVoltage;
 import com.ctre.phoenix6.controls.VelocityVoltage;
 import com.ctre.phoenix6.controls.VoltageOut;
+import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
+import com.ctre.phoenix6.signals.GravityTypeValue;
+import com.ctre.phoenix6.signals.InvertedValue;
 import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.overture.lib.energy.MechanismCurrentLimiter;
 import com.overture.lib.motorcontrollers.OverTalonFX;
 import com.overture.lib.sensors.OverCANCoder;
+import com.overture.lib.subsystems.NeutralMode;
 import com.overture.lib.utils.HardwareConfigQueue;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import org.wpilib.driverstation.RobotState;
+import org.wpilib.framework.RobotBase;
 import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
 import org.wpilib.units.measure.Current;
@@ -47,7 +58,8 @@ final class PhoenixMechanismIO implements MechanismIO {
   private final OverTalonFX[] allMotors;
   private final OverCANCoder absoluteEncoder;
   private final double absoluteEncoderRatio;
-  private final MechanismCurrentLimiter currentLimiter;
+  private boolean startupAbsoluteSeedPending;
+  private final CurrentLimitsConfigs baseCurrentLimits;
   private final MotorOutputConfigs baseMotorOutput;
 
   private final StatusSignal<Angle> positionSignal;
@@ -76,8 +88,11 @@ final class PhoenixMechanismIO implements MechanismIO {
   @SuppressWarnings("unchecked")
   PhoenixMechanismIO(MechanismMotorConfig config) {
     Objects.requireNonNull(config, "config");
-    TalonFXConfiguration talonConfig = config.toTalonFXConfiguration();
+    TalonFXConfiguration talonConfig = buildTalonFXConfiguration(config);
     this.baseMotorOutput = copyMotorOutput(talonConfig.MotorOutput);
+    this.baseCurrentLimits =
+        MechanismCurrentLimiter.buildUpdatedLimits(
+            talonConfig.CurrentLimits, talonConfig.CurrentLimits.SupplyCurrentLimit);
 
     AbsoluteEncoderConfig absCfg = config.absoluteEncoder();
     this.absoluteEncoder =
@@ -86,9 +101,6 @@ final class PhoenixMechanismIO implements MechanismIO {
 
     this.allMotors = createMotors(config, talonConfig);
     this.leader = allMotors[0];
-    this.currentLimiter =
-        new MechanismCurrentLimiter(
-            talonConfig.CurrentLimits, 0.0, config.supplyCurrentLimitAmps(), allMotors);
 
     boolean foc = config.enableFOC();
     this.voltageReq = new VoltageOut(0.0).withEnableFOC(foc);
@@ -107,9 +119,12 @@ final class PhoenixMechanismIO implements MechanismIO {
     this.absEncoderSignal =
         absoluteEncoder != null ? absoluteEncoder.getAbsolutePosition(false) : null;
     this.batchedSignals = collectAndConfigureSignals(config);
-
-    seedStartupAbsoluteEncoderIfNeeded(absCfg);
+    this.startupAbsoluteSeedPending =
+        absCfg != null
+            && absCfg.mode() == AbsoluteEncoderConfig.FeedbackMode.SEED_ON_STARTUP
+            && absEncoderSignal != null;
     BaseStatusSignal.refreshAll(batchedSignals);
+    seedStartupAbsoluteEncoderIfReady();
   }
 
   /**
@@ -163,25 +178,31 @@ final class PhoenixMechanismIO implements MechanismIO {
   }
 
   /**
-   * Reads the absolute CANcoder once at robot startup and copies that true angle into the leader's
-   * internal rotor sensor when {@code SEED_ON_STARTUP} mode is active.
+   * Copies the single absolute CANcoder's angle into the leader's internal rotor sensor once the
+   * CANcoder is connected and reports a valid reading (retrying automatically on early ticks if the
+   * CANcoder had not published yet during constructor execution).
    */
-  private void seedStartupAbsoluteEncoderIfNeeded(AbsoluteEncoderConfig absCfg) {
-    if (absCfg == null
-        || absCfg.mode() != AbsoluteEncoderConfig.FeedbackMode.SEED_ON_STARTUP
-        || absEncoderSignal == null) {
+  private void seedStartupAbsoluteEncoderIfReady() {
+    if (!startupAbsoluteSeedPending || absoluteEncoder == null || absEncoderSignal == null) {
       return;
     }
-    absEncoderSignal.refresh();
+    if (!absoluteEncoder.isConnected() || !absEncoderSignal.getStatus().isOK()) {
+      return;
+    }
     double absRot = absEncoderSignal.getValueAsDouble();
     if (Double.isFinite(absRot)) {
       leader.setPosition(absRot / absoluteEncoderRatio);
+      startupAbsoluteSeedPending = false;
     }
   }
 
   @Override
   public void updateInputs(Inputs inputs) {
     BaseStatusSignal.refreshAll(batchedSignals);
+    if (startupAbsoluteSeedPending) {
+      seedStartupAbsoluteEncoderIfReady();
+      positionSignal.refresh();
+    }
     inputs.positionMechanismUnits = positionSignal.getValueAsDouble();
     inputs.velocityMechanismUnitsPerSec = velocitySignal.getValueAsDouble();
     inputs.appliedVolts = voltageSignal.getValueAsDouble();
@@ -293,20 +314,146 @@ final class PhoenixMechanismIO implements MechanismIO {
   }
 
   @Override
-  public void setSupplyCurrentLimitAmps(double totalSubsystemAmps) {
-    currentLimiter.applyTotalLimitAmps(totalSubsystemAmps);
+  public void setSupplyCurrentLimitPerMotorAmps(double perMotorAmps) {
+    if (!Double.isFinite(perMotorAmps) || perMotorAmps <= 0.0) {
+      return;
+    }
+    CurrentLimitsConfigs next =
+        MechanismCurrentLimiter.buildUpdatedLimits(baseCurrentLimits, perMotorAmps);
+    HardwareConfigQueue.enqueueWhenSimEnabled(() -> {
+      for (OverTalonFX motor : allMotors) {
+        if (RobotBase.isSimulation() && !RobotState.isEnabled()) {
+          return;
+        }
+        motor.getConfigurator().apply(next, kConfigApplyTimeoutSec);
+      }
+    });
+  }
+
+  /**
+   * Translates an immutable vendor-free {@link MechanismMotorConfig} into a Phoenix 6 {@link
+   * TalonFXConfiguration} and applies any optional customizer escape hatch.
+   *
+   * @param config resolved mechanism motor configuration
+   * @return ready-to-apply Phoenix 6 configuration
+   */
+  static TalonFXConfiguration buildTalonFXConfiguration(MechanismMotorConfig config) {
+    Objects.requireNonNull(config, "config");
+    TalonFXConfiguration cfg =
+        new TalonFXConfiguration()
+            .withMotorOutput(buildMotorOutput(config))
+            .withFeedback(buildFeedback(config))
+            .withCurrentLimits(buildCurrentLimits(config))
+            .withSlot0(buildSlot0(config))
+            .withMotionMagic(buildMotionMagic(config))
+            .withSoftwareLimitSwitch(buildSoftLimits(config));
+    if (config.talonCustomizer() != null) {
+      config.talonCustomizer().accept(cfg);
+    }
+    return cfg;
+  }
+
+  /** Translates inversion and library {@link NeutralMode} to CTRE {@link MotorOutputConfigs}. */
+  private static MotorOutputConfigs buildMotorOutput(MechanismMotorConfig config) {
+    NeutralModeValue mode =
+        config.neutralMode() == NeutralMode.COAST ? NeutralModeValue.Coast : NeutralModeValue.Brake;
+    InvertedValue inv =
+        config.inverted()
+            ? InvertedValue.Clockwise_Positive
+            : InvertedValue.CounterClockwise_Positive;
+    return new MotorOutputConfigs().withNeutralMode(mode).withInverted(inv);
+  }
+
+  /** Translates gear ratios and optional fused/remote CANcoder to CTRE {@link FeedbackConfigs}. */
+  private static FeedbackConfigs buildFeedback(MechanismMotorConfig config) {
+    FeedbackConfigs fb =
+        new FeedbackConfigs().withSensorToMechanismRatio(config.sensorToMechanismRatio());
+    AbsoluteEncoderConfig abs = config.absoluteEncoder();
+    if (abs != null) {
+      if (abs.mode() == AbsoluteEncoderConfig.FeedbackMode.FUSED_CANCODER) {
+        fb.withFeedbackSensorSource(FeedbackSensorSourceValue.FusedCANcoder)
+            .withFeedbackRemoteSensorID(abs.canCoder().CanCoderId)
+            .withRotorToSensorRatio(abs.rotorToSensorRatio())
+            .withSensorToMechanismRatio(abs.sensorToMechanismRatio());
+      } else if (abs.mode() == AbsoluteEncoderConfig.FeedbackMode.REMOTE_CANCODER) {
+        fb.withFeedbackSensorSource(FeedbackSensorSourceValue.RemoteCANcoder)
+            .withFeedbackRemoteSensorID(abs.canCoder().CanCoderId)
+            .withSensorToMechanismRatio(abs.sensorToMechanismRatio());
+      }
+    }
+    return fb;
+  }
+
+  /** Translates stator and supply limits to CTRE {@link CurrentLimitsConfigs}. */
+  private static CurrentLimitsConfigs buildCurrentLimits(MechanismMotorConfig config) {
+    CurrentLimitsConfigs limits =
+        new CurrentLimitsConfigs()
+            .withStatorCurrentLimitEnable(config.statorCurrentLimitAmps() > 0.0)
+            .withStatorCurrentLimit(config.statorCurrentLimitAmps())
+            .withSupplyCurrentLimitEnable(config.supplyCurrentLimitAmps() > 0.0)
+            .withSupplyCurrentLimit(config.supplyCurrentLimitAmps());
+    if (config.supplyCurrentLowerLimitAmps() > 0.0 && config.supplyCurrentLowerTimeSec() > 0.0) {
+      limits
+          .withSupplyCurrentLowerLimit(config.supplyCurrentLowerLimitAmps())
+          .withSupplyCurrentLowerTime(config.supplyCurrentLowerTimeSec());
+    }
+    return limits;
+  }
+
+  /** Translates Slot 0 PID/FF gains and gravity profile to CTRE {@link Slot0Configs}. */
+  private static Slot0Configs buildSlot0(MechanismMotorConfig config) {
+    Slot0Configs slot =
+        new Slot0Configs()
+            .withKP(config.kP())
+            .withKI(config.kI())
+            .withKD(config.kD())
+            .withKS(config.kS())
+            .withKV(config.kV())
+            .withKG(config.kG())
+            .withKA(config.kA());
+    switch (config.gravityCompensation()) {
+      case ELEVATOR_STATIC -> slot.withGravityType(GravityTypeValue.Elevator_Static);
+      case ARM_COSINE -> slot.withGravityType(GravityTypeValue.Arm_Cosine);
+      case NONE -> {}
+    }
+    return slot;
+  }
+
+  /** Translates cruise, acceleration, and jerk settings to CTRE {@link MotionMagicConfigs}. */
+  private static MotionMagicConfigs buildMotionMagic(MechanismMotorConfig config) {
+    return new MotionMagicConfigs()
+        .withMotionMagicCruiseVelocity(config.motionMagicCruiseVelocity())
+        .withMotionMagicAcceleration(config.motionMagicAcceleration())
+        .withMotionMagicJerk(config.motionMagicJerk());
+  }
+
+  /** Translates software limits to CTRE {@link SoftwareLimitSwitchConfigs}. */
+  private static SoftwareLimitSwitchConfigs buildSoftLimits(MechanismMotorConfig config) {
+    return new SoftwareLimitSwitchConfigs()
+        .withForwardSoftLimitEnable(config.forwardSoftLimitEnabled())
+        .withForwardSoftLimitThreshold(config.forwardSoftLimitUnits())
+        .withReverseSoftLimitEnable(config.reverseSoftLimitEnabled())
+        .withReverseSoftLimitThreshold(config.reverseSoftLimitUnits());
   }
 
   @Override
   public void setNeutralCoast(boolean coast) {
+    if (baseMotorOutput.NeutralMode == NeutralModeValue.Coast) {
+      return;
+    }
     MotorOutputConfigs next =
         copyMotorOutput(baseMotorOutput)
             .withNeutralMode(coast ? NeutralModeValue.Coast : baseMotorOutput.NeutralMode);
-    HardwareConfigQueue.enqueueWhenSimEnabled(() -> {
-      for (OverTalonFX motor : allMotors) {
-        motor.getConfigurator().apply(next, kConfigApplyTimeoutSec);
-      }
-    });
+    HardwareConfigQueue.enqueueNeutralMode(
+        coast,
+        () -> {
+          for (OverTalonFX motor : allMotors) {
+            if (!coast && RobotBase.isSimulation() && !RobotState.isEnabled()) {
+              return;
+            }
+            motor.getConfigurator().apply(next, kConfigApplyTimeoutSec);
+          }
+        });
   }
 
   @Override

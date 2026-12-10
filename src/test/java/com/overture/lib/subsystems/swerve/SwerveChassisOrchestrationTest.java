@@ -90,13 +90,11 @@ class SwerveChassisOrchestrationTest {
   void overtureLoopFlushesCommandedIntentOnSameTickAndPublishesFullTelemetry() {
     SwerveChassisConfig cfg = buildConfig();
     assertEquals(7.03, cfg.frontLeft.driveGearRatio(), 1e-9);
-    assertEquals(120.0, cfg.frontRight.driveMotorConfig().CurrentLimits.StatorCurrentLimit, 1e-9);
+    assertEquals(120.0, cfg.frontRight.driveStatorCurrentLimitAmps(), 1e-9);
     assertTrue(
-        cfg.frontLeft.driveMotorConfig().Slot1.kP >= 12.0
-            && cfg.frontLeft.driveMotorConfig().Slot1.kP <= 18.0,
-        "Expected backlash-stable Slot1.kP in [12, 18] A/wheel_rps, got "
-            + cfg.frontLeft.driveMotorConfig().Slot1.kP);
-    assertEquals(1.0, cfg.frontLeft.driveMotorConfig().TorqueCurrent.TorqueNeutralDeadband, 1e-9);
+        cfg.frontLeft.driveSlot1KP() >= 12.0 && cfg.frontLeft.driveSlot1KP() <= 18.0,
+        "Expected backlash-stable driveSlot1KP in [12, 18] A/wheel_rps, got "
+            + cfg.frontLeft.driveSlot1KP());
 
     InMemoryDrivetrainIO io = InMemoryDrivetrainIO.withFeedforwardCurrentEcho();
     double[] clock = {1.0};

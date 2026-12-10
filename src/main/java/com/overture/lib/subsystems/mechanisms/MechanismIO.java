@@ -145,12 +145,12 @@ interface MechanismIO extends AutoCloseable {
   void setSensorPosition(double mechanismUnits);
 
   /**
-   * Queues a non-blocking update to the total battery (supply) current limit split evenly across
-   * all motors in this mechanism.
+   * Queues a non-blocking update to the per-motor battery (supply) current limit applied to every
+   * motor in this mechanism.
    *
-   * @param totalSubsystemAmps total supply current budget for the whole mechanism, in amps
+   * @param perMotorAmps per-motor supply current limit, in amps
    */
-  void setSupplyCurrentLimitAmps(double totalSubsystemAmps);
+  void setSupplyCurrentLimitPerMotorAmps(double perMotorAmps);
 
   /**
    * Queues a non-blocking switch between Coast mode ({@code true}, free-spinning while disabled)

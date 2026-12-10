@@ -11,6 +11,7 @@ import com.overture.lib.math.ShotSolver;
 import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.math.VisionMeasurement;
 import com.overture.lib.robots.OvertureLoop;
+import com.overture.lib.subsystems.CoastRequest;
 import com.overture.lib.subsystems.swerve.dynamics.ChassisProfile;
 import java.util.Objects;
 import java.util.Optional;
@@ -51,6 +52,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
 
   private final ChassisControlLoop controlLoop;
   private final OvertureLoop overtureLoop;
+  private final ChassisProfile profile;
   private final HeadingController headingController;
   private final SwerveDodge.Config dodgeConfig;
   private final Runnable flushHook = this::flushOutputs;
@@ -135,6 +137,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
       OvertureLoop overtureLoop,
       boolean startHighRateLoop) {
     Objects.requireNonNull(config, "config");
+    this.profile = config.profile;
     this.headingController = config.headingController;
     this.dodgeConfig = config.dodgeConfig;
     this.overtureLoop = Objects.requireNonNull(overtureLoop, "overtureLoop");
@@ -309,7 +312,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return maximum module linear speed in meters per second
    */
   public double getMaxModuleSpeed() {
-    return controlLoop.getProfile().maxModuleSpeedMetersPerSec();
+    return profile.maxModuleSpeedMetersPerSec();
   }
 
   /**
@@ -320,7 +323,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return physical drivetrain profile
    */
   public ChassisProfile getProfile() {
-    return controlLoop.getProfile();
+    return profile;
   }
 
   /**
@@ -341,7 +344,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return estimated carpet friction coefficient {@code mu}
    */
   public double getEstimatedGripMu() {
-    return controlLoop.getEstimatedMu();
+    return controlLoop.dynamics().getEstimatedMu();
   }
 
   /**
@@ -361,7 +364,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return estimated battery internal resistance, in ohms
    */
   public double getEstimatedBatteryResistanceOhm() {
-    return controlLoop.getEstimatedBatteryResistanceOhm();
+    return controlLoop.dynamics().getEstimatedBatteryResistanceOhm();
   }
 
   /**
@@ -372,7 +375,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return current allowed total drivetrain supply current, in amps
    */
   public double getCurrentDrivetrainBudgetAmps() {
-    return controlLoop.getCurrentBudgetA();
+    return controlLoop.dynamics().getCurrentBudgetA();
   }
 
   /**
@@ -470,7 +473,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @param speeds desired robot-relative velocities (m/s, rad/s)
    */
   public void setTargetSpeeds(ChassisVelocities speeds) {
-    controlLoop.setTargetSpeeds(speeds);
+    controlLoop.intents().setTargetSpeeds(speeds, ChassisForces.ZERO);
   }
 
   /**
@@ -483,7 +486,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @param forces robot-relative chassis or per-wheel force feedforward (Newtons / N*m)
    */
   public void setTargetSpeeds(ChassisVelocities speeds, ChassisForces forces) {
-    controlLoop.setTargetSpeeds(speeds, forces);
+    controlLoop.intents().setTargetSpeeds(speeds, forces);
   }
 
   /**
@@ -492,7 +495,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * against being pushed, or use {@link #holdXMode()} directly.
    */
   public void requestXMode() {
-    controlLoop.requestXMode();
+    controlLoop.intents().requestXMode();
   }
 
   /**
@@ -503,7 +506,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @param request desired disabled neutral-mode policy
    */
   public void setCoastRequest(CoastRequest request) {
-    controlLoop.setCoastRequest(request);
+    controlLoop.matchPolicy().setCoastRequest(request);
   }
 
   /**
@@ -513,7 +516,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return active coast policy request
    */
   public CoastRequest getCoastRequest() {
-    return controlLoop.getCoastRequest();
+    return controlLoop.matchPolicy().getCoastRequest();
   }
 
   /**
@@ -523,7 +526,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return {@code true} when motors are in Coast mode, {@code false} in Brake mode
    */
   public boolean isCoasting() {
-    return controlLoop.isCoasting();
+    return controlLoop.matchPolicy().isCoasting();
   }
 
   /**
@@ -534,7 +537,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @return whole-robot energy and breaker budget coordinator
    */
   public EnergyBudget getEnergyBudget() {
-    return controlLoop.getEnergyBudget();
+    return controlLoop.matchPolicy().getEnergyBudget();
   }
 
   /**
@@ -546,7 +549,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @param supplyCurrentAmps current supply draw in amps
    */
   public void reportCurrentUsage(String subsystemName, double supplyCurrentAmps) {
-    controlLoop.reportCurrentUsage(subsystemName, supplyCurrentAmps);
+    controlLoop.matchPolicy().reportCurrentUsage(subsystemName, supplyCurrentAmps);
   }
 
   /**
@@ -558,7 +561,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @param modifier per-loop velocity modifier applied before dynamics limiting
    */
   public void addSpeedModifier(SpeedModifier modifier) {
-    controlLoop.addSpeedModifier(modifier);
+    controlLoop.intents().addSpeedModifier(modifier);
   }
 
   /**
@@ -569,7 +572,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @param centerOfRotationMeters pivot point in the robot frame (+X forward, +Y left), in meters
    */
   public void setCenterOfRotation(Translation2d centerOfRotationMeters) {
-    controlLoop.setCenterOfRotation(centerOfRotationMeters);
+    controlLoop.intents().setCenterOfRotation(centerOfRotationMeters);
   }
 
   /**
@@ -706,8 +709,8 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   public Command followHighRate(HighRateChassisController controller) {
     Objects.requireNonNull(controller, "controller");
     return startEnd(
-        () -> controlLoop.setHighRateController(controller),
-        () -> controlLoop.setHighRateController(null));
+        () -> controlLoop.intents().setHighRateController(controller),
+        () -> controlLoop.intents().setHighRateController(null));
   }
 
   /**
@@ -717,7 +720,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * @param controller high-rate controller callback, or {@code null} to clear
    */
   void setHighRateController(HighRateChassisController controller) {
-    controlLoop.setHighRateController(controller);
+    controlLoop.intents().setHighRateController(controller);
   }
 
   /** Package-private deterministic single-step trigger for high-rate unit tests. */
@@ -967,7 +970,7 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
         targetHeading,
         targetOmegaFeedforwardRadPerSec,
         targetAlphaFeedforwardRadPerSec2,
-        controlLoop.getEstimatedMu());
+        controlLoop.dynamics().getEstimatedMu());
   }
 
   /**

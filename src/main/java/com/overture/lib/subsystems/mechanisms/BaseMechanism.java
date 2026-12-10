@@ -11,8 +11,10 @@ import static org.wpilib.units.Units.RotationsPerSecond;
 import static org.wpilib.units.Units.Volts;
 
 import com.overture.lib.energy.EnergyBudget;
+import com.overture.lib.energy.SupplyCurrentPolicy;
 import com.overture.lib.robots.RobotConstants;
-import com.overture.lib.subsystems.swerve.CoastRequest;
+import com.overture.lib.subsystems.CoastPolicy;
+import com.overture.lib.subsystems.CoastRequest;
 import com.overture.lib.utils.Logging;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
@@ -59,15 +61,18 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
   /** Latest sensor readings refreshed automatically at the start of every {@link #periodic()}. */
   protected final MechanismIO.Inputs inputs = new MechanismIO.Inputs();
 
+  /** Maximum velocity considered stopped for disabled automatic coasting, in mechanism units/s. */
+  private static final double kStopVelocityThreshold = 0.05;
+
   private final String logPrefix;
   private final DoubleSupplier clockSeconds;
   private final BooleanSupplier enabledSupplier;
-  private final MechanismCoastPolicy coastPolicy;
+  private final CoastPolicy coastPolicy;
+  private final SupplyCurrentPolicy supplyCurrentPolicy;
   private final Alert overTempAlert;
   private final SysIdRoutine sysIdRoutine;
 
   private EnergyBudget registeredEnergyBudget;
-  private double activeMinPerMotorAmps;
   private boolean appliedNeutralCoast = false;
   private double lastPeriodicTimestampSec = Double.NaN;
   private boolean overheated = false;
@@ -86,13 +91,39 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
       MechanismIO io,
       DoubleSupplier clockSeconds,
       BooleanSupplier enabledSupplier) {
+    this(motorConfig, io, clockSeconds, enabledSupplier, Double.NaN);
+  }
+
+  /**
+   * Initializes shared alerts, coast policy, supply-current policy, SysId routine, optional
+   * pre-read startup sensor seed, single initial sensor snapshot, and optional {@link EnergyBudget}
+   * registration.
+   *
+   * @param motorConfig resolved mechanism motor configuration
+   * @param io hardware or in-memory fake mechanism IO
+   * @param clockSeconds robot clock supplier in seconds
+   * @param enabledSupplier supplier returning {@code true} while the robot is enabled
+   * @param initialSeedMechanismUnits optional starting sensor position in mechanism units ({@code
+   *     NaN} to keep whatever the sensor reports)
+   */
+  protected BaseMechanism(
+      MechanismMotorConfig motorConfig,
+      MechanismIO io,
+      DoubleSupplier clockSeconds,
+      BooleanSupplier enabledSupplier,
+      double initialSeedMechanismUnits) {
     this.motorConfig = Objects.requireNonNull(motorConfig, "motorConfig");
     this.io = Objects.requireNonNull(io, "io");
     this.clockSeconds = Objects.requireNonNull(clockSeconds, "clockSeconds");
     this.enabledSupplier = Objects.requireNonNull(enabledSupplier, "enabledSupplier");
     this.logPrefix = "/" + motorConfig.name();
-    this.coastPolicy = new MechanismCoastPolicy(motorConfig.coastRequest());
-    this.activeMinPerMotorAmps = motorConfig.minSupplyCurrentPerMotorAmps();
+    this.coastPolicy = new CoastPolicy(motorConfig.coastRequest());
+    this.supplyCurrentPolicy =
+        new SupplyCurrentPolicy(
+            io.getMotorCount(),
+            motorConfig.minSupplyCurrentPerMotorAmps(),
+            motorConfig.supplyCurrentLimitAmps(),
+            motorConfig.supplyCurrentLimitAmps());
     this.overTempAlert =
         new Alert(
             "Mechanisms",
@@ -104,6 +135,9 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
             Alert.Level.MEDIUM);
     setName(motorConfig.name());
     this.sysIdRoutine = createSysIdRoutine();
+    if (Double.isFinite(initialSeedMechanismUnits)) {
+      this.io.setSensorPosition(initialSeedMechanismUnits);
+    }
     this.io.updateInputs(inputs);
     if (motorConfig.energyBudget() != null) {
       registerWithEnergyBudget(motorConfig.energyBudget(), motorConfig.energyPriority());
@@ -145,7 +179,7 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
    *     EnergyBudget#kPriorityDrivetrain} for swerve drive)
    */
   public void registerWithEnergyBudget(EnergyBudget budget, int priority) {
-    registerWithEnergyBudget(budget, priority, activeMinPerMotorAmps);
+    registerWithEnergyBudget(budget, priority, supplyCurrentPolicy.getMinPerMotorAmps());
   }
 
   /**
@@ -162,37 +196,28 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
     if (registeredEnergyBudget != null) {
       return;
     }
-    double maxPerMotor = motorConfig.supplyCurrentLimitAmps();
-    this.activeMinPerMotorAmps = Math.clamp(Math.max(0.0, minPerMotorAmps), 0.0, maxPerMotor);
-    int motors = io.getMotorCount();
+    supplyCurrentPolicy.setMinPerMotorAmps(minPerMotorAmps);
     this.registeredEnergyBudget = budget;
     budget.registerConsumer(
         motorConfig.name(),
         priority,
-        motors * activeMinPerMotorAmps,
-        motors * maxPerMotor,
+        supplyCurrentPolicy.getMinTotalAmps(),
+        supplyCurrentPolicy.getMaxTotalAmps(),
         this::setSupplyCurrentLimitAmps);
   }
 
   /**
    * Updates this mechanism's total battery (<em>supply</em>) current cap in the background,
-   * dividing {@code totalSubsystemAmps} evenly across all motors and clamping it between the
-   * configured minimum floor and normal maximum limit. Runs asynchronously off the main loop so CAN
-   * writes never freeze the robot.
+   * dividing {@code totalSubsystemAmps} evenly across all motors, clamping inside configured
+   * per-motor bounds, and applying the shared hysteresis deadband before queuing a non-blocking
+   * update across {@link MechanismIO}.
    *
    * @param totalSubsystemAmps total supply current allowance for the whole mechanism, in amps
    */
   public void setSupplyCurrentLimitAmps(double totalSubsystemAmps) {
-    if (!Double.isFinite(totalSubsystemAmps)) {
-      return;
-    }
-    int motors = io.getMotorCount();
-    double clamped =
-        Math.clamp(
-            totalSubsystemAmps,
-            motors * activeMinPerMotorAmps,
-            motors * motorConfig.supplyCurrentLimitAmps());
-    io.setSupplyCurrentLimitAmps(clamped);
+    supplyCurrentPolicy
+        .evaluateTotalAllowanceAmps(totalSubsystemAmps)
+        .ifPresent(io::setSupplyCurrentLimitPerMotorAmps);
   }
 
   /**
@@ -421,9 +446,13 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
     logMechanismTelemetry();
   }
 
-  /** Releases alerts, closes hardware motors/encoders, and unregisters this subsystem cleanly. */
+  /** Releases alerts, unregisters from {@link EnergyBudget}, closes hardware, and unregisters. */
   @Override
   public void close() {
+    if (registeredEnergyBudget != null) {
+      registeredEnergyBudget.unregisterConsumer(motorConfig.name());
+      registeredEnergyBudget = null;
+    }
     overTempAlert.close();
     io.close();
     CommandScheduler.getInstance().unregisterSubsystem(this);
@@ -431,8 +460,10 @@ public abstract class BaseMechanism extends SubsystemBase implements AutoCloseab
 
   /** Checks whether disabled coast mode changed and queues an async motor neutral-mode update. */
   private void updateCoastState(double dt) {
-    boolean wantCoast =
-        coastPolicy.update(enabledSupplier.getAsBoolean(), inputs.velocityMechanismUnitsPerSec, dt);
+    boolean stopped =
+        MechanismMath.isMechanismStopped(
+            inputs.velocityMechanismUnitsPerSec, kStopVelocityThreshold);
+    boolean wantCoast = coastPolicy.update(enabledSupplier.getAsBoolean(), stopped, dt);
     if (wantCoast != appliedNeutralCoast) {
       appliedNeutralCoast = wantCoast;
       io.setNeutralCoast(wantCoast);

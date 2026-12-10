@@ -5,9 +5,9 @@
 package com.overture.lib.subsystems.mechanisms;
 
 import com.ctre.phoenix6.CANBus;
-import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.overture.lib.math.ShotSolution;
-import com.overture.lib.subsystems.swerve.CoastRequest;
+import com.overture.lib.subsystems.CoastRequest;
+import com.overture.lib.subsystems.NeutralMode;
 import com.overture.lib.utils.Logging;
 import java.util.Objects;
 import java.util.Optional;
@@ -43,7 +43,7 @@ import org.wpilib.math.geometry.Rotation2d;
  *       {@link com.overture.lib.energy.EnergyBudget}, {@link Logging}, and SysId.
  * </ul>
  */
-public class TurretMechanism extends BaseMechanism {
+public class TurretMechanism extends PositionalMechanism {
   /** Read-only configuration bundle for {@link TurretMechanism}, built via {@link #builder}. */
   public static final class Config {
     private final MechanismMotorConfig motorConfig;
@@ -233,7 +233,7 @@ public class TurretMechanism extends BaseMechanism {
 
       /** Starts a turret builder defaulting to Brake mode so the barrel holds its aim firmly. */
       private Builder(String name, int leaderCanId, CANBus canBus) {
-        super(name, leaderCanId, canBus, NeutralModeValue.Brake, CoastRequest.ALWAYS_BRAKE);
+        super(name, leaderCanId, canBus, NeutralMode.BRAKE, CoastRequest.ALWAYS_BRAKE);
       }
 
       @Override
@@ -444,7 +444,7 @@ public class TurretMechanism extends BaseMechanism {
             new MechanismMotorConfig(
                 this,
                 gearRatio,
-                null,
+                MechanismMotorConfig.GravityCompensation.NONE,
                 !continuous,
                 MechanismMath.degreesToRotations(maxAngleDegrees),
                 !continuous,
@@ -493,14 +493,12 @@ public class TurretMechanism extends BaseMechanism {
   }
 
   private final Config config;
-  private final MechanismHomingHelper homing;
   private final DualEncoderTracker dualEncoderTracker;
 
-  private double targetDegrees = 0.0;
   private double targetRateDegPerSec = 0.0;
-  private double manualOffsetDegrees = 0.0;
   private boolean targetReachable = true;
   private boolean wrapping = false;
+  private boolean dualEncoderSeeded = false;
 
   /**
    * Creates a {@code TurretMechanism} wired to real Phoenix 6 hardware (and automatically reads
@@ -528,34 +526,55 @@ public class TurretMechanism extends BaseMechanism {
       DoubleSupplier clockSeconds,
       BooleanSupplier enabledSupplier) {
     super(
-        Objects.requireNonNull(config, "config").motorConfig(), io, clockSeconds, enabledSupplier);
+        Objects.requireNonNull(config, "config").motorConfig(),
+        io,
+        clockSeconds,
+        enabledSupplier,
+        config.homingConfig(),
+        resolveTurretBootSeed(config, dualEncoderIO));
     this.config = config;
-    this.homing = new MechanismHomingHelper(config.homingConfig());
     this.dualEncoderTracker =
         (config.dualEncoderConfig() != null && dualEncoderIO != null)
             ? new DualEncoderTracker(
                 config.motorConfig().name(), config.dualEncoderConfig(), dualEncoderIO)
             : null;
-    initializeStartingPosition();
-  }
-
-  /**
-   * Sets the turret's starting angle on boot from (in priority order): dual CRT CANcoders, an
-   * explicit {@code startingAngleDegrees}, or whatever angle the motor already reports.
-   */
-  private void initializeStartingPosition() {
     if (dualEncoderTracker != null) {
       if (!reseedFromEncoders()) {
-        targetDegrees = clampAngle(getAngleDegrees());
+        initializeTargetFromSensor();
       }
-      return;
-    }
-    if (Double.isFinite(config.startingAngleDegrees())
-        && config.motorConfig().absoluteEncoder() == null) {
-      resetPositionDegrees(config.startingAngleDegrees());
     } else {
-      targetDegrees = clampAngle(getAngleDegrees());
+      initializeTargetFromSensor();
     }
+  }
+
+  /** Computes optional single-read startup seed when dual encoders are not active. */
+  private static double resolveTurretBootSeed(Config config, DualEncoderIO dualEncoderIO) {
+    if (config.dualEncoderConfig() != null && dualEncoderIO != null) {
+      return Double.NaN;
+    }
+    return resolveInitialSeedMechanismUnits(
+        config.motorConfig(),
+        config.startingAngleDegrees(),
+        config.minAngleDegrees(),
+        config.maxAngleDegrees(),
+        !config.continuous(),
+        MechanismMath::degreesToRotations);
+  }
+
+  @Override
+  protected double toMechanismUnits(double userUnits) {
+    return MechanismMath.degreesToRotations(userUnits);
+  }
+
+  @Override
+  protected double fromMechanismUnits(double mechanismUnits) {
+    return MechanismMath.rotationsToDegrees(mechanismUnits);
+  }
+
+  @Override
+  protected double clampUserUnits(double userUnits) {
+    return TurretMath.clampDegrees(
+        userUnits, config.minAngleDegrees(), config.maxAngleDegrees(), config.continuous());
   }
 
   /**
@@ -566,15 +585,10 @@ public class TurretMechanism extends BaseMechanism {
    *     continuous)
    */
   public void setTargetDegrees(double degrees) {
-    double clamped = clampAngle(degrees + manualOffsetDegrees);
-    targetDegrees = clamped;
     targetRateDegPerSec = 0.0;
     targetReachable = true;
     wrapping = true;
-    if (!homing.isClosedLoopAllowed()) {
-      return;
-    }
-    io.setMotionMagicPosition(MechanismMath.degreesToRotations(clamped), cableFeedForwardVolts());
+    commandMotionMagicTarget(degrees, cableFeedForwardVolts());
   }
 
   /**
@@ -601,22 +615,22 @@ public class TurretMechanism extends BaseMechanism {
     Objects.requireNonNull(desiredRobotRelative, "desiredRobotRelative");
     TurretMath.WrapResult wrap =
         TurretMath.chooseWrappedSetpoint(
-            desiredRobotRelative.getDegrees() + manualOffsetDegrees,
-            targetDegrees,
+            desiredRobotRelative.getDegrees() + manualOffsetUserUnits,
+            targetUserUnits,
             config.minAngleDegrees(),
             config.maxAngleDegrees(),
             config.wrapHysteresisDegrees(),
             config.continuous());
     targetReachable = wrap.reachable();
-    targetDegrees =
+    targetUserUnits =
         TurretMath.applyDeadband(
-            wrap.setpointDegrees(), targetDegrees, config.targetDeadbandDegrees());
+            wrap.setpointDegrees(), targetUserUnits, config.targetDeadbandDegrees());
     double velRps =
         Double.isFinite(velocityRadPerSec)
             ? MechanismMath.radiansPerSecToRps(velocityRadPerSec)
             : 0.0;
     targetRateDegPerSec = MechanismMath.rpsToDegreesPerSec(velRps);
-    dispatchHybridControl(targetDegrees, velRps);
+    dispatchHybridControl(targetUserUnits, velRps);
   }
 
   /**
@@ -653,6 +667,7 @@ public class TurretMechanism extends BaseMechanism {
       return false;
     }
     resetPositionDegrees(sol.angleDegrees());
+    dualEncoderSeeded = true;
     return true;
   }
 
@@ -662,12 +677,8 @@ public class TurretMechanism extends BaseMechanism {
    * @param degrees known physical turret angle right now, in degrees
    */
   public void resetPositionDegrees(double degrees) {
-    double clamped = clampAngle(degrees);
-    double rotations = MechanismMath.degreesToRotations(clamped);
-    io.setSensorPosition(rotations);
-    inputs.positionMechanismUnits = rotations;
-    targetDegrees = clamped;
-    homing.markHomed();
+    resetPositionUserUnits(degrees);
+    dualEncoderSeeded = true;
   }
 
   /**
@@ -676,7 +687,7 @@ public class TurretMechanism extends BaseMechanism {
    * @return current turret angle in degrees
    */
   public double getAngleDegrees() {
-    return MechanismMath.rotationsToDegrees(inputs.positionMechanismUnits);
+    return getPositionUserUnits();
   }
 
   /**
@@ -708,7 +719,7 @@ public class TurretMechanism extends BaseMechanism {
    * @return measured rotation speed in deg/s
    */
   public double getVelocityDegreesPerSec() {
-    return MechanismMath.rpsToDegreesPerSec(inputs.velocityMechanismUnitsPerSec);
+    return getVelocityUserUnitsPerSec();
   }
 
   /**
@@ -717,7 +728,7 @@ public class TurretMechanism extends BaseMechanism {
    * @return active target angle in degrees
    */
   public double getTargetDegrees() {
-    return targetDegrees;
+    return targetUserUnits;
   }
 
   /**
@@ -737,10 +748,10 @@ public class TurretMechanism extends BaseMechanism {
    * @return {@code true} when aimed and ready to shoot
    */
   public boolean isAimed() {
-    return homing.isHomed()
+    return isHomed()
         && targetReachable
         && MechanismMath.isWithinTolerance(
-            getAngleDegrees(), targetDegrees, config.toleranceDegrees());
+            getAngleDegrees(), targetUserUnits, config.toleranceDegrees());
   }
 
   /**
@@ -796,29 +807,13 @@ public class TurretMechanism extends BaseMechanism {
   }
 
   /**
-   * Returns {@code true} if the turret's zero angle is trusted.
-   *
-   * @return {@code true} if homed
-   */
-  public boolean isHomed() {
-    return homing.isHomed();
-  }
-
-  /**
    * Shifts all future aim targets left or right by {@code deltaDegrees} (live <em>trim offset</em>
    * so an operator can nudge left/right aim by 1-2 degrees during a match).
    *
    * @param deltaDegrees incremental trim offset in degrees
    */
   public void addOffsetDegrees(double deltaDegrees) {
-    if (Double.isFinite(deltaDegrees)) {
-      manualOffsetDegrees += deltaDegrees;
-    }
-  }
-
-  /** Resets any live operator aim trim offset back to {@code 0.0} degrees. */
-  public void clearOffset() {
-    manualOffsetDegrees = 0.0;
+    addOffsetUserUnits(deltaDegrees);
   }
 
   /**
@@ -900,23 +895,14 @@ public class TurretMechanism extends BaseMechanism {
     return holdDegrees(0.0);
   }
 
-  /**
-   * Returns a command that runs <em>hard-stop homing</em>: gently pushes the turret into a physical
-   * stop (temporarily ignoring soft limits), waits until contact settles, stops the motor, resets
-   * angle to {@code homedPositionUnits}, and marks it homed.
-   *
-   * @return hard-stop homing command
-   * @throws IllegalStateException if {@link Config.Builder#homing(HomingConfig)} was not called
-   */
-  public Command homeCommand() {
-    return homing.createHomeCommand(
-        this, io::setVoltageIgnoringSoftLimits, this::resetPositionDegrees);
-  }
-
   @Override
-  protected void onPeriodic(double dtSeconds, double timestampSeconds) {
-    homing.update(getVelocityDegreesPerSec(), getMaxStatorCurrentAmps(), dtSeconds);
-    if (dualEncoderTracker != null && dualEncoderTracker.isContinuousVerificationEnabled()) {
+  protected void onPositionalPeriodic(double dtSeconds, double timestampSeconds) {
+    if (dualEncoderTracker == null) {
+      return;
+    }
+    if (!dualEncoderSeeded) {
+      reseedFromEncoders();
+    } else if (dualEncoderTracker.isContinuousVerificationEnabled()) {
       dualEncoderTracker.poll(config.minAngleDegrees(), config.maxAngleDegrees());
     }
   }
@@ -925,7 +911,7 @@ public class TurretMechanism extends BaseMechanism {
   protected void logMechanismTelemetry() {
     String prefix = logPrefix();
     Logging.logDouble(prefix + "/AngleDeg", getAngleDegrees(), "deg", Logging.Destination.BOTH);
-    Logging.logDouble(prefix + "/TargetDeg", targetDegrees, "deg", Logging.Destination.BOTH);
+    Logging.logDouble(prefix + "/TargetDeg", targetUserUnits, "deg", Logging.Destination.BOTH);
     Logging.logDouble(
         prefix + "/TargetRateDegPerS", targetRateDegPerSec, "deg/s", Logging.Destination.LOG_ONLY);
     Logging.logBoolean(prefix + "/Aimed", isAimed(), Logging.Destination.LOG_ONLY);
@@ -945,7 +931,7 @@ public class TurretMechanism extends BaseMechanism {
 
   /** Dispatches Motion Magic for large slews and velocity-FF PositionVoltage for tight tracking. */
   private void dispatchHybridControl(double desiredDeg, double velocityRps) {
-    if (!homing.isClosedLoopAllowed()) {
+    if (!isClosedLoopAllowed()) {
       return;
     }
     double desiredRot = MechanismMath.degreesToRotations(desiredDeg);
@@ -958,12 +944,6 @@ public class TurretMechanism extends BaseMechanism {
       wrapping = false;
       io.setPosition(desiredRot, velocityRps, cableFF);
     }
-  }
-
-  /** Clamps {@code degrees} to configured travel limits unless continuous mode is active. */
-  private double clampAngle(double degrees) {
-    return TurretMath.clampDegrees(
-        degrees, config.minAngleDegrees(), config.maxAngleDegrees(), config.continuous());
   }
 
   /** Computes optional cable-chain spring compensation feedforward at the current turret angle. */

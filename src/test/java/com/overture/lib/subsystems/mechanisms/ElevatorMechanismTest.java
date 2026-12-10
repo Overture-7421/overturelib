@@ -12,7 +12,7 @@ import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.signals.GravityTypeValue;
 import com.overture.lib.energy.EnergyBudget;
-import com.overture.lib.subsystems.swerve.CoastRequest;
+import com.overture.lib.subsystems.CoastRequest;
 import com.overture.lib.utils.Logging;
 import com.overture.lib.utils.MockLogSink;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -62,7 +62,14 @@ class ElevatorMechanismTest {
             .currentLimitsAmps(80.0, 50.0)
             .build();
 
-    TalonFXConfiguration talonCfg = cfg.motorConfig().toTalonFXConfiguration();
+    assertEquals(
+        MechanismMotorConfig.GravityCompensation.ELEVATOR_STATIC,
+        cfg.motorConfig().gravityCompensation());
+    assertEquals(10.0 / (2.0 * Math.PI * 0.025), cfg.motorConfig().sensorToMechanismRatio(), 1e-6);
+    assertTrue(cfg.motorConfig().forwardSoftLimitEnabled());
+    assertEquals(1.45, cfg.motorConfig().forwardSoftLimitUnits(), 1e-6);
+
+    TalonFXConfiguration talonCfg = PhoenixMechanismIO.buildTalonFXConfiguration(cfg.motorConfig());
     assertEquals(GravityTypeValue.Elevator_Static, talonCfg.Slot0.GravityType);
     assertEquals(10.0 / (2.0 * Math.PI * 0.025), talonCfg.Feedback.SensorToMechanismRatio, 1e-6);
     assertTrue(talonCfg.SoftwareLimitSwitch.ForwardSoftLimitEnable);
@@ -70,6 +77,7 @@ class ElevatorMechanismTest {
 
     InMemoryMechanismIO io = new InMemoryMechanismIO(2);
     try (ElevatorMechanism elevator = new ElevatorMechanism(cfg, io, () -> 1.0, () -> true)) {
+      assertEquals(1, io.updateInputsCalls);
       elevator.setTargetMeters(2.0);
       assertEquals(1.45, elevator.getTargetMeters(), 1e-6);
       assertEquals(InMemoryMechanismIO.Mode.MOTION_MAGIC_POSITION, io.lastMode);
@@ -123,11 +131,31 @@ class ElevatorMechanismTest {
       assertEquals(InMemoryMechanismIO.Mode.VOLTAGE_IGNORE_SOFT_LIMITS, io.lastMode);
       assertEquals(-1.5, io.lastCommandValue, 1e-6);
 
+      // Interrupting before hard-stop contact settles stops output with soft limits re-enabled and
+      // leaves elevator unhomed.
+      home.cancel();
+      clock.set(0.04);
+      CommandScheduler.getInstance().run();
+      assertFalse(elevator.isHomed());
+      assertEquals(InMemoryMechanismIO.Mode.VOLTAGE, io.lastMode);
+      assertEquals(0.0, io.lastCommandValue, 1e-6);
+
+      // NaN target/scales never corrupt setpoint or Dynamic Motion Magic profile.
+      elevator.setTargetMeters(Double.NaN);
+      elevator.setTargetMetersSlow(Double.NaN, Double.NaN, Double.NaN);
+      assertTrue(Double.isFinite(elevator.getTargetMeters()));
+
+      Command homeAgain = elevator.homeCommand();
+      CommandScheduler.getInstance().schedule(homeAgain);
+      clock.set(0.06);
+      CommandScheduler.getInstance().run();
+      assertEquals(-1.5, io.lastCommandValue, 1e-6);
+
       // Hit hard stop: low speed and elevated stator current for >= 0.10 s.
       io.velocityUnitsPerSec = 0.005;
       io.maxStatorCurrentAmps = 22.0;
       for (int i = 1; i <= 7; i++) {
-        clock.set(0.02 + i * 0.02);
+        clock.set(0.06 + i * 0.02);
         CommandScheduler.getInstance().run();
       }
       assertTrue(elevator.isHomed());
@@ -168,9 +196,15 @@ class ElevatorMechanismTest {
         budget.update(200.0, 10.0, 40.0, 200.0, 0.02, 1.0);
         assertEquals(56.0, budget.getLastTotalCurrentAmps(), 1e-6);
 
-        // Severe sag throttles consumer below 100 A max toward 40 A floor.
+        // Severe sag throttles 2-motor elevator from 100 A total (50 A/motor) to 40 A total (20
+        // A/motor floor) across MechanismIO.
         budget.update(40.0, 10.0, 40.0, 200.0, 0.02, 5.0);
-        assertEquals(40.0, io.lastSupplyLimitTotalAmps, 1e-6);
+        assertEquals(20.0, io.lastSupplyLimitPerMotorAmps, 1e-6);
+        assertEquals(1, io.appliedSupplyLimitsPerMotor.size());
+
+        // Small adjustment inside 2.5 A/motor deadband is suppressed before crossing MechanismIO.
+        elevator.setSupplyCurrentLimitAmps(43.0);
+        assertEquals(1, io.appliedSupplyLimitsPerMotor.size());
 
         // Disable at rest for > 0.5 s -> automatic coast engages; re-enabling restores brake.
         enabled.set(false);
@@ -188,6 +222,10 @@ class ElevatorMechanismTest {
         assertFalse(elevator.isCoasting());
         assertFalse(io.lastNeutralCoast);
       }
+
+      // After elevator closes, EnergyBudget drops its stale reported draw and callback cleanly.
+      budget.update(200.0, 10.0, 40.0, 200.0, 0.02, 10.0);
+      assertEquals(14.0, budget.getLastTotalCurrentAmps(), 1e-6);
     }
   }
 }

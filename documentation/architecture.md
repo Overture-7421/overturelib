@@ -42,10 +42,12 @@ Robot Code (Chassis, Vision, Robot)
   ├── OverVision (multi-camera sorting, trust scales, tunables)
   │     └── ┄┄┄ VisionCamera ┄┄┄        (LimelightVisionCamera, PhotonVisionCamera │ fakes)
   │
-  ├── Default Mechanisms (Elevator, Arm, Turret, Flywheel, Roller ── extends BaseMechanism)
+  ├── Default Mechanisms (Elevator, Arm, Turret ── extends PositionalMechanism; Flywheel, Roller ── extends BaseMechanism)
   │     ├── ┄┄┄ MechanismIO ┄┄┄         (production: PhoenixMechanismIO │ tests: InMemoryMechanismIO)
   │     └── ┄┄┄ DualEncoderIO ┄┄┄       (production: PhoenixDualEncoderIO │ tests: InMemoryDualEncoderIO)
   │
+  ├── Shared Subsystem Policies (`com.overture.lib.subsystems`: CoastPolicy, CoastRequest, NeutralMode)
+  ├── Energy (`com.overture.lib.energy`: EnergyBudget, SupplyCurrentPolicy, BreakerModel)
   ├── Logging ── ┄┄┄ LogSink ┄┄┄        (production: Phoenix SignalLogger │ tests: MockLogSink)
   └── HardwareConfigQueue ── ┄┄┄ Executor ┄┄┄  (single serialized CAN-config daemon │ tests: sync)
 ```
@@ -56,20 +58,20 @@ Robot Code (Chassis, Vision, Robot)
 | --------------- | ---------- |
 | Change CAN IDs, encoder offsets, or motor inversions | Robot's `Chassis.java` using `ModuleWiring` |
 | Change wheel size, gear ratios, mass, COM, or current limits | Robot's `Chassis.java` using `SwerveChassisConfig.Builder` |
-| Change default TalonFX drive/turn gains or motor config | `ModuleConfigResolver` (`SwerveChassisConfig`) |
+| Change default TalonFX drive/turn gains or Phoenix translation | `SwerveChassisConfig`, `PhoenixSwerveConfigTranslator` (`docs/adr/0002-vendor-free-configs-with-phoenix-escape-hatches.md`) |
 | Change wheel cosine scaling, turn deadband, coupling, or standstill 0 V brake | `SwerveModule.conditionCommand(...)` + `DriveSteerCouplingMath` |
 | Change high-rate odometry sampling (200/250 Hz) or sample timestamps | `OdometrySampler`, `OdometryQueue`, `ChassisControlLoop`, `SampleTimeMath` |
-| Change 100 Hz inner swerve control loop or `followHighRate` handoff | `ChassisControlLoop`, `ChassisIntentBuffer`, `ChassisAuxLifecycle`, `HighRateChassisController` |
+| Change 100 Hz inner swerve control loop or `followHighRate` handoff | `ChassisControlLoop`, `ChassisIntentBuffer`, `ChassisMatchPolicy`, `HighRateChassisController` |
 | Change traction, anti-tip, force feedforward, or battery-budget clamping | `DrivetrainDynamics`, `SwerveSetpointGenerator`, `ModuleCommandResolver`, `ChassisForceMath` |
-| Change main-breaker thermal model or whole-robot priority current allocation | `com.overture.lib.energy` (`BreakerModel`, `EnergyBudget`, `BreakerThermalMath`, `CurrentBudgetMath`) |
-| Build or customize competition elevators, arms/hoods, turrets, flywheels, or rollers | `com.overture.lib.subsystems.mechanisms` (`BaseMechanism`, `ElevatorMechanism`, `ArmMechanism`, `TurretMechanism`, `FlywheelMechanism`, `RollerMechanism`) |
+| Change main-breaker thermal model or whole-robot priority current allocation | `com.overture.lib.energy` (`BreakerModel`, `EnergyBudget`, `SupplyCurrentPolicy`, `BreakerThermalMath`, `CurrentBudgetMath`) |
+| Build or customize competition elevators, arms/hoods, turrets, flywheels, or rollers | `com.overture.lib.subsystems.mechanisms` (`BaseMechanism`, `PositionalMechanism`, `ElevatorMechanism`, `ArmMechanism`, `TurretMechanism`, `FlywheelMechanism`, `RollerMechanism`) |
 | Change dual-encoder CRT turret solving, turret wrap hysteresis, or mechanism unit math | `DualEncoderMath`, `TurretMath`, `MechanismMath` |
 | Change serialized async CAN config writes across drivetrain and mechanisms | `HardwareConfigQueue` (`docs/adr/0001-single-serialized-hardware-config-queue.md`) |
 | Change online carpet grip adaptation or battery sag model | `GripEstimator` / `BatteryBudget` + `OnlineEstimatorsTest` |
 | Change heading lock or aim-at-point responsiveness | `HeadingController` + `HeadingControlMath` + `AimMath` |
 | Change `driveToPose`, built-in yaw-rate damping, or `corridorAssist` | `DriveToPoseCommand`/`PoseProfileMath`, `YawRateDamper`/`YawRateDampingMath`, `CorridorAssistCommand`/`CorridorMath` |
 | Change shoot-on-the-move virtual target or miss-radius readiness | `ShotSolver`, `ShotSolution`, `MovingTargetMath`, `AimRateMath`, `AimAtMovingTargetCommand` |
-| Change disabled auto-coast policy or starting-line pose alert | `CoastPolicy`/`StandstillMath`, `StartPoseAlert`/`PoseToleranceMath` |
+| Change disabled auto-coast policy or starting-line pose alert | `com.overture.lib.subsystems.CoastPolicy`, `StandstillMath`, `StartPoseAlert`/`PoseToleranceMath` |
 | Change wheel-radius characterization, steer SysId, or deterministic replay | `WheelRadiusCharacterizationCommand`/`WheelRadiusMath`, `ChassisCommands`, `InputRecorder`/`ReplayDrivetrainIO` |
 | Change Matador Cut dodge feel or trigger | `SwerveDodge` + `DodgeMath` + `SwerveDodgeTest` |
 | Add/tune an AprilTag camera, target status, or alliance pipelines | Robot's `Vision.java` using `CameraConfig.limelight(...)`, `OverVision`, `AlliancePipelineSelector` |

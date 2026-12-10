@@ -259,7 +259,9 @@ class SlipAwarePoseEstimatorTest {
 
     // Disable online bias learning so in-order and replayed fusion use identical zero offsets.
     SlipAwarePoseEstimator.Config cfg =
-        SlipAwarePoseEstimator.Config.builder().cameraOffsets(c -> c.learn(false)).build();
+        SlipAwarePoseEstimator.Config.builder()
+            .set(PoseEstimatorParam.BoolParam.LEARN_CAMERA_OFFSETS, false)
+            .build();
     outOfOrder = new SlipAwarePoseEstimator(kKinematics, Rotation2d.ZERO, modsA, start, cfg);
     inOrder = new SlipAwarePoseEstimator(kKinematics, Rotation2d.ZERO, modsB, start, cfg);
 
@@ -422,7 +424,9 @@ class SlipAwarePoseEstimatorTest {
   void learnsMountingOffsetsIndependentlyAcrossThreePlusCamerasWithClampsAndFreeze() {
     SwerveModulePosition[] mods = zeroPositions();
     SlipAwarePoseEstimator.Config cfg =
-        SlipAwarePoseEstimator.Config.builder().cameraOffsets(c -> c.maxOffsetMeters(0.09)).build();
+        SlipAwarePoseEstimator.Config.builder()
+            .set(PoseEstimatorParam.DoubleParam.CAMERA_MAX_OFFSET_M, 0.09)
+            .build();
     SlipAwarePoseEstimator est =
         new SlipAwarePoseEstimator(kKinematics, Rotation2d.ZERO, mods, Pose2d.ZERO, cfg);
 
@@ -547,20 +551,26 @@ class SlipAwarePoseEstimatorTest {
 
   @Test
   void configCopyIsIndependentAndOverPigeonGravityMathCancelsStaticTilt() {
-    PoseEstimatorConfigBuilder builder =
+    SlipAwarePoseEstimator.Config.Builder builder =
         SlipAwarePoseEstimator.Config.builder()
-            .slip(s -> s.reactionThresholdMps2(4.2))
-            .imuBlend(b -> b.enabled(true));
+            .set(PoseEstimatorParam.DoubleParam.SLIP_REACTION_THRESHOLD_MPS2, 4.2)
+            .set(PoseEstimatorParam.BoolParam.IMU_VELOCITY_BLEND_ENABLED, true);
     SlipAwarePoseEstimator.Config original = builder.build();
 
     SlipAwarePoseEstimator est =
         new SlipAwarePoseEstimator(
             kKinematics, Rotation2d.ZERO, zeroPositions(), Pose2d.ZERO, original);
 
-    builder.slip(s -> s.reactionThresholdMps2(1.0)).imuBlend(b -> b.enabled(false));
+    builder
+        .set(PoseEstimatorParam.DoubleParam.SLIP_REACTION_THRESHOLD_MPS2, 1.0)
+        .set(PoseEstimatorParam.BoolParam.IMU_VELOCITY_BLEND_ENABLED, false);
 
-    assertEquals(4.2, est.getConfigSnapshot().slip().reactionThresholdMps2(), 1e-12);
-    assertTrue(est.getConfigSnapshot().imuBlend().enabled());
+    assertEquals(
+        4.2,
+        est.getConfigSnapshot().get(PoseEstimatorParam.DoubleParam.SLIP_REACTION_THRESHOLD_MPS2),
+        1e-12);
+    assertTrue(
+        est.getConfigSnapshot().get(PoseEstimatorParam.BoolParam.IMU_VELOCITY_BLEND_ENABLED));
 
     // Stationary tilted robot: raw accelerometer reads +0.25 g on X, gravity vector also reads
     // +0.25 g -> gravity-compensated linear acceleration is 0 m/s^2.
@@ -569,5 +579,40 @@ class SlipAwarePoseEstimatorTest {
         OverPigeon.kStandardGravityMetersPerSecondSquared,
         OverPigeon.subtractGravityMetersPerSecondSquared(1.25, 0.25),
         1e-12);
+  }
+
+  @Test
+  void disabledPoseEstimatorInflatesOdometryNoiseAndSnapsFasterToVision() {
+    SwerveModulePosition[] zero = zeroPositions();
+    SlipAwarePoseEstimator enabledEst =
+        new SlipAwarePoseEstimator(kKinematics, Rotation2d.ZERO, zero, new Pose2d());
+    SlipAwarePoseEstimator disabledEst =
+        new SlipAwarePoseEstimator(kKinematics, Rotation2d.ZERO, zero, new Pose2d());
+    disabledEst.setDisabled(true);
+
+    for (int i = 1; i <= 15; i++) {
+      double t = i * 0.02;
+      enabledEst.updateWithTime(t, Rotation2d.ZERO, zero, 0.0, 0.0);
+      disabledEst.updateWithTime(t, Rotation2d.ZERO, zero, 0.0, 0.0);
+    }
+    assertTrue(disabledEst.getPositionStdDevMeters() > enabledEst.getPositionStdDevMeters() * 2.5);
+
+    VisionMeasurement startTag =
+        new VisionMeasurement(
+            new Pose2d(0.40, 0.0, Rotation2d.ZERO),
+            0.28,
+            0,
+            new Transform2d(),
+            2,
+            2.0,
+            0.05,
+            new Translation2d(2.0, 0.0),
+            true,
+            0.0,
+            1.0);
+    enabledEst.addVisionMeasurement(startTag);
+    disabledEst.addVisionMeasurement(startTag);
+    assertTrue(
+        disabledEst.getEstimatedPosition().getX() > enabledEst.getEstimatedPosition().getX());
   }
 }

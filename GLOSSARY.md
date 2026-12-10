@@ -65,11 +65,11 @@ The Miner's-rule thermal integrator (`BreakerModel`) estimating main 120 A circu
 _Avoid_: Fuse timer, overload counter
 
 **Energy Budget**:
-The whole-robot power coordinator (`EnergyBudget`) combining fast **Battery Budget** sag limits with **Breaker Model** thermal ceilings to allocate priority-tiered hardware current limits across subsystems.
+The whole-robot power coordinator (`EnergyBudget`) combining fast **Battery Budget** sag limits with **Breaker Model** thermal ceilings to allocate priority-tiered hardware current limits uniformly across the **Chassis** and **Default Mechanisms**.
 _Avoid_: Power manager, finance manager
 
 **Coast Policy**:
-The disabled-mode neutral state machine (`CoastPolicy`) that switches resting swerve motors to Coast after 0.5 s for pit pushing while enforcing Brake immediately on enable.
+The shared disabled-mode neutral state machine (`CoastPolicy`) used by both the **Chassis** and **Default Mechanisms** to switch resting motors to Coast after 0.5 s for pit work while enforcing active Brake immediately on enable.
 _Avoid_: Neutral toggle, brake switcher
 
 **Drive-To-Pose**:

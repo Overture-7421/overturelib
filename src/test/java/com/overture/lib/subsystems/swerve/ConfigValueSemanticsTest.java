@@ -23,7 +23,7 @@ class ConfigValueSemanticsTest {
   private static final double kEpsilon = 1e-12;
 
   @Test
-  void resolvedModuleConfigsAreIndependentAndSyncCustomSlot1Gains() {
+  void resolvedModuleConfigsAreVendorFreeAndPhoenixTranslatorAppliesDefaultsAndCustomizers() {
     SwerveChassisConfig cfg =
         SwerveChassisConfig.builder()
             .canBus("OverCANivore")
@@ -36,9 +36,11 @@ class ConfigValueSemanticsTest {
                 287.0 / 11.0,
                 Units.inchesToMeters(4.0))
             .currentLimitsAmps(110.0, 55.0)
-            .configureDriveMotor(d -> d.Slot1.withKS(2.2).withKV(0.42))
+            .driveSlot1(Double.NaN, 2.2, 0.42)
+            .configureDriveMotor(d -> d.ClosedLoopRamps.withVoltageClosedLoopRampPeriod(0.05))
+            .configureCanCoder(c -> c.absoluteDiscontinuityPoint = 1.0)
             .modules(
-                new ModuleWiring("Front Left", 4, 3, 12, -0.14),
+                new ModuleWiring("Front Left", 4, 3, 12, -0.14, true, false),
                 new ModuleWiring("Front Right", 8, 7, 11, 0.11),
                 new ModuleWiring("Back Left", 2, 1, 9, -0.03),
                 new ModuleWiring("Back Right", 6, 5, 10, 0.37))
@@ -46,19 +48,38 @@ class ConfigValueSemanticsTest {
 
     assertEquals("OverCANivore", cfg.canBus.getName());
     assertEquals(cfg.canBus, cfg.frontLeft.canBus());
-    assertEquals(
-        110.0, cfg.frontLeft.driveMotorConfig().CurrentLimits.StatorCurrentLimit, kEpsilon);
-    assertEquals(55.0, cfg.frontLeft.driveMotorConfig().CurrentLimits.SupplyCurrentLimit, kEpsilon);
-    assertEquals(
-        110.0, cfg.frontLeft.driveMotorConfig().TorqueCurrent.PeakForwardTorqueCurrent, kEpsilon);
+    assertEquals(110.0, cfg.frontLeft.driveStatorCurrentLimitAmps(), kEpsilon);
+    assertEquals(55.0, cfg.frontLeft.driveSupplyCurrentLimitAmps(), kEpsilon);
     assertEquals(2.2, cfg.brakeDragKSAmps, kEpsilon);
     assertEquals(0.42, cfg.brakeDragKVAmpsPerWheelRps, kEpsilon);
     assertTrue(cfg.frontLeft.useTorqueCurrentControl());
+    assertTrue(cfg.frontLeft.driveInverted());
 
-    TalonFXConfiguration copyA = cfg.frontLeft.driveMotorConfig();
-    copyA.Slot1.withKS(99.0);
-    assertEquals(2.2, cfg.frontLeft.driveMotorConfig().Slot1.kS, kEpsilon);
-    assertNotSame(cfg.frontLeft.driveMotorConfig(), cfg.frontRight.driveMotorConfig());
+    // Phoenix translation happens strictly at the Phoenix adapter seam.
+    TalonFXConfiguration driveA =
+        PhoenixSwerveConfigTranslator.buildDriveConfig(cfg.frontLeft, cfg.phoenixCustomizers);
+    TalonFXConfiguration driveB =
+        PhoenixSwerveConfigTranslator.buildDriveConfig(cfg.frontRight, cfg.phoenixCustomizers);
+    TalonFXConfiguration turnA =
+        PhoenixSwerveConfigTranslator.buildTurnConfig(cfg.frontLeft, cfg.phoenixCustomizers);
+    CanCoderConfig ccA =
+        PhoenixSwerveConfigTranslator.buildEncoderConfig(cfg.frontLeft, cfg.phoenixCustomizers);
+
+    assertEquals(NeutralModeValue.Brake, driveA.MotorOutput.NeutralMode);
+    assertEquals(NeutralModeValue.Coast, turnA.MotorOutput.NeutralMode);
+    assertEquals(110.0, driveA.CurrentLimits.StatorCurrentLimit, kEpsilon);
+    assertEquals(55.0, driveA.CurrentLimits.SupplyCurrentLimit, kEpsilon);
+    assertEquals(110.0, driveA.TorqueCurrent.PeakForwardTorqueCurrent, kEpsilon);
+    assertEquals(1.0, driveA.TorqueCurrent.TorqueNeutralDeadband, kEpsilon);
+    assertEquals(12.0, driveA.Voltage.PeakForwardVoltage, kEpsilon);
+    assertEquals(-12.0, driveA.Voltage.PeakReverseVoltage, kEpsilon);
+    assertEquals(2.2, driveA.Slot1.kS, kEpsilon);
+    assertEquals(0.42, driveA.Slot1.kV, kEpsilon);
+    assertEquals(0.05, driveA.ClosedLoopRamps.VoltageClosedLoopRampPeriod, kEpsilon);
+    assertEquals(12, ccA.CanCoderId);
+    assertEquals(-0.14, ccA.Offset, kEpsilon);
+    assertEquals(1.0, ccA.absoluteDiscontinuityPoint, kEpsilon);
+    assertNotSame(driveA, driveB);
   }
 
   @Test

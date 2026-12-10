@@ -93,8 +93,8 @@ along with how to read its logs and tune it on a real robot.
   ```java
   SlipAwarePoseEstimator.Config estConfig =
       SlipAwarePoseEstimator.Config.builder()
-          .slip(s -> s.reactionThresholdMps2(6.0))
-          .vision(v -> v.trustScale(1.2))
+          .set(PoseEstimatorParam.DoubleParam.SLIP_REACTION_THRESHOLD_MPS2, 6.0)
+          .set(PoseEstimatorParam.DoubleParam.VISION_TRUST_SCALE, 1.2)
           .build();
   ```
 - **Safe setters:** Values are clamped to safe ranges (and cross-field invariants like

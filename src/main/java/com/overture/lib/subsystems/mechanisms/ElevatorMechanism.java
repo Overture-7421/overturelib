@@ -5,9 +5,8 @@
 package com.overture.lib.subsystems.mechanisms;
 
 import com.ctre.phoenix6.CANBus;
-import com.ctre.phoenix6.signals.GravityTypeValue;
-import com.ctre.phoenix6.signals.NeutralModeValue;
-import com.overture.lib.subsystems.swerve.CoastRequest;
+import com.overture.lib.subsystems.CoastRequest;
+import com.overture.lib.subsystems.NeutralMode;
 import com.overture.lib.utils.Logging;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
@@ -26,7 +25,7 @@ import org.wpilib.command2.Command;
  * #getExtensionFraction()} so {@code SwerveChassis} can prevent tipping when raised, and wires up
  * {@link com.overture.lib.energy.EnergyBudget}, {@link Logging}, and SysId.
  */
-public class ElevatorMechanism extends BaseMechanism {
+public class ElevatorMechanism extends PositionalMechanism {
   /** Read-only configuration bundle for {@link ElevatorMechanism}, built via {@link #builder}. */
   public static final class Config {
     private final MechanismMotorConfig motorConfig;
@@ -141,7 +140,7 @@ public class ElevatorMechanism extends BaseMechanism {
 
       /** Starts an elevator builder defaulting to Brake mode so the carriage will not drop. */
       private Builder(String name, int leaderCanId, CANBus canBus) {
-        super(name, leaderCanId, canBus, NeutralModeValue.Brake, CoastRequest.ALWAYS_BRAKE);
+        super(name, leaderCanId, canBus, NeutralMode.BRAKE, CoastRequest.ALWAYS_BRAKE);
       }
 
       @Override
@@ -310,7 +309,7 @@ public class ElevatorMechanism extends BaseMechanism {
             new MechanismMotorConfig(
                 this,
                 rotPerMeter,
-                GravityTypeValue.Elevator_Static,
+                MechanismMotorConfig.GravityCompensation.ELEVATOR_STATIC,
                 softLimitsEnabled,
                 maxHeightMeters,
                 softLimitsEnabled,
@@ -341,9 +340,6 @@ public class ElevatorMechanism extends BaseMechanism {
   }
 
   private final Config config;
-  private final MechanismHomingHelper homing;
-  private double targetMeters;
-  private double manualOffsetMeters = 0.0;
 
   /**
    * Creates an {@code ElevatorMechanism} wired to real Phoenix 6 motors and sensors. Call directly
@@ -364,22 +360,35 @@ public class ElevatorMechanism extends BaseMechanism {
   ElevatorMechanism(
       Config config, MechanismIO io, DoubleSupplier clockSeconds, BooleanSupplier enabledSupplier) {
     super(
-        Objects.requireNonNull(config, "config").motorConfig(), io, clockSeconds, enabledSupplier);
+        Objects.requireNonNull(config, "config").motorConfig(),
+        io,
+        clockSeconds,
+        enabledSupplier,
+        config.homingConfig(),
+        resolveInitialSeedMechanismUnits(
+            config.motorConfig(),
+            config.startingHeightMeters(),
+            config.minHeightMeters(),
+            config.maxHeightMeters(),
+            true,
+            v -> v));
     this.config = config;
-    this.homing = new MechanismHomingHelper(config.homingConfig());
-    if (Double.isFinite(config.startingHeightMeters())
-        && config.motorConfig().absoluteEncoder() == null) {
-      double seed =
-          MechanismMath.clamp(
-              config.startingHeightMeters(), config.minHeightMeters(), config.maxHeightMeters());
-      io.setSensorPosition(seed);
-      io.updateInputs(inputs);
-      this.targetMeters = seed;
-    } else {
-      this.targetMeters =
-          MechanismMath.clamp(
-              inputs.positionMechanismUnits, config.minHeightMeters(), config.maxHeightMeters());
-    }
+    initializeTargetFromSensor();
+  }
+
+  @Override
+  protected double toMechanismUnits(double userUnits) {
+    return userUnits;
+  }
+
+  @Override
+  protected double fromMechanismUnits(double mechanismUnits) {
+    return mechanismUnits;
+  }
+
+  @Override
+  protected double clampUserUnits(double userUnits) {
+    return MechanismMath.clamp(userUnits, config.minHeightMeters(), config.maxHeightMeters());
   }
 
   /**
@@ -401,13 +410,7 @@ public class ElevatorMechanism extends BaseMechanism {
    * @param arbitraryFeedForwardVolts extra voltage added on top of PID and normal feedforward
    */
   public void setTargetMeters(double meters, double arbitraryFeedForwardVolts) {
-    targetMeters =
-        MechanismMath.clamp(
-            meters + manualOffsetMeters, config.minHeightMeters(), config.maxHeightMeters());
-    if (!homing.isClosedLoopAllowed()) {
-      return;
-    }
-    io.setMotionMagicPosition(targetMeters, arbitraryFeedForwardVolts);
+    commandMotionMagicTarget(meters, arbitraryFeedForwardVolts);
   }
 
   /**
@@ -421,16 +424,7 @@ public class ElevatorMechanism extends BaseMechanism {
    * @param accelerationScale fraction/multiplier of configured acceleration (e.g. {@code 0.4})
    */
   public void setTargetMetersSlow(double meters, double velocityScale, double accelerationScale) {
-    targetMeters =
-        MechanismMath.clamp(
-            meters + manualOffsetMeters, config.minHeightMeters(), config.maxHeightMeters());
-    if (!homing.isClosedLoopAllowed()) {
-      return;
-    }
-    double cruise = Math.max(0.01, motorConfig.motionMagicCruiseVelocity() * velocityScale);
-    double accel = Math.max(0.01, motorConfig.motionMagicAcceleration() * accelerationScale);
-    io.setDynamicMotionMagicPosition(
-        targetMeters, cruise, accel, motorConfig.motionMagicJerk(), 0.0);
+    commandDynamicMotionMagicSlow(meters, velocityScale, accelerationScale, 0.0);
   }
 
   /**
@@ -439,7 +433,7 @@ public class ElevatorMechanism extends BaseMechanism {
    * @return measured height in meters
    */
   public double getHeightMeters() {
-    return inputs.positionMechanismUnits;
+    return getPositionUserUnits();
   }
 
   /**
@@ -449,7 +443,7 @@ public class ElevatorMechanism extends BaseMechanism {
    * @return measured vertical speed in m/s
    */
   public double getVelocityMetersPerSec() {
-    return inputs.velocityMechanismUnitsPerSec;
+    return getVelocityUserUnitsPerSec();
   }
 
   /**
@@ -458,7 +452,7 @@ public class ElevatorMechanism extends BaseMechanism {
    * @return active target height in meters
    */
   public double getTargetMeters() {
-    return targetMeters;
+    return targetUserUnits;
   }
 
   /**
@@ -467,7 +461,7 @@ public class ElevatorMechanism extends BaseMechanism {
    * @return absolute height error in meters
    */
   public double getErrorMeters() {
-    return Math.abs(targetMeters - getHeightMeters());
+    return Math.abs(targetUserUnits - getHeightMeters());
   }
 
   /**
@@ -490,9 +484,9 @@ public class ElevatorMechanism extends BaseMechanism {
    * @return {@code true} when settled at the target height
    */
   public boolean isAtTarget() {
-    return homing.isHomed()
+    return isHomed()
         && MechanismMath.isWithinTolerance(
-            getHeightMeters(), targetMeters, config.toleranceMeters());
+            getHeightMeters(), targetUserUnits, config.toleranceMeters());
   }
 
   /**
@@ -503,19 +497,9 @@ public class ElevatorMechanism extends BaseMechanism {
    * @return {@code true} when within tolerance of {@code heightMeters}
    */
   public boolean isAtHeight(double heightMeters) {
-    return homing.isHomed()
+    return isHomed()
         && MechanismMath.isWithinTolerance(
             getHeightMeters(), heightMeters, config.toleranceMeters());
-  }
-
-  /**
-   * Returns {@code true} if the elevator's zero position is trusted (always {@code true} unless
-   * {@link HomingConfig} requires homing before moving).
-   *
-   * @return {@code true} if homed
-   */
-  public boolean isHomed() {
-    return homing.isHomed();
   }
 
   /**
@@ -525,12 +509,7 @@ public class ElevatorMechanism extends BaseMechanism {
    * @param meters known physical height right now, in meters
    */
   public void resetPositionMeters(double meters) {
-    double clamped =
-        MechanismMath.clamp(meters, config.minHeightMeters(), config.maxHeightMeters());
-    io.setSensorPosition(clamped);
-    inputs.positionMechanismUnits = clamped;
-    targetMeters = clamped;
-    homing.markHomed();
+    resetPositionUserUnits(meters);
   }
 
   /**
@@ -541,14 +520,7 @@ public class ElevatorMechanism extends BaseMechanism {
    * @param deltaMeters amount to add to the trim offset, in meters
    */
   public void addOffsetMeters(double deltaMeters) {
-    if (Double.isFinite(deltaMeters)) {
-      manualOffsetMeters += deltaMeters;
-    }
-  }
-
-  /** Resets any live operator trim offset back to {@code 0.0} meters. */
-  public void clearOffset() {
-    manualOffsetMeters = 0.0;
+    addOffsetUserUnits(deltaMeters);
   }
 
   /**
@@ -557,7 +529,7 @@ public class ElevatorMechanism extends BaseMechanism {
    * @return active trim offset in meters
    */
   public double getOffsetMeters() {
-    return manualOffsetMeters;
+    return manualOffsetUserUnits;
   }
 
   /**
@@ -595,34 +567,16 @@ public class ElevatorMechanism extends BaseMechanism {
     return holdMeters(meters).until(this::isAtTarget);
   }
 
-  /**
-   * Returns a command that runs <em>hard-stop homing</em>: gently pushes the elevator into its
-   * physical stop (temporarily ignoring soft limits), waits until contact settles, stops the motor,
-   * resets height to {@code homedPositionUnits}, and marks the elevator homed.
-   *
-   * @return hard-stop homing command
-   * @throws IllegalStateException if {@link Config.Builder#homing(HomingConfig)} was not called
-   */
-  public Command homeCommand() {
-    return homing.createHomeCommand(
-        this, io::setVoltageIgnoringSoftLimits, this::resetPositionMeters);
-  }
-
   @Override
   protected boolean isLinearSysId() {
     return true;
   }
 
   @Override
-  protected void onPeriodic(double dtSeconds, double timestampSeconds) {
-    homing.update(getVelocityMetersPerSec(), getMaxStatorCurrentAmps(), dtSeconds);
-  }
-
-  @Override
   protected void logMechanismTelemetry() {
     String prefix = logPrefix();
     Logging.logDouble(prefix + "/HeightM", getHeightMeters(), "m", Logging.Destination.BOTH);
-    Logging.logDouble(prefix + "/TargetM", targetMeters, "m", Logging.Destination.LOG_ONLY);
+    Logging.logDouble(prefix + "/TargetM", targetUserUnits, "m", Logging.Destination.LOG_ONLY);
     Logging.logDouble(
         prefix + "/VelocityMps", getVelocityMetersPerSec(), "m/s", Logging.Destination.LOG_ONLY);
     Logging.logBoolean(prefix + "/AtTarget", isAtTarget(), Logging.Destination.LOG_ONLY);

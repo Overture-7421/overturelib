@@ -123,6 +123,15 @@ class HardwareConfigQueueTest {
   }
 
   @Test
+  void enqueueNeutralModeUsesInjectedTestExecutor() {
+    List<String> executed = new ArrayList<>();
+    HardwareConfigQueue.setExecutorForTesting(Runnable::run);
+    HardwareConfigQueue.enqueueNeutralMode(true, () -> executed.add("neutral-coast"));
+    HardwareConfigQueue.enqueueNeutralMode(false, () -> executed.add("neutral-brake"));
+    assertEquals(List.of("neutral-coast", "neutral-brake"), executed);
+  }
+
+  @Test
   void awaitIdleWaitsForInFlightBackgroundTask() {
     List<String> executed = Collections.synchronizedList(new ArrayList<>());
     HardwareConfigQueue.enqueue(() -> {

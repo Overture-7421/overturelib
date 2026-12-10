@@ -9,7 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.CANBus;
-import com.ctre.phoenix6.signals.NeutralModeValue;
+import com.overture.lib.subsystems.NeutralMode;
 import com.overture.lib.utils.Logging;
 import com.overture.lib.utils.MockLogSink;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -47,7 +47,7 @@ class RollerMechanismTest {
   void runsGatedVoltageVelocityAndDebouncedStallCapture() {
     RollerMechanism.Config cfg =
         RollerMechanism.Config.builder("Indexer", 25, new CANBus("rio"))
-            .neutralMode(NeutralModeValue.Brake)
+            .neutralMode(NeutralMode.BRAKE)
             .stallDetection(new StallDetectionConfig(25.0, 5.0, 0.10))
             .build();
 

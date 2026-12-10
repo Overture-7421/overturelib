@@ -5,8 +5,8 @@
 package com.overture.lib.math;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
-import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.overture.lib.subsystems.swerve.ModuleWiring;
 import com.overture.lib.subsystems.swerve.SwerveChassisConfig;
 import org.junit.jupiter.api.Test;
@@ -75,25 +75,17 @@ class UnitsContractTest {
     assertEquals(0.1016, config.frontLeft.wheelDiameterMeters(), 1e-12);
     assertEquals(7.03, config.frontLeft.driveGearRatio(), 1e-12);
     assertEquals(21.4, config.frontLeft.turnGearRatio(), 1e-12);
-
-    var driveCfg = config.frontLeft.driveMotorConfig();
-    var turnCfg = config.frontLeft.turnMotorConfig();
-    assertEquals(NeutralModeValue.Brake, driveCfg.MotorOutput.NeutralMode);
-    assertEquals(NeutralModeValue.Coast, turnCfg.MotorOutput.NeutralMode);
-    assertEquals(40.0, driveCfg.CurrentLimits.SupplyCurrentLowerLimit, 1e-12);
+    assertEquals(40.0, config.frontLeft.driveSupplyCurrentLowerLimitAmps(), 1e-12);
     assertEquals(
-        config.profile.statorCurrentLimitAmps(), driveCfg.CurrentLimits.StatorCurrentLimit, 1e-12);
-    assertEquals(80.0, turnCfg.CurrentLimits.StatorCurrentLimit, 1e-12);
-
-    assertEquals(0.0, driveCfg.OpenLoopRamps.VoltageOpenLoopRampPeriod, 1e-12);
-    assertEquals(0.0, driveCfg.ClosedLoopRamps.VoltageClosedLoopRampPeriod, 1e-12);
-
-    assertEquals(12.0, driveCfg.Voltage.PeakForwardVoltage, 1e-12);
-    assertEquals(-12.0, driveCfg.Voltage.PeakReverseVoltage, 1e-12);
+        config.profile.statorCurrentLimitAmps(),
+        config.frontLeft.driveStatorCurrentLimitAmps(),
+        1e-12);
+    assertEquals(40.0, config.frontLeft.turnSupplyCurrentLimitAmps(), 1e-12);
+    assertEquals(75.0, config.frontLeft.turnKP(), 1e-12);
   }
 
   @Test
-  void resolvedModuleConfigsDoNotShareGainObjects() {
+  void resolvedModuleConfigsHaveIndependentValueSemantics() {
     SwerveChassisConfig config =
         SwerveChassisConfig.builder()
             .canBus("rio")
@@ -106,14 +98,9 @@ class UnitsContractTest {
                 new ModuleWiring("BR", 7, 8, 13, 0.0))
             .build();
 
-    var a = config.frontLeft.turnMotorConfig();
-    var b = config.frontRight.turnMotorConfig();
-    a.Slot0.withKP(40);
-    b.Slot0.withKP(12);
-
-    assertEquals(40.0, a.Slot0.kP, 1e-12);
-    assertEquals(12.0, b.Slot0.kP, 1e-12);
-    assertEquals(75.0, config.frontLeft.turnMotorConfig().Slot0.kP, 1e-12);
+    assertNotEquals(config.frontLeft, config.frontRight);
+    assertEquals(75.0, config.frontLeft.turnKP(), 1e-12);
+    assertEquals(75.0, config.frontRight.turnKP(), 1e-12);
   }
 
   /**
