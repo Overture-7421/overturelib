@@ -1,0 +1,322 @@
+// Copyright (c) FIRST and other WPILib contributors.
+// Open Source Software; you can modify and/or share it under the terms of
+// the WPILib BSD license file in the root directory of this project.
+
+package com.overture.lib.subsystems.mechanisms;
+
+import com.ctre.phoenix6.BaseStatusSignal;
+import com.ctre.phoenix6.StatusSignal;
+import com.ctre.phoenix6.configs.MotorOutputConfigs;
+import com.ctre.phoenix6.configs.TalonFXConfiguration;
+import com.ctre.phoenix6.controls.DynamicMotionMagicVoltage;
+import com.ctre.phoenix6.controls.MotionMagicVelocityVoltage;
+import com.ctre.phoenix6.controls.MotionMagicVoltage;
+import com.ctre.phoenix6.controls.PositionVoltage;
+import com.ctre.phoenix6.controls.VelocityVoltage;
+import com.ctre.phoenix6.controls.VoltageOut;
+import com.ctre.phoenix6.signals.NeutralModeValue;
+import com.overture.lib.energy.MechanismCurrentLimiter;
+import com.overture.lib.motorcontrollers.OverTalonFX;
+import com.overture.lib.sensors.OverCANCoder;
+import com.overture.lib.utils.HardwareConfigQueue;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import org.wpilib.units.measure.Angle;
+import org.wpilib.units.measure.AngularVelocity;
+import org.wpilib.units.measure.Current;
+import org.wpilib.units.measure.Temperature;
+import org.wpilib.units.measure.Voltage;
+
+/**
+ * Production Phoenix 6 implementation of {@link MechanismIO}, owning leader and follower {@link
+ * OverTalonFX} controllers, an optional {@link OverCANCoder}, batched CAN status signals, reusable
+ * zero-allocation control requests, {@link MechanismCurrentLimiter}, and serialized neutral-mode
+ * updates through {@link HardwareConfigQueue}.
+ */
+final class PhoenixMechanismIO implements MechanismIO {
+  private static final double kSlowSignalHz = 4.0;
+  private static final double kMediumSignalHz = 50.0;
+  private static final double kConfigApplyTimeoutSec = 0.05;
+
+  private final OverTalonFX leader;
+  private final OverTalonFX[] allMotors;
+  private final OverCANCoder absoluteEncoder;
+  private final double absoluteEncoderRatio;
+  private final MechanismCurrentLimiter currentLimiter;
+  private final MotorOutputConfigs baseMotorOutput;
+
+  private final StatusSignal<Angle> positionSignal;
+  private final StatusSignal<AngularVelocity> velocitySignal;
+  private final StatusSignal<Voltage> voltageSignal;
+  private final StatusSignal<Current>[] supplySignals;
+  private final StatusSignal<Current>[] statorSignals;
+  private final StatusSignal<Temperature>[] tempSignals;
+  private final StatusSignal<Angle> absEncoderSignal;
+  private final BaseStatusSignal[] batchedSignals;
+
+  private final VoltageOut voltageReq;
+  private final PositionVoltage positionReq;
+  private final MotionMagicVoltage motionMagicReq;
+  private final DynamicMotionMagicVoltage dynamicMotionMagicReq;
+  private final VelocityVoltage velocityReq;
+  private final MotionMagicVelocityVoltage motionMagicVelocityReq;
+
+  /**
+   * Constructs Phoenix 6 devices, applies configurations, binds followers, seeds startup absolute
+   * position when configured, and prepares batched CAN status signals.
+   *
+   * @param config resolved immutable mechanism motor configuration
+   */
+  @SuppressWarnings("unchecked")
+  PhoenixMechanismIO(MechanismMotorConfig config) {
+    Objects.requireNonNull(config, "config");
+    TalonFXConfiguration talonConfig = config.toTalonFXConfiguration();
+    this.baseMotorOutput = copyMotorOutput(talonConfig.MotorOutput);
+
+    AbsoluteEncoderConfig absCfg = config.absoluteEncoder();
+    this.absoluteEncoder =
+        absCfg != null ? new OverCANCoder(absCfg.canCoder(), config.canBus()) : null;
+    this.absoluteEncoderRatio = absCfg != null ? absCfg.sensorToMechanismRatio() : 1.0;
+
+    this.allMotors = createMotors(config, talonConfig);
+    this.leader = allMotors[0];
+    this.currentLimiter =
+        new MechanismCurrentLimiter(
+            talonConfig.CurrentLimits, 0.0, config.supplyCurrentLimitAmps(), allMotors);
+
+    boolean foc = config.enableFOC();
+    this.voltageReq = new VoltageOut(0.0).withEnableFOC(foc);
+    this.positionReq = new PositionVoltage(0.0).withEnableFOC(foc);
+    this.motionMagicReq = new MotionMagicVoltage(0.0).withEnableFOC(foc);
+    this.dynamicMotionMagicReq = new DynamicMotionMagicVoltage(0.0, 0.0, 0.0).withEnableFOC(foc);
+    this.velocityReq = new VelocityVoltage(0.0).withEnableFOC(foc);
+    this.motionMagicVelocityReq = new MotionMagicVelocityVoltage(0.0).withEnableFOC(foc);
+
+    this.positionSignal = leader.getPosition(false);
+    this.velocitySignal = leader.getVelocity(false);
+    this.voltageSignal = leader.getMotorVoltage(false);
+    this.supplySignals = new StatusSignal[allMotors.length];
+    this.statorSignals = new StatusSignal[allMotors.length];
+    this.tempSignals = new StatusSignal[allMotors.length];
+    this.absEncoderSignal =
+        absoluteEncoder != null ? absoluteEncoder.getAbsolutePosition(false) : null;
+    this.batchedSignals = collectAndConfigureSignals(config);
+
+    seedStartupAbsoluteEncoderIfNeeded(absCfg);
+    BaseStatusSignal.refreshAll(batchedSignals);
+  }
+
+  /** Constructs the leader TalonFX and binds all mechanically linked followers. */
+  private static OverTalonFX[] createMotors(
+      MechanismMotorConfig config, TalonFXConfiguration talonConfig) {
+    List<FollowerConfig> followerConfigs = config.followers();
+    OverTalonFX[] motors = new OverTalonFX[1 + followerConfigs.size()];
+    motors[0] = new OverTalonFX(talonConfig, config.leaderCanId(), config.canBus());
+    for (int i = 0; i < followerConfigs.size(); i++) {
+      FollowerConfig fc = followerConfigs.get(i);
+      OverTalonFX follower = new OverTalonFX(talonConfig, fc.canId(), config.canBus());
+      follower.setFollow(config.leaderCanId(), fc.opposed());
+      motors[i + 1] = follower;
+    }
+    return motors;
+  }
+
+  /** Subscribes status signals at tailored CAN publish frequencies and returns one batch array. */
+  private BaseStatusSignal[] collectAndConfigureSignals(MechanismMotorConfig config) {
+    List<BaseStatusSignal> all = new ArrayList<>(4 + allMotors.length * 3);
+    positionSignal.setUpdateFrequency(config.positionUpdateHz());
+    velocitySignal.setUpdateFrequency(config.velocityUpdateHz());
+    voltageSignal.setUpdateFrequency(kMediumSignalHz);
+    all.add(positionSignal);
+    all.add(velocitySignal);
+    all.add(voltageSignal);
+
+    for (int i = 0; i < allMotors.length; i++) {
+      supplySignals[i] = allMotors[i].getSupplyCurrent(false);
+      statorSignals[i] = allMotors[i].getStatorCurrent(false);
+      tempSignals[i] = allMotors[i].getDeviceTemp(false);
+      supplySignals[i].setUpdateFrequency(kMediumSignalHz);
+      statorSignals[i].setUpdateFrequency(kMediumSignalHz);
+      tempSignals[i].setUpdateFrequency(kSlowSignalHz);
+      all.add(supplySignals[i]);
+      all.add(statorSignals[i]);
+      all.add(tempSignals[i]);
+    }
+    if (absEncoderSignal != null) {
+      absEncoderSignal.setUpdateFrequency(config.positionUpdateHz());
+      all.add(absEncoderSignal);
+    }
+    return all.toArray(BaseStatusSignal[]::new);
+  }
+
+  /** Seeds the leader rotor sensor once at boot when using {@code SEED_ON_STARTUP} mode. */
+  private void seedStartupAbsoluteEncoderIfNeeded(AbsoluteEncoderConfig absCfg) {
+    if (absCfg == null
+        || absCfg.mode() != AbsoluteEncoderConfig.FeedbackMode.SEED_ON_STARTUP
+        || absEncoderSignal == null) {
+      return;
+    }
+    absEncoderSignal.refresh();
+    double absRot = absEncoderSignal.getValueAsDouble();
+    if (Double.isFinite(absRot)) {
+      leader.setPosition(absRot / absoluteEncoderRatio);
+    }
+  }
+
+  @Override
+  public void updateInputs(Inputs inputs) {
+    BaseStatusSignal.refreshAll(batchedSignals);
+    inputs.positionMechanismUnits = positionSignal.getValueAsDouble();
+    inputs.velocityMechanismUnitsPerSec = velocitySignal.getValueAsDouble();
+    inputs.appliedVolts = voltageSignal.getValueAsDouble();
+    aggregateMotorSignals(inputs);
+    if (absoluteEncoder != null && absEncoderSignal != null) {
+      absoluteEncoder.updateConnectionAlert();
+      inputs.absoluteEncoderConnected = absoluteEncoder.isConnected();
+      inputs.absoluteEncoderPositionUnits =
+          absEncoderSignal.getValueAsDouble() / absoluteEncoderRatio;
+    } else {
+      inputs.absoluteEncoderConnected = true;
+      inputs.absoluteEncoderPositionUnits = Double.NaN;
+    }
+  }
+
+  /**
+   * Aggregates supply/stator currents, max temperature, and connection alerts across all motors.
+   */
+  private void aggregateMotorSignals(Inputs inputs) {
+    double sumSupply = 0.0;
+    double maxStator = 0.0;
+    double maxTemp = 0.0;
+    boolean followersOk = true;
+    for (int i = 0; i < allMotors.length; i++) {
+      allMotors[i].updateConnectionAlert();
+      if (i == 0) {
+        inputs.leaderConnected = allMotors[0].isConnected();
+      } else {
+        followersOk &= allMotors[i].isConnected();
+      }
+      double supply = supplySignals[i].getValueAsDouble();
+      if (Double.isFinite(supply) && supply > 0.0) {
+        sumSupply += supply;
+      }
+      double stator = Math.abs(statorSignals[i].getValueAsDouble());
+      if (Double.isFinite(stator) && stator > maxStator) {
+        maxStator = stator;
+      }
+      double temp = tempSignals[i].getValueAsDouble();
+      if (Double.isFinite(temp) && temp > maxTemp) {
+        maxTemp = temp;
+      }
+    }
+    inputs.allFollowersConnected = followersOk;
+    inputs.totalSupplyCurrentAmps = sumSupply;
+    inputs.maxStatorCurrentAmps = maxStator;
+    inputs.maxTempCelsius = maxTemp;
+  }
+
+  @Override
+  public void setVoltage(double volts) {
+    leader.setControl(voltageReq.withOutput(volts).withIgnoreSoftwareLimits(false));
+  }
+
+  @Override
+  public void setVoltageIgnoringSoftLimits(double volts) {
+    leader.setControl(voltageReq.withOutput(volts).withIgnoreSoftwareLimits(true));
+  }
+
+  @Override
+  public void setPosition(
+      double mechanismUnits, double velocityUnitsPerSec, double arbitraryFeedForwardVolts) {
+    leader.setControl(
+        positionReq
+            .withPosition(mechanismUnits)
+            .withVelocity(velocityUnitsPerSec)
+            .withFeedForward(arbitraryFeedForwardVolts));
+  }
+
+  @Override
+  public void setMotionMagicPosition(double mechanismUnits, double arbitraryFeedForwardVolts) {
+    leader.setControl(
+        motionMagicReq.withPosition(mechanismUnits).withFeedForward(arbitraryFeedForwardVolts));
+  }
+
+  @Override
+  public void setDynamicMotionMagicPosition(
+      double mechanismUnits,
+      double cruiseVelocityUnitsPerSec,
+      double accelerationUnitsPerSec2,
+      double jerkUnitsPerSec3,
+      double arbitraryFeedForwardVolts) {
+    leader.setControl(
+        dynamicMotionMagicReq
+            .withPosition(mechanismUnits)
+            .withVelocity(cruiseVelocityUnitsPerSec)
+            .withAcceleration(accelerationUnitsPerSec2)
+            .withJerk(jerkUnitsPerSec3)
+            .withFeedForward(arbitraryFeedForwardVolts));
+  }
+
+  @Override
+  public void setVelocity(double velocityUnitsPerSec, double arbitraryFeedForwardVolts) {
+    leader.setControl(
+        velocityReq.withVelocity(velocityUnitsPerSec).withFeedForward(arbitraryFeedForwardVolts));
+  }
+
+  @Override
+  public void setMotionMagicVelocity(double velocityUnitsPerSec, double arbitraryFeedForwardVolts) {
+    leader.setControl(
+        motionMagicVelocityReq
+            .withVelocity(velocityUnitsPerSec)
+            .withFeedForward(arbitraryFeedForwardVolts));
+  }
+
+  @Override
+  public void setSensorPosition(double mechanismUnits) {
+    leader.setPosition(mechanismUnits);
+  }
+
+  @Override
+  public void setSupplyCurrentLimitAmps(double totalSubsystemAmps) {
+    currentLimiter.applyTotalLimitAmps(totalSubsystemAmps);
+  }
+
+  @Override
+  public void setNeutralCoast(boolean coast) {
+    MotorOutputConfigs next =
+        copyMotorOutput(baseMotorOutput)
+            .withNeutralMode(coast ? NeutralModeValue.Coast : baseMotorOutput.NeutralMode);
+    HardwareConfigQueue.enqueueWhenSimEnabled(() -> {
+      for (OverTalonFX motor : allMotors) {
+        motor.getConfigurator().apply(next, kConfigApplyTimeoutSec);
+      }
+    });
+  }
+
+  @Override
+  public int getMotorCount() {
+    return allMotors.length;
+  }
+
+  @Override
+  public void close() {
+    for (OverTalonFX motor : allMotors) {
+      motor.close();
+    }
+    if (absoluteEncoder != null) {
+      absoluteEncoder.close();
+    }
+  }
+
+  /** Defensively copies {@link MotorOutputConfigs} to avoid cross-thread mutation. */
+  private static MotorOutputConfigs copyMotorOutput(MotorOutputConfigs src) {
+    return new MotorOutputConfigs()
+        .withInverted(src.Inverted)
+        .withNeutralMode(src.NeutralMode)
+        .withDutyCycleNeutralDeadband(src.DutyCycleNeutralDeadband)
+        .withPeakForwardDutyCycle(src.PeakForwardDutyCycle)
+        .withPeakReverseDutyCycle(src.PeakReverseDutyCycle)
+        .withControlTimesyncFreqHz(src.ControlTimesyncFreqHz);
+  }
+}

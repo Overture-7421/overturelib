@@ -209,3 +209,27 @@ List<Pose2d> poses = SwerveChassis.replay(chassisConfig, frames);
 `OvertureLoop` and `SwerveChassis` automatically time each stage using monotonic wall time and alert on overruns (> 20 ms) or hot drive/turn motors (> 80 C default, tunable via `motorTempWarnC(...)`).
 
 **Watch in logs:** `/Swerve/LoopTime/Total`, `/Swerve/LoopTime/Sensors`, `/Swerve/LoopTime/Odometry`, `/Swerve/LoopTime/Dynamics`, `/Swerve/Modules/<n>/DriveTempC`.
+
+---
+
+## 13. Ready-to-Use Competition Mechanisms (`com.overture.lib.subsystems.mechanisms`)
+
+Build elevators, arms/wrists/hoods, wrap-around or dual-encoder CRT turrets, flywheels, and rollers in one declarative builder with automatic `EnergyBudget` throttling, batched CAN reads, disconnection/temperature alerts, SysId, and `Logging`:
+
+```java
+TurretMechanism turret = new TurretMechanism(
+    TurretMechanism.Config.builder("Turret", 26, mechBus)
+        .gearRatio(50.0)
+        .rangeDegrees(-205.0, 205.0)
+        .pid(68.0, 0.0, 2.0).feedforward(0.0, 4.88).motionMagic(2.2, 14.0)
+        .currentLimitsAmps(60.0, 35.0)
+        .dualEncoders(DualEncoderConfig.of(enc1, enc2, 100.0, 28.0, 26.0))
+        .build());
+turret.registerWithEnergyBudget(chassis.getEnergyBudget(), EnergyBudget.kPriorityCritical);
+turret.setDefaultCommand(
+    turret.trackSolution(this::solveHubShot, () -> chassis.getEstimatedPose().getRotation()));
+```
+
+See [documentation/mechanisms/README.md](../mechanisms/README.md) for all five mechanism recipes (`ElevatorMechanism`, `ArmMechanism`, `TurretMechanism`, `FlywheelMechanism`, `RollerMechanism`).
+
+**Watch in logs:** `/<Name>/AngleDeg` or `/<Name>/HeightM` or `/<Name>/VelocityRps`, `/<Name>/SupplyCurrentA`, `/Turret/DualEncoder/ResidualDeg`.
