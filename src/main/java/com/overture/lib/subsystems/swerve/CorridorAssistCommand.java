@@ -62,8 +62,8 @@ public final class CorridorAssistCommand extends Command {
   private final List<FieldCorridor> corridors;
   private final Config config;
 
-  private boolean active = false;
-  private double lastLateralErrorMeters = 0.0;
+  private volatile boolean active = false;
+  private volatile double lastLateralErrorMeters = 0.0;
 
   /**
    * Creates a corridor-assist command covering {@code corridors} with default centering gains.

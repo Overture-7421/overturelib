@@ -10,6 +10,7 @@ import com.overture.lib.utils.HardwareConfigQueue;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
+import org.wpilib.framework.RobotBase;
 
 /**
  * Shared asynchronous supply-current limiter for single- or multi-motor {@link TalonFX} mechanisms
@@ -55,7 +56,7 @@ public final class MechanismCurrentLimiter {
         Objects.requireNonNull(motors, "motors").length,
         motors.clone(),
         null,
-        HardwareConfigQueue::enqueue);
+        RobotBase.isSimulation() ? Runnable::run : HardwareConfigQueue::enqueue);
   }
 
   /** Package-private constructor injecting a deterministic config sink and queue for unit tests. */

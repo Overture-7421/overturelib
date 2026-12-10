@@ -164,6 +164,14 @@ class DriveToPoseCommandTest {
       }
       assertEquals(0, signFlips, "Off-center fixed shooter twitched while aiming");
       assertTrue(aim.isWithinMissRadius(0.05), "Expected settled aim within 5 cm miss radius");
+
+      // Re-scheduling aim after release must clear any stale ShotSolution so tick 0 never fires
+      // on the previous pose's solution.
+      aim.end(true);
+      assertEquals(null, aim.getLatestSolution());
+      assertFalse(aim.isWithinMissRadius(1.0));
+      aim.initialize();
+      assertEquals(null, aim.getLatestSolution());
     }
   }
 
