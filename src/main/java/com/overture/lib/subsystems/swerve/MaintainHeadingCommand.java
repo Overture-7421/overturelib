@@ -10,17 +10,17 @@ import java.util.function.BooleanSupplier;
 import java.util.function.DoubleSupplier;
 import org.wpilib.command2.Command;
 import org.wpilib.driverstation.RobotState;
-import org.wpilib.math.geometry.Rotation2d;
 
 /**
- * Non-requiring teleop heading-hold assist command inspired by Team 254's drive assist.
+ * Non-requiring teleop gyro yaw-rate damping assist command.
  *
  * <p>Layers a self-expiring {@link SpeedModifier} onto {@link SwerveChassis} without requiring the
- * chassis subsystem. Once the driver releases the rotation stick and the robot's yaw rate settles
- * below the configured threshold (default 10 deg/s for 0.25 s), the current field heading is
- * latched and actively held via {@link SwerveChassis#calculateHeadingOmega} to resist defender
- * pushes and asymmetric wheel drag. Automatically yields whenever the driver touches the rotation
- * stick or another higher-priority aiming modifier commands non-zero {@code desired.omega}.
+ * chassis subsystem. Whenever the driver's rotation stick is centered inside {@code inputDeadband}
+ * and no higher-priority aiming modifier is commanding {@code desired.omega}, commands a smooth
+ * counter-rotation proportional to measured gyro angular velocity ({@link
+ * HeadingHoldMath#computeDampingOmega}) to suppress weight-transfer yaw drift and defender pushes.
+ * Because it damps yaw rate rather than latching a heading angle, the robot never snaps back to an
+ * earlier heading after aiming, shooting, or releasing the rotation stick.
  */
 public final class MaintainHeadingCommand extends Command {
   private static final double kExternalOmegaOverrideRadPerSec = 0.02;
@@ -30,13 +30,12 @@ public final class MaintainHeadingCommand extends Command {
   private final HeadingHoldMath.Config config;
   private final BooleanSupplier enabledSupplier;
 
-  private volatile HeadingHoldMath.State holdState =
-      HeadingHoldMath.State.unlatched(Rotation2d.ZERO);
+  private volatile boolean dampingActive;
+  private volatile double lastDampingOmegaRadPerSec;
 
   /**
-   * Creates a maintain-heading assist command with default settle thresholds (0.05 deadband, 10
-   * deg/s settle rate, 0.25 s dwell). Prefer {@link SwerveChassis#maintainHeading(DoubleSupplier)}
-   * in robot code.
+   * Creates a gyro yaw-rate damping assist command with default thresholds and gain. Prefer {@link
+   * SwerveChassis#maintainHeading(DoubleSupplier)} in robot code.
    *
    * @param chassis target swerve chassis
    * @param rotationInput supplier returning the driver's raw rotation input (stick axis or rad/s)
@@ -46,12 +45,13 @@ public final class MaintainHeadingCommand extends Command {
   }
 
   /**
-   * Creates a maintain-heading assist command with custom {@link HeadingHoldMath.Config}. Prefer
-   * {@link SwerveChassis#maintainHeading(DoubleSupplier, HeadingHoldMath.Config)} in robot code.
+   * Creates a gyro yaw-rate damping assist command with custom {@link HeadingHoldMath.Config}.
+   * Prefer {@link SwerveChassis#maintainHeading(DoubleSupplier, HeadingHoldMath.Config)} in robot
+   * code.
    *
    * @param chassis target swerve chassis
    * @param rotationInput supplier returning the driver's rotation input
-   * @param config deadband and settle-time configuration
+   * @param config deadband, damping gain, and clamp configuration
    */
   public MaintainHeadingCommand(
       SwerveChassis chassis, DoubleSupplier rotationInput, HeadingHoldMath.Config config) {
@@ -72,19 +72,21 @@ public final class MaintainHeadingCommand extends Command {
 
   @Override
   public void initialize() {
-    holdState = HeadingHoldMath.State.unlatched(chassis.getEstimatedPose().getRotation());
+    dampingActive = false;
+    lastDampingOmegaRadPerSec = 0.0;
   }
 
   @Override
   public void execute() {
     double input = rotationInput.getAsDouble();
     boolean enabled = enabledSupplier.getAsBoolean();
-    chassis.addSpeedModifier((desired, state) -> applyHold(desired, state, enabled, input));
+    chassis.addSpeedModifier((desired, state) -> applyDamping(desired, state, enabled, input));
   }
 
   @Override
   public void end(boolean interrupted) {
-    holdState = HeadingHoldMath.State.unlatched(chassis.getEstimatedPose().getRotation());
+    dampingActive = false;
+    lastDampingOmegaRadPerSec = 0.0;
     logState();
   }
 
@@ -94,58 +96,51 @@ public final class MaintainHeadingCommand extends Command {
   }
 
   /**
-   * Returns whether heading hold is currently latched and actively correcting heading drift. Use
-   * this for dashboard indicators or tests.
+   * Returns whether gyro yaw-rate damping is currently armed (rotation stick neutral and no
+   * external aiming modifier overriding {@code desired.omega}).
    *
-   * @return {@code true} while holding the latched heading
+   * @return {@code true} while yaw-rate damping is active
    */
-  public boolean isHolding() {
-    return holdState.holding();
+  public boolean isActive() {
+    return dampingActive;
   }
 
   /**
-   * Returns the most recently latched field-relative heading (or current heading when unlatched).
-   * Use this for telemetry or debugging heading-hold behavior.
+   * Returns the most recent corrective angular velocity commanded by yaw-rate damping, in rad/s.
    *
-   * @return latched field-relative heading
+   * @return corrective angular velocity in rad/s ({@code 0.0} when inactive or within deadband)
    */
-  public Rotation2d getLatchedHeading() {
-    return holdState.latchedHeading();
+  public double getLastDampingOmegaRadPerSec() {
+    return lastDampingOmegaRadPerSec;
   }
 
-  /**
-   * Evaluates the hold state machine inside the chassis flush phase and writes omega when active.
-   */
-  private void applyHold(
+  /** Evaluates gyro yaw-rate damping inside the chassis flush phase and writes omega when armed. */
+  private void applyDamping(
       org.wpilib.math.kinematics.ChassisVelocities desired,
       ChassisState state,
       boolean enabled,
       double input) {
     boolean externallyCommanded = Math.abs(desired.omega) > kExternalOmegaOverrideRadPerSec;
     boolean active = enabled && !externallyCommanded;
-    holdState =
-        HeadingHoldMath.step(
-            holdState,
-            active,
-            input,
-            state.measuredSpeeds().omega,
-            state.pose().getRotation(),
-            state.dtSeconds(),
-            config);
-    if (holdState.holding()) {
-      desired.omega = chassis.calculateHeadingOmega(state, holdState.latchedHeading(), 0.0);
+    dampingActive = HeadingHoldMath.isArmed(active, input, config);
+    double dampingOmega =
+        HeadingHoldMath.computeDampingOmega(
+            active, input, chassis.measuredYawRateRadPerSec(state), config);
+    lastDampingOmegaRadPerSec = dampingOmega;
+    if (dampingOmega != 0.0) {
+      desired.omega = dampingOmega;
     }
     logState();
   }
 
-  /** Publishes heading-hold latch status and target heading through {@link Logging}. */
+  /** Publishes yaw-rate damping status and corrective angular velocity through {@link Logging}. */
   private void logState() {
     Logging.logBoolean(
-        "/Swerve/MaintainHeading/Holding", holdState.holding(), Logging.Destination.LOG_ONLY);
+        "/Swerve/MaintainHeading/Active", dampingActive, Logging.Destination.LOG_ONLY);
     Logging.logDouble(
-        "/Swerve/MaintainHeading/LatchedHeadingDeg",
-        holdState.latchedHeading().getDegrees(),
-        "deg",
+        "/Swerve/MaintainHeading/DampingOmegaRadPerSec",
+        lastDampingOmegaRadPerSec,
+        "rad/s",
         Logging.Destination.LOG_ONLY);
   }
 }

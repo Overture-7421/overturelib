@@ -4,9 +4,9 @@ Short copy-paste recipes (3-8 lines each) for common robot behaviors, plus the e
 
 ---
 
-## 1. Hold Heading While Driving (`maintainHeading`)
+## 1. Damp Heading Drift While Driving (`maintainHeading`)
 
-Automatically latches the robot's heading once the driver lets go of the right stick and rotation settles below 10 deg/s for 0.25 s. Resists defender pushes and automatically yields whenever the driver turns or an aiming command takes over.
+Applies stateless gyro yaw-rate damping whenever the driver's right stick is centered and no aiming command is active. Suppresses weight-transfer yaw drift and defender pushes without ever snapping back to an old heading after shooting or manual turns.
 
 ```java
 // In RobotContainer.configureBindings():
@@ -14,7 +14,7 @@ RobotModeTriggers.teleop().whileTrue(
     chassis.maintainHeading(() -> driver.getRightX()));
 ```
 
-**Watch in logs:** `/Swerve/MaintainHeading/Holding`, `/Swerve/MaintainHeading/LatchedHeadingDeg`.
+**Watch in logs:** `/Swerve/MaintainHeading/Active`, `/Swerve/MaintainHeading/DampingOmegaRadPerSec`.
 
 ---
 

@@ -48,37 +48,36 @@ class MaintainHeadingCommandTest {
   }
 
   @Test
-  void latchRequiresCalmSettleWindowAndResistsExternalPushes() {
+  void yawRateDampingAppliesDeadbandProportionalGainClampAndYieldsToDriverInput() {
     HeadingHoldMath.Config cfg = HeadingHoldMath.Config.defaults();
-    HeadingHoldMath.State state = HeadingHoldMath.State.unlatched(Rotation2d.fromDegrees(30.0));
 
-    // Spinning fast: must not accumulate settle time.
-    state = HeadingHoldMath.step(state, true, 0.0, 0.5, Rotation2d.fromDegrees(35.0), 0.20, cfg);
-    assertFalse(state.holding());
-    assertEquals(0.0, state.settleSeconds(), 1e-9);
+    // Within gyro deadband (1.5 deg/s = ~0.026 rad/s): zero correction.
+    assertTrue(HeadingHoldMath.isArmed(true, 0.0, cfg));
+    assertEquals(0.0, HeadingHoldMath.computeDampingOmega(true, 0.0, 0.02, cfg), 1e-9);
 
-    // Calm for 0.20 s (< 0.25 s): still unlatched.
-    state = HeadingHoldMath.step(state, true, 0.0, 0.05, Rotation2d.fromDegrees(40.0), 0.20, cfg);
-    assertFalse(state.holding());
-    assertEquals(0.20, state.settleSeconds(), 1e-9);
+    // Unwanted CCW spin of +1.0 rad/s -> negative counter-rotation opposing spin.
+    double corr = HeadingHoldMath.computeDampingOmega(true, 0.0, 1.0, cfg);
+    double expected = -cfg.dampingGain() * (1.0 - cfg.omegaDeadbandRadPerSec());
+    assertEquals(expected, corr, 1e-9);
 
-    // Calm another 0.06 s -> latches 42 deg.
-    state = HeadingHoldMath.step(state, true, 0.0, 0.02, Rotation2d.fromDegrees(42.0), 0.06, cfg);
-    assertTrue(state.holding());
-    assertEquals(42.0, state.latchedHeading().getDegrees(), 1e-9);
+    // Huge spin saturates symmetrically at +/- maxCorrectionRadPerSec.
+    assertEquals(
+        -cfg.maxCorrectionRadPerSec(),
+        HeadingHoldMath.computeDampingOmega(true, 0.0, 10.0, cfg),
+        1e-9);
+    assertEquals(
+        cfg.maxCorrectionRadPerSec(),
+        HeadingHoldMath.computeDampingOmega(true, 0.0, -10.0, cfg),
+        1e-9);
 
-    // Defender knocks robot 20 deg off at high omega while stick stays centered: latch MUST hold.
-    state = HeadingHoldMath.step(state, true, 0.0, 2.5, Rotation2d.fromDegrees(62.0), 0.02, cfg);
-    assertTrue(state.holding());
-    assertEquals(42.0, state.latchedHeading().getDegrees(), 1e-9);
-
-    // Driver moves stick -> immediately unlatches.
-    state = HeadingHoldMath.step(state, true, 0.25, 0.0, Rotation2d.fromDegrees(60.0), 0.02, cfg);
-    assertFalse(state.holding());
+    // Driver moves rotation stick outside deadband or disabled -> disarmed, zero correction.
+    assertFalse(HeadingHoldMath.isArmed(true, 0.25, cfg));
+    assertEquals(0.0, HeadingHoldMath.computeDampingOmega(true, 0.25, 1.5, cfg), 1e-9);
+    assertEquals(0.0, HeadingHoldMath.computeDampingOmega(false, 0.0, 1.5, cfg), 1e-9);
   }
 
   @Test
-  void commandCorrectsHeadingDisturbanceAndYieldsToAimOverride() {
+  void commandDampsUnwantedSpinYieldsToAimOverrideAndNeverSnapsBackAfterAiming() {
     SwerveChassisConfig cfg =
         SwerveChassisConfig.builder()
             .canBus("rio")
@@ -110,37 +109,41 @@ class MaintainHeadingCommandTest {
       assertTrue(cmd.getRequirements().isEmpty());
       cmd.initialize();
 
-      // Settle for 0.30 s at 0 deg -> latches 0 deg.
-      for (int i = 0; i < 16; i++) {
-        now[0] += 0.02;
-        chassis.periodic();
-        chassis.setTargetSpeeds(new ChassisVelocities());
-        cmd.execute();
-        chassis.flushOutputs();
-      }
-      assertTrue(cmd.isHolding());
-      assertEquals(0.0, cmd.getLatchedHeading().getDegrees(), 1e-6);
-
-      // Defender bumps robot to +25 deg -> command generates negative restoring omega.
-      io.yaw = Rotation2d.fromDegrees(25.0);
+      // Unwanted +1.0 rad/s spin while rotation stick is centered -> commands negative
+      // counter-rate.
+      io.gyroOmegaRadPerSec = 1.0;
       now[0] += 0.02;
       chassis.periodic();
       chassis.setTargetSpeeds(new ChassisVelocities());
       cmd.execute();
       chassis.flushOutputs();
-      assertTrue(cmd.isHolding());
+      assertTrue(cmd.isActive());
+      assertTrue(cmd.getLastDampingOmegaRadPerSec() < -1.0);
       assertTrue(
           io.lastCommandedChassisSpeeds(cfg).omega < -0.2,
-          "expected restoring negative omega when bumped to +25 deg");
-      assertTrue(logSink.booleans.get("/Swerve/MaintainHeading/Holding"));
+          "expected counter-rotating omega to damp unwanted +1.0 rad/s spin");
+      assertTrue(logSink.booleans.get("/Swerve/MaintainHeading/Active"));
 
-      // Another modifier commands omega = +2.0 rad/s -> maintainHeading yields & unlatches.
+      // Aiming override rotates robot to +45 deg with desired omega = +2.0 rad/s -> yields cleanly.
+      io.yaw = Rotation2d.fromDegrees(45.0);
+      io.gyroOmegaRadPerSec = 2.0;
       now[0] += 0.02;
       chassis.periodic();
       chassis.setTargetSpeeds(new ChassisVelocities(0.0, 0.0, 2.0));
       cmd.execute();
       chassis.flushOutputs();
-      assertFalse(cmd.isHolding());
+      assertFalse(cmd.isActive());
+      assertEquals(0.0, cmd.getLastDampingOmegaRadPerSec(), 1e-9);
+
+      // Aiming ends with robot stationary at +45 deg -> zero snap-back toward 0 deg.
+      io.gyroOmegaRadPerSec = 0.0;
+      now[0] += 0.02;
+      chassis.periodic();
+      chassis.setTargetSpeeds(new ChassisVelocities());
+      cmd.execute();
+      chassis.flushOutputs();
+      assertTrue(cmd.isActive());
+      assertEquals(0.0, cmd.getLastDampingOmegaRadPerSec(), 1e-9);
     }
   }
 }

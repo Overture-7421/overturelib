@@ -756,25 +756,25 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   }
 
   /**
-   * Returns a non-requiring command that latches and holds the robot's field heading whenever the
-   * driver releases {@code rotationInput} and yaw rate settles below 10 deg/s for 0.25 s. Schedule
-   * alongside teleop driving to resist defender pushes without interfering with manual turning or
-   * {@link #aimAt} overrides.
+   * Returns a non-requiring command that applies stateless gyro yaw-rate damping whenever {@code
+   * rotationInput} is neutral and no aiming modifier owns rotation. Schedule alongside teleop
+   * driving to suppress weight-transfer yaw drift and defender pushes without ever snapping back to
+   * an old heading after shooting or manual turns.
    *
    * @param rotationInput supplier returning the driver's rotation stick or omega input
-   * @return non-requiring maintain-heading assist command
+   * @return non-requiring gyro yaw-rate damping assist command
    */
   public MaintainHeadingCommand maintainHeading(DoubleSupplier rotationInput) {
     return new MaintainHeadingCommand(this, rotationInput);
   }
 
   /**
-   * Returns a non-requiring maintain-heading assist command with custom deadband and settle-time
-   * thresholds. Use this when tuning how quickly heading hold engages after manual turns.
+   * Returns a non-requiring gyro yaw-rate damping assist command with custom deadband, gain, and
+   * saturation limits.
    *
    * @param rotationInput supplier returning the driver's rotation stick or omega input
-   * @param config deadband and settle-time configuration
-   * @return non-requiring maintain-heading assist command
+   * @param config deadband, damping gain, and saturation configuration
+   * @return non-requiring gyro yaw-rate damping assist command
    */
   public MaintainHeadingCommand maintainHeading(
       DoubleSupplier rotationInput, HeadingHoldMath.Config config) {
@@ -934,6 +934,15 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   }
 
   /**
+   * Returns measured chassis yaw rate in rad/s from the IMU gyro, falling back to wheel-kinematics
+   * omega when gyro angular velocity is unavailable.
+   */
+  double measuredYawRateRadPerSec(ChassisState state) {
+    double gyroOmega = controlLoop.getGyroOmegaRadPerSec();
+    return Double.isFinite(gyroOmega) ? gyroOmega : state.measuredSpeeds().omega;
+  }
+
+  /**
    * Computes the physics-derived heading control angular velocity (rad/s) with both first-order
    * rate and second-order acceleration feedforward. Use this inside custom {@link SpeedModifier}s
    * tracking rapidly curving targets.
@@ -949,11 +958,9 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
       Rotation2d targetHeading,
       double targetOmegaFeedforwardRadPerSec,
       double targetAlphaFeedforwardRadPerSec2) {
-    double gyroOmega = controlLoop.getGyroOmegaRadPerSec();
-    double measuredOmega = Double.isFinite(gyroOmega) ? gyroOmega : state.measuredSpeeds().omega;
     return headingController.calculate(
         state,
-        measuredOmega,
+        measuredYawRateRadPerSec(state),
         targetHeading,
         targetOmegaFeedforwardRadPerSec,
         targetAlphaFeedforwardRadPerSec2,
