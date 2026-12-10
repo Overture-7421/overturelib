@@ -101,3 +101,13 @@ _Avoid_: Camera source, vision driver
 **Vision Observation**:
 A timestamped robot-pose measurement from a **Vision Camera**, carrying tag count, distance, span, and ambiguity metadata for covariance shaping and outlier gating.
 _Avoid_: Camera frame, AprilTag packet
+
+### Default Mechanisms
+
+**Mechanism I/O**:
+The hardware seam (`MechanismIO` / `DualEncoderIO`) separating OvertureLib's ready-to-use competition mechanisms (`ElevatorMechanism`, `ArmMechanism`, `TurretMechanism`, `FlywheelMechanism`, `RollerMechanism`) from Phoenix 6 devices so every mechanism is unit-testable without vendor desktop natives.
+_Avoid_: Motor wrapper, actuator driver
+
+**Dual-Encoder Turret**:
+A multi-turn absolute turret configuration (`DualEncoderConfig` + `DualEncoderMath`) using two differently geared absolute CANcoders to solve absolute angle over the Chinese Remainder Theorem (Vernier) period at startup and monitor encoder-2 residual for slipped-gear faults.
+_Avoid_: Vernier hack, CRT script
