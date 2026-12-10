@@ -5,10 +5,15 @@
 package com.overture.lib.utils;
 
 import edu.wpi.first.wpilibj.DriverStation;
+import edu.wpi.first.wpilibj.RobotBase;
+import edu.wpi.first.wpilibj.RobotState;
+import edu.wpi.first.wpilibj.Timer;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Single robot-wide serialized background queue for blocking vendor hardware configuration writes
@@ -22,8 +27,11 @@ import java.util.concurrent.Executors;
  */
 public final class HardwareConfigQueue {
   private static final Object kLock = new Object();
+  private static final double kSimStartupSettleSeconds = 0.30;
+  private static final long kSimStartupMaxWaitMs = 4_000L;
   private static ExecutorService defaultExecutor;
   private static volatile Executor testExecutor;
+  private static volatile double simFirstEnqueueTimestampSec = Double.NaN;
 
   /** Utility class; not instantiable. */
   private HardwareConfigQueue() {}
@@ -50,6 +58,67 @@ public final class HardwareConfigQueue {
   }
 
   /**
+   * Queues a blocking vendor configuration task asynchronously on both real hardware and
+   * simulation, guarding native simulator config readbacks by waiting until startup config reads
+   * settle and running only while the robot is enabled in simulation.
+   *
+   * @param configTask blocking vendor configuration action to execute asynchronously
+   * @throws NullPointerException if {@code configTask} is {@code null}
+   */
+  public static void enqueueWhenSimEnabled(Runnable configTask) {
+    Objects.requireNonNull(configTask, "configTask");
+    if (!RobotBase.isSimulation() || testExecutor != null) {
+      enqueue(configTask);
+      return;
+    }
+    if (Double.isNaN(simFirstEnqueueTimestampSec)) {
+      simFirstEnqueueTimestampSec = Timer.getFPGATimestamp();
+    }
+    enqueue(
+        () -> {
+          awaitSimStartupSettle();
+          if (!RobotState.isEnabled()) {
+            return;
+          }
+          configTask.run();
+        });
+  }
+
+  /**
+   * Waits up to {@code timeoutMs} milliseconds for all previously enqueued background tasks on the
+   * default worker to finish. Returns immediately when no background worker is running or a test
+   * executor override is installed.
+   *
+   * @param timeoutMs maximum time to wait, in milliseconds
+   * @return {@code true} if the queue drained before {@code timeoutMs} elapsed
+   */
+  public static boolean awaitIdle(long timeoutMs) {
+    if (testExecutor != null) {
+      return true;
+    }
+    ExecutorService exec;
+    synchronized (kLock) {
+      exec = defaultExecutor;
+    }
+    if (exec == null || exec.isShutdown()) {
+      return true;
+    }
+    CountDownLatch barrier = new CountDownLatch(1);
+    synchronized (kLock) {
+      if (defaultExecutor != exec || exec.isShutdown()) {
+        return true;
+      }
+      exec.execute(barrier::countDown);
+    }
+    try {
+      return barrier.await(Math.max(0L, timeoutMs), TimeUnit.MILLISECONDS);
+    } catch (InterruptedException ex) {
+      Thread.currentThread().interrupt();
+      return false;
+    }
+  }
+
+  /**
    * Replaces the active executor with {@code executor} for deterministic JUnit tests (for example,
    * {@code Runnable::run} for synchronous inline execution). Pair with {@link #resetExecutor()} in
    * test teardown.
@@ -64,6 +133,7 @@ public final class HardwareConfigQueue {
   /** Restores the default single-thread daemon worker after test overrides. */
   public static void resetExecutor() {
     testExecutor = null;
+    simFirstEnqueueTimestampSec = Double.NaN;
   }
 
   /**
@@ -75,6 +145,31 @@ public final class HardwareConfigQueue {
       if (defaultExecutor != null) {
         defaultExecutor.shutdownNow();
         defaultExecutor = null;
+      }
+    }
+    simFirstEnqueueTimestampSec = Double.NaN;
+  }
+
+  /**
+   * Waits on the background worker until initial HALSim vendor config readbacks finish (~0.15 s of
+   * sim time) so async Phoenix 6 writes never overlap startup native config reads.
+   */
+  private static void awaitSimStartupSettle() {
+    double startSim = simFirstEnqueueTimestampSec;
+    if (Double.isNaN(startSim)) {
+      return;
+    }
+    long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(kSimStartupMaxWaitMs);
+    while (Timer.getFPGATimestamp() - startSim < kSimStartupSettleSeconds
+        && System.nanoTime() < deadlineNs) {
+      if (!RobotState.isEnabled()) {
+        return;
+      }
+      try {
+        Thread.sleep(10);
+      } catch (InterruptedException ex) {
+        Thread.currentThread().interrupt();
+        return;
       }
     }
   }

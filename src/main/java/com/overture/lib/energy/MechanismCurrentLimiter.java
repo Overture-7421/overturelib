@@ -9,6 +9,7 @@ import com.ctre.phoenix6.hardware.TalonFX;
 import com.overture.lib.utils.HardwareConfigQueue;
 import edu.wpi.first.math.MathUtil;
 import edu.wpi.first.wpilibj.RobotBase;
+import edu.wpi.first.wpilibj.RobotState;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
@@ -57,7 +58,7 @@ public final class MechanismCurrentLimiter {
         Objects.requireNonNull(motors, "motors").length,
         motors.clone(),
         null,
-        RobotBase.isSimulation() ? Runnable::run : HardwareConfigQueue::enqueue);
+        HardwareConfigQueue::enqueueWhenSimEnabled);
   }
 
   /** Package-private constructor injecting a deterministic config sink and queue for unit tests. */
@@ -161,6 +162,9 @@ public final class MechanismCurrentLimiter {
   /** Applies {@code config} to every bound {@link TalonFX} on the serialized config worker. */
   private void applyToHardware(CurrentLimitsConfigs config) {
     for (TalonFX motor : motors) {
+      if (RobotBase.isSimulation() && !RobotState.isEnabled()) {
+        return;
+      }
       if (motor != null) {
         motor.getConfigurator().apply(config, kConfigApplyTimeoutSec);
       }

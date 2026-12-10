@@ -212,34 +212,33 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
 
   @Override
   public void setNeutralCoast(boolean coast) {
-    runConfigWrite(
+    Runnable write =
         () -> {
           for (SwerveModule m : modules) {
             m.setNeutralCoast(coast);
           }
-        });
+        };
+    if (RobotBase.isSimulation()) {
+      // Neutral-mode transitions happen while disabled/transitioning; drain any in-flight async
+      // current-limit write first, then apply inline while HALSim vendor readback is quiescent.
+      HardwareConfigQueue.awaitIdle(250);
+      write.run();
+    } else {
+      HardwareConfigQueue.enqueue(write);
+    }
   }
 
   @Override
   public void setDriveSupplyCurrentLimit(double perMotorAmps) {
-    runConfigWrite(
+    HardwareConfigQueue.enqueueWhenSimEnabled(
         () -> {
           for (SwerveModule m : modules) {
+            if (RobotBase.isSimulation() && !edu.wpi.first.wpilibj.RobotState.isEnabled()) {
+              return;
+            }
             m.setDriveSupplyCurrentLimit(perMotorAmps);
           }
         });
-  }
-
-  /**
-   * Executes Phoenix 6 config writes inline in simulation (avoiding native sim thread races) and on
-   * the serialized {@link HardwareConfigQueue} daemon worker on real hardware.
-   */
-  private static void runConfigWrite(Runnable task) {
-    if (RobotBase.isSimulation()) {
-      task.run();
-    } else {
-      HardwareConfigQueue.enqueue(task);
-    }
   }
 
   @Override

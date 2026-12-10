@@ -129,4 +129,21 @@ class HardwareConfigQueueTest {
     assertEquals(List.of("config-write"), executed);
     assertEquals(callingThread, taskThread.get());
   }
+
+  @Test
+  void awaitIdleWaitsForInFlightBackgroundTask() {
+    List<String> executed = Collections.synchronizedList(new ArrayList<>());
+    HardwareConfigQueue.enqueue(
+        () -> {
+          try {
+            Thread.sleep(30);
+          } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+          }
+          executed.add("finished");
+        });
+
+    assertTrue(HardwareConfigQueue.awaitIdle(2000));
+    assertEquals(List.of("finished"), executed);
+  }
 }
