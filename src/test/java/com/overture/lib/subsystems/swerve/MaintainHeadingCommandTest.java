@@ -48,32 +48,53 @@ class MaintainHeadingCommandTest {
   }
 
   @Test
-  void yawRateDampingAppliesDeadbandProportionalGainClampAndYieldsToDriverInput() {
+  void yawRateDampingAttenuates5HzJitterHoldsDcRejectionAndNeverRebounds() {
     HeadingHoldMath.Config cfg = HeadingHoldMath.Config.defaults();
 
-    // Within gyro deadband (1.5 deg/s = ~0.026 rad/s): zero correction.
-    assertTrue(HeadingHoldMath.isArmed(true, 0.0, cfg));
-    assertEquals(0.0, HeadingHoldMath.computeDampingOmega(true, 0.0, 0.02, cfg), 1e-9);
+    // Within gyro deadband: armed with zero correction.
+    HeadingHoldMath.Result idle = HeadingHoldMath.step(0.0, true, 0.0, 0.02, 0.02, cfg);
+    assertTrue(idle.active());
+    assertEquals(0.0, idle.dampingOmegaRadPerSec(), 1e-9);
 
-    // Unwanted CCW spin of +1.0 rad/s -> negative counter-rotation opposing spin.
-    double corr = HeadingHoldMath.computeDampingOmega(true, 0.0, 1.0, cfg);
-    double expected = -cfg.dampingGain() * (1.0 - cfg.omegaDeadbandRadPerSec());
-    assertEquals(expected, corr, 1e-9);
+    // 5 Hz sinusoidal yaw oscillation (straight-line jitter mode): peak correction must stay well
+    // below 1.0x input amplitude to preserve Nyquist gain margin.
+    double filt = 0.0;
+    double peak5Hz = 0.0;
+    for (int i = 0; i < 60; i++) {
+      double t = i * 0.01;
+      double meas = Math.sin(2.0 * Math.PI * 5.0 * t);
+      HeadingHoldMath.Result r = HeadingHoldMath.step(filt, true, 0.0, meas, 0.01, cfg);
+      filt = r.filteredOmegaRadPerSec();
+      if (i >= 20) {
+        peak5Hz = Math.max(peak5Hz, Math.abs(r.dampingOmegaRadPerSec()));
+      }
+    }
+    assertTrue(
+        peak5Hz < 0.65,
+        "expected strong attenuation at 5 Hz crossover to prevent hunting, got " + peak5Hz);
 
-    // Huge spin saturates symmetrically at +/- maxCorrectionRadPerSec.
-    assertEquals(
-        -cfg.maxCorrectionRadPerSec(),
-        HeadingHoldMath.computeDampingOmega(true, 0.0, 10.0, cfg),
-        1e-9);
-    assertEquals(
-        cfg.maxCorrectionRadPerSec(),
-        HeadingHoldMath.computeDampingOmega(true, 0.0, -10.0, cfg),
-        1e-9);
+    // Sustained +1.0 rad/s drift converges toward full DC damping clamped to maxCorrection.
+    filt = 0.0;
+    HeadingHoldMath.Result steady = new HeadingHoldMath.Result(false, 0.0, 0.0);
+    for (int i = 0; i < 150; i++) {
+      steady = HeadingHoldMath.step(filt, true, 0.0, 1.0, 0.02, cfg);
+      filt = steady.filteredOmegaRadPerSec();
+    }
+    assertEquals(-cfg.maxCorrectionRadPerSec(), steady.dampingOmegaRadPerSec(), 1e-3);
 
-    // Driver moves rotation stick outside deadband or disabled -> disarmed, zero correction.
-    assertFalse(HeadingHoldMath.isArmed(true, 0.25, cfg));
-    assertEquals(0.0, HeadingHoldMath.computeDampingOmega(true, 0.25, 1.5, cfg), 1e-9);
-    assertEquals(0.0, HeadingHoldMath.computeDampingOmega(false, 0.0, 1.5, cfg), 1e-9);
+    // Decelerating spin crosses zero -> filtered state clamps immediately to 0 (zero rebound).
+    HeadingHoldMath.Result zeroCross = HeadingHoldMath.step(filt, true, 0.0, 0.0, 0.02, cfg);
+    assertEquals(0.0, zeroCross.filteredOmegaRadPerSec(), 1e-9);
+    assertEquals(0.0, zeroCross.dampingOmegaRadPerSec(), 1e-9);
+
+    // Driver moves stick outside deadband or disabled -> disarmed and resets filter state.
+    HeadingHoldMath.Result disarmed = HeadingHoldMath.step(0.8, true, 0.25, 1.5, 0.02, cfg);
+    assertFalse(disarmed.active());
+    assertEquals(0.0, disarmed.filteredOmegaRadPerSec(), 1e-9);
+    assertEquals(0.0, disarmed.dampingOmegaRadPerSec(), 1e-9);
+    HeadingHoldMath.Result disabled = HeadingHoldMath.step(0.8, false, 0.0, 1.5, 0.02, cfg);
+    assertFalse(disabled.active());
+    assertEquals(0.0, disabled.dampingOmegaRadPerSec(), 1e-9);
   }
 
   @Test
@@ -109,19 +130,20 @@ class MaintainHeadingCommandTest {
       assertTrue(cmd.getRequirements().isEmpty());
       cmd.initialize();
 
-      // Unwanted +1.0 rad/s spin while rotation stick is centered -> commands negative
-      // counter-rate.
+      // Sustained +1.0 rad/s spin while rotation stick is centered -> builds negative counter-rate.
       io.gyroOmegaRadPerSec = 1.0;
-      now[0] += 0.02;
-      chassis.periodic();
-      chassis.setTargetSpeeds(new ChassisVelocities());
-      cmd.execute();
-      chassis.flushOutputs();
+      for (int i = 0; i < 20; i++) {
+        now[0] += 0.02;
+        chassis.periodic();
+        chassis.setTargetSpeeds(new ChassisVelocities());
+        cmd.execute();
+        chassis.flushOutputs();
+      }
       assertTrue(cmd.isActive());
       assertTrue(cmd.getLastDampingOmegaRadPerSec() < -1.0);
       assertTrue(
-          io.lastCommandedChassisSpeeds(cfg).omega < -0.2,
-          "expected counter-rotating omega to damp unwanted +1.0 rad/s spin");
+          io.lastCommandedChassisSpeeds(cfg).omega < -0.5,
+          "expected counter-rotating omega to damp sustained +1.0 rad/s spin");
       assertTrue(logSink.booleans.get("/Swerve/MaintainHeading/Active"));
 
       // Aiming override rotates robot to +45 deg with desired omega = +2.0 rad/s -> yields cleanly.

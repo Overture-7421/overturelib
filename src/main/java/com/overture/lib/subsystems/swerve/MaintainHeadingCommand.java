@@ -17,10 +17,11 @@ import org.wpilib.driverstation.RobotState;
  * <p>Layers a self-expiring {@link SpeedModifier} onto {@link SwerveChassis} without requiring the
  * chassis subsystem. Whenever the driver's rotation stick is centered inside {@code inputDeadband}
  * and no higher-priority aiming modifier is commanding {@code desired.omega}, commands a smooth
- * counter-rotation proportional to measured gyro angular velocity ({@link
- * HeadingHoldMath#computeDampingOmega}) to suppress weight-transfer yaw drift and defender pushes.
- * Because it damps yaw rate rather than latching a heading angle, the robot never snaps back to an
- * earlier heading after aiming, shooting, or releasing the rotation stick.
+ * counter-rotation proportional to low-pass-filtered gyro angular velocity ({@link
+ * HeadingHoldMath#step}) to suppress weight-transfer yaw drift and defender pushes without
+ * high-frequency straight-line jitter. Because it damps yaw rate rather than latching a heading
+ * angle, the robot never snaps back to an earlier heading after aiming, shooting, or releasing the
+ * rotation stick.
  */
 public final class MaintainHeadingCommand extends Command {
   private static final double kExternalOmegaOverrideRadPerSec = 0.02;
@@ -31,6 +32,7 @@ public final class MaintainHeadingCommand extends Command {
   private final BooleanSupplier enabledSupplier;
 
   private volatile boolean dampingActive;
+  private volatile double filteredOmegaRadPerSec;
   private volatile double lastDampingOmegaRadPerSec;
 
   /**
@@ -73,6 +75,7 @@ public final class MaintainHeadingCommand extends Command {
   @Override
   public void initialize() {
     dampingActive = false;
+    filteredOmegaRadPerSec = 0.0;
     lastDampingOmegaRadPerSec = 0.0;
   }
 
@@ -86,6 +89,7 @@ public final class MaintainHeadingCommand extends Command {
   @Override
   public void end(boolean interrupted) {
     dampingActive = false;
+    filteredOmegaRadPerSec = 0.0;
     lastDampingOmegaRadPerSec = 0.0;
     logState();
   }
@@ -122,13 +126,19 @@ public final class MaintainHeadingCommand extends Command {
       double input) {
     boolean externallyCommanded = Math.abs(desired.omega) > kExternalOmegaOverrideRadPerSec;
     boolean active = enabled && !externallyCommanded;
-    dampingActive = HeadingHoldMath.isArmed(active, input, config);
-    double dampingOmega =
-        HeadingHoldMath.computeDampingOmega(
-            active, input, chassis.measuredYawRateRadPerSec(state), config);
-    lastDampingOmegaRadPerSec = dampingOmega;
-    if (dampingOmega != 0.0) {
-      desired.omega = dampingOmega;
+    HeadingHoldMath.Result result =
+        HeadingHoldMath.step(
+            filteredOmegaRadPerSec,
+            active,
+            input,
+            chassis.measuredYawRateRadPerSec(state),
+            state.dtSeconds(),
+            config);
+    dampingActive = result.active();
+    filteredOmegaRadPerSec = result.filteredOmegaRadPerSec();
+    lastDampingOmegaRadPerSec = result.dampingOmegaRadPerSec();
+    if (result.dampingOmegaRadPerSec() != 0.0) {
+      desired.omega = result.dampingOmegaRadPerSec();
     }
     logState();
   }
