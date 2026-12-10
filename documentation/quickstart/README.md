@@ -15,13 +15,13 @@ In VS Code (`WPILib: Manage Vendor Libraries -> Install new libraries (online)`)
 
 ## 2. Extend `OverRobot` and Start Logging
 
-Extend `OverRobot` instead of `TimedRobot`. `OverRobot.robotPeriodic()` is `final` and runs
-`OvertureLoop` automatically every 20 ms:
+Extend `OverRobot` instead of WPILib's `TimedRobot`. Your robot code runs in a 20 ms loop (50
+times per second), and `OverRobot` runs `OvertureLoop` automatically in the right order every tick:
 
-1. Polls live `/Tunables` dashboard knobs.
-2. Runs `CommandScheduler.run()` (subsystems read batched CAN inputs; commands set targets and
-   `SpeedModifier`s).
-3. Runs post-flush hooks (`SwerveChassis.flushOutputs()`) on the **same** tick (zero one-tick lag).
+1. Reads any live dashboard sliders under `/Tunables`.
+2. Runs `CommandScheduler.run()` (subsystems read sensors; commands pick what the robot should do).
+3. Sends the final commands to the drivetrain **on the same 20 ms tick** (no one-tick delay between
+   pressing a button and the wheels moving).
 
 ```java
 package frc.robot;
@@ -178,9 +178,10 @@ public class RobotContainer {
 
 ## 5. Wire Autonomous Path Following at 100 Hz (PathPlanner or BLine)
 
-OvertureLib is path-follower agnostic and provides `chassis.followHighRate(state -> ...)` so your
-path follower's PID and force feedforward evaluate at **100 Hz** against fresh 250 Hz odometry
-(instead of waiting 20 ms between WPILib scheduler ticks). Pick **either** PathPlanner or BLine:
+OvertureLib does not lock you into one path-following library. Instead, `chassis.followHighRate(...)`
+lets you plug in **PathPlanner** or **BLine** so your path-following math runs **100 times per
+second** (every 10 ms) using fresh wheel/gyro readings, instead of waiting 20 ms between normal
+robot loops. That means tighter corners and faster autonomous routines.
 
 ### Option A: PathPlanner (`followHighRate` + `AutoBuilder`)
 
@@ -188,9 +189,10 @@ path follower's PID and force feedforward evaluate at **100 Hz** against fresh 2
    and enter your robot's mass, gear ratio, wheel radius, and module positions in the PathPlanner
    app (`src/main/deploy/pathplanner/settings.json`).
 2. Copy [PathPlannerConfig.java](../swerve/examples/PathPlannerConfig.java) next to `Chassis.java`.
-3. Follow individual paths at **true 100 Hz** with per-wheel `ChassisForces` feedforward via
-   `PathPlannerConfig.followPathHighRate(...)`, or use `PathPlannerConfig.configure(chassis)` for
-   `AutoBuilder` autos with `NamedCommands`:
+3. Use `PathPlannerConfig.followPathHighRate(...)` to follow paths at **100 Hz** (including
+   per-wheel push-force feedforward, `ChassisForces`, which tells the motors how hard to accelerate
+   ahead of time), or use `PathPlannerConfig.configure(chassis)` if you want GUI `.auto` files with
+   `NamedCommands`:
 
 ```java
 // True 100 Hz PathPlanner trajectory + per-wheel force feedforward via chassis.followHighRate:

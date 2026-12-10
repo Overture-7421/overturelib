@@ -1,15 +1,21 @@
 # OvertureLib Student Cookbook
 
-Short copy-paste recipes (3-8 lines each) for common robot behaviors, plus the exact telemetry keys to watch in AdvantageScope / Phoenix Tuner.
+Short, copy-paste recipes (3-8 lines each) for common robot features, written in plain language
+with the exact log names to watch in AdvantageScope or Phoenix Tuner.
 
 ---
 
-## 1. Built-In Teleop Gyro Yaw-Rate Damping
+## 1. Keep the Robot Driving Straight (Built-In Yaw-Rate Damping)
 
-`SwerveChassis` automatically runs a 100 Hz low-pass-filtered gyro yaw-rate damper during teleop whenever no rotation rate is commanded (`|desired.omega| <= 0.02 rad/s`). No extra command binding is needed in `RobotContainer` — it suppresses weight-transfer yaw drift and defender pushes without straight-line jitter and never snaps back after shooting or manual turns. It automatically bypasses autonomous, `driveToPose`, X-mode, and SysId.
+When you drive fast and aren't touching the turn stick, weight shifts or defender bumps can slowly
+twist the robot off course. `SwerveChassis` automatically fixes this in teleop using **yaw-rate
+damping**: whenever the turn stick is centered, it uses the Pigeon 2 gyro at 100 Hz to resist
+unwanted twisting — without fighting you when you turn and without snapping back after a turn.
+No extra code is needed in `RobotContainer`, and it automatically turns off during autonomous,
+`driveToPose`, X-mode, and SysId.
 
 ```java
-// Enabled automatically by default. To tune or disable (e.g. while checking Pigeon polarity):
+// On by default. To tune or turn off (for example, while checking gyro direction):
 SwerveChassisConfig config = SwerveChassisConfig.builder()
     // ...
     .disableYawRateDamping() // or .yawRateDamping(new YawRateDampingMath.Config(...))
@@ -20,18 +26,21 @@ SwerveChassisConfig config = SwerveChassisConfig.builder()
 
 ---
 
-## 2. Drive Smoothly to a Field Pose (`driveToPose`)
+## 2. Auto-Align to a Field Spot (`driveToPose`)
 
-Zero-tuning point-to-point holonomic pose controller using your robot's `ChassisProfile` limits. Holds the pose while a button is held, or chains `.untilAtGoal()` in autonomous.
+Drives the robot smoothly to any `(X, Y, angle)` target on the field — moving sideways, forward,
+and turning at the same time (*holonomic* control) — and automatically slows down in time using
+your robot's weight and motor specs (no PID tuning required). Hold a button in teleop to stay locked
+on the spot, or add `.untilAtGoal()` in autonomous so it moves on once it arrives.
 
 ```java
 // Teleop button hold:
 driver.a().whileTrue(chassis.driveToPose(() -> AllianceFlip.flipIfRed(scoringPose)));
 
-// Autonomous sequence with staged mechanism trigger:
+// Autonomous sequence with early mechanism pre-raise:
 DriveToPoseCommand align = chassis.driveToPose(() -> scoringPose);
 Command scoreStep = align.untilAtGoal();
-// Trigger elevator/arm early once within 0.40 m and 15 deg:
+// Raise elevator/arm early once within 0.40 m and 15 deg of the target:
 Trigger readyToPreRaise = new Trigger(() -> align.withinTolerance(0.40, Rotation2d.fromDegrees(15)));
 ```
 
@@ -39,16 +48,21 @@ Trigger readyToPreRaise = new Trigger(() -> align.withinTolerance(0.40, Rotation
 
 ---
 
-## 3. Shoot on the Move (`ShotSolver` + `aimAtMovingTarget`)
+## 3. Shoot While Driving (`ShotSolver` + `aimAtMovingTarget`)
 
-Compensates for robot velocity, off-center/rear shooter swing (`omega x r`), and release latency in one object, replacing fixed speed gates with a physical predicted-miss radius check.
+When you shoot while moving, the ball inherits your robot's motion — just like throwing a ball from
+a moving car. `ShotSolver` automatically aims ahead of the target (a *virtual target*), accounts for
+a shooter mounted off-center swinging sideways when you spin (the `omega x r` lever-arm effect),
+and accounts for the brief delay before the ball leaves the shooter. Instead of forcing the driver to
+stop below a fixed speed, `isWithinMissRadius(...)` checks whether the shot will actually land inside
+your target opening.
 
 ```java
 ShotSolver hubSolver = new ShotSolver(
     distanceToFlightTimeTable,
-    new Translation2d(-0.30, 0.0), // rear-mounted shooter offset (robot frame)
-    Rotation2d.PI,                 // rear face aims at target
-    0.03);                         // 30 ms feeder/release latency
+    new Translation2d(-0.30, 0.0), // shooter is 30 cm behind the robot's center
+    Rotation2d.PI,                 // rear of the robot points at the target
+    0.03);                         // 30 ms delay from trigger to ball release
 
 AimAtMovingTargetCommand aim = chassis.aimAtMovingTarget(
     hubSolver, () -> AllianceFlip.flipIfRed(hubTargetMeters), 0.70);
@@ -56,23 +70,26 @@ AimAtMovingTargetCommand aim = chassis.aimAtMovingTarget(
 // In your shooter/indexer command:
 ShotSolution sol = aim.getLatestSolution();
 double rangeMeters = sol.virtualDistanceMeters();
-boolean readyToFeed = aim.isWithinMissRadius(0.25);
+boolean readyToFeed = aim.isWithinMissRadius(0.25); // true if predicted miss < 25 cm
 ```
 
 **Watch in logs:** `/Swerve/ShotSolver/VirtualTarget`, `/Swerve/ShotSolver/VirtualDistanceMeters`, `/Swerve/ShotSolver/PredictedMissMeters`.
 
 ---
 
-## 4. Drive Cleanly Through Narrow Corridors (`corridorAssist`)
+## 4. Drive Cleanly Through Narrow Lanes (`corridorAssist`)
 
-Centers the robot on a narrow passage (trench, bridge, or lane), snaps heading to the nearest passage axis (forwards or backwards), and caps speed inside the corridor while leaving driver forward/reverse control active.
+When driving through a tight passage (like a trench, bridge, or lane), `corridorAssist` gently
+centers the robot in the lane, lines up its heading straight down the passage (forwards or
+backwards), and caps speed so you don't clip the walls — while the driver still controls forward
+and reverse speed normally.
 
 ```java
 FieldCorridor blueLeftLane = FieldCorridor.between(
     new Translation2d(4.0, 1.0), new Translation2d(6.0, 1.0),
-    0.55,  // half-width (m)
-    0.45,  // approach capture margin (m)
-    2.5);  // max speed inside corridor (m/s)
+    0.55,  // half the lane width (m)
+    0.45,  // how far outside the lane the assist starts helping (m)
+    2.5);  // max speed inside the lane (m/s)
 List<FieldCorridor> lanes = List.of(
     blueLeftLane,
     blueLeftLane.mirroredAcrossWidth(fieldWidthMeters),
@@ -85,9 +102,12 @@ RobotModeTriggers.teleop().whileTrue(chassis.corridorAssist(lanes));
 
 ---
 
-## 5. Run a 100 Hz Custom Trajectory / Pose Controller (`followHighRate`)
+## 5. Run a Custom Controller at 100 Hz (`followHighRate`)
 
-`SwerveChassis` already runs `DrivetrainDynamics`, `DriveToPoseCommand`, and all `SpeedModifier`s at **100 Hz** on a `Notifier` against 200/250 Hz odometry. Plug in a custom path/trajectory follower with wheel-force feedforward in one call:
+Normal WPILib commands run 50 times per second (every 20 ms), but `SwerveChassis` runs its inner
+drivetrain loop **100 times per second** (every 10 ms) using fresh 250 Hz wheel and gyro readings.
+Use `followHighRate` to plug in your own trajectory or pose controller at 100 Hz (with optional
+push-force *feedforward*, `ChassisForces`, which tells the wheels how hard to push ahead of time):
 
 ```java
 Command follow = chassis.followHighRate(state -> {
@@ -101,9 +121,12 @@ Command follow = chassis.followHighRate(state -> {
 
 ---
 
-## 6. Whole-Robot Energy Budget & Main-Breaker Protection (`EnergyBudget`)
+## 6. Prevent Brownouts & Main-Breaker Trips (`EnergyBudget`)
 
-Protects the 120 A main breaker during sustained all-mechanism stress by tracking thermal damage across PDH + mechanisms and throttling lower-priority subsystems first.
+If every motor pulls max current at once, battery voltage drops (a *brownout*, which reboots the
+robot controller) or the 120 A main breaker heats up and trips. `EnergyBudget` tracks total battery
+draw and estimated breaker heat, and automatically lowers current limits on less-critical mechanisms
+first so your most important mechanisms stay at full power.
 
 ```java
 // In Chassis config builder:
@@ -112,12 +135,12 @@ SwerveChassisConfig.builder()
     .mainBreakerRatingAmps(120.0)
     // ...
 
-// Register any OvertureLib mechanism in one line (also available as .energyBudget(...) in its Config.builder):
+// Register any OvertureLib mechanism in one line (or via .energyBudget(...) in its Config.builder):
 elevator.registerWithEnergyBudget(chassis.getEnergyBudget(), EnergyBudget.kPriorityCritical);
 intake.registerWithEnergyBudget(chassis.getEnergyBudget(), EnergyBudget.kPriorityAuxiliary);
 
-// For custom non-BaseMechanism subsystems, register a callback directly and dispatch blocking
-// Phoenix apply(...) writes via HardwareConfigQueue.enqueue(...):
+// For custom non-OvertureLib subsystems, register a callback and send CAN updates off the main loop
+// using HardwareConfigQueue.enqueue(...):
 chassis.getEnergyBudget().registerConsumer(
     "CustomShooter", EnergyBudget.kPriorityCritical, 40.0, 120.0, customShooter::setSupplyLimitAmps);
 ```
@@ -210,7 +233,9 @@ List<Pose2d> poses = SwerveChassis.replay(chassisConfig, frames);
 
 ## 12. Loop Timing & Motor Thermal Alerts (`LoopTimer`)
 
-`OvertureLoop` and `SwerveChassis` automatically time each stage using monotonic wall time and alert on overruns (> 20 ms) or hot drive/turn motors (> 80 C default, tunable via `motorTempWarnC(...)`).
+`OvertureLoop` and `SwerveChassis` automatically time each part of the 20 ms loop and raise a
+Driver Station warning if the code runs slow (> 20 ms) or if a drive/turn motor gets too hot
+(> 80 C by default; change with `motorTempWarnC(...)`).
 
 **Watch in logs:** `/Swerve/LoopTime/Total`, `/Swerve/LoopTime/Sensors`, `/Swerve/LoopTime/Odometry`, `/Swerve/LoopTime/Dynamics`, `/Swerve/Modules/<n>/DriveTempC`.
 
@@ -319,24 +344,25 @@ driver.x().whileTrue(chassis.aimAtPoint(() -> AllianceFlip.flipIfRed(targetMeter
 
 ---
 
-## 18. Dynamic Center-of-Mass Anti-Tip (`centerOfMass` + Mechanism Extension)
+## 18. Keep Tall Mechanisms From Tipping (`centerOfMass` + Mechanism Extension)
 
-Feeds live elevator height or arm angle into `SwerveChassisConfig.Builder.centerOfMass(...)` so
-`DrivetrainDynamics` shifts its 3D weight-transfer model in real time and softens acceleration
-automatically whenever your superstructure is extended.
+When an elevator goes up or a heavy arm swings out, the robot's **center of mass (COM)** rises or
+shifts, making it easier to tip during hard stops. Pass a live `centerOfMass` supplier into
+`SwerveChassisConfig.Builder` so `DrivetrainDynamics` knows where the weight is right now and
+automatically softens acceleration when the robot is tall.
 
 ```java
-// Pass a supplier returning live robot-frame COM (x, y, z) in meters:
+// Return the robot's live center of mass (x, y, z) in meters:
 Supplier<Translation3d> liveCom = () -> {
-  double t = elevator.getExtensionFraction(); // 0.0 stowed -> 1.0 fully raised
+  double t = elevator.getExtensionFraction(); // 0.0 = fully down, 1.0 = fully up
   return new Translation3d(0.0, 0.0, 0.20 + 0.35 * t);
 };
 // In SwerveChassisConfig.builder():
 // .centerOfMass(liveCom)
 ```
 
-For a folding intake pivot (e.g., stowed at `80 deg`, deployed at `4 deg`), use
-`pivot.getFractionBetween(80.0, 4.0)` to interpolate X/Z shift cleanly.
+For a folding intake pivot (for example, stowed at `80 deg` and deployed at `4 deg`), use
+`pivot.getFractionBetween(80.0, 4.0)` to get a smooth `0.0` -> `1.0` progress value.
 
 ---
 
