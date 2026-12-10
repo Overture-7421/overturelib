@@ -6,6 +6,7 @@ package com.overture.lib.subsystems.swerve;
 
 import com.overture.lib.energy.EnergyBudget;
 import com.overture.lib.math.SlipAwarePoseEstimator;
+import com.overture.lib.subsystems.swerve.ChassisIntentBuffer.ControlIntent;
 import com.overture.lib.subsystems.swerve.DrivetrainCommand.WheelTarget;
 import com.overture.lib.subsystems.swerve.dynamics.ChassisProfile;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics;
@@ -37,6 +38,7 @@ final class ChassisAuxLifecycle implements AutoCloseable {
 
   private final EnergyBudget energyBudget;
   private final CoastPolicy coastPolicy = new CoastPolicy();
+  private final YawRateDamper yawRateDamper;
   private final List<StartPoseAlert> startPoseAlerts = new ArrayList<>(2);
   private final AtomicBoolean highRateRunning = new AtomicBoolean(false);
   private final double minDrivetrainBudgetAmps;
@@ -44,8 +46,13 @@ final class ChassisAuxLifecycle implements AutoCloseable {
   private boolean appliedNeutralCoast = false;
   private Notifier highRateNotifier;
 
-  /** Constructs auxiliary power, coast, and alert helpers for {@code config} and {@code io}. */
-  ChassisAuxLifecycle(SwerveChassisConfig config, DrivetrainIO io, ChassisProfile profile) {
+  /** Constructs auxiliary power, coast, yaw-damping, and alert helpers for {@code config}. */
+  ChassisAuxLifecycle(
+      SwerveChassisConfig config,
+      DrivetrainIO io,
+      ChassisProfile profile,
+      BooleanSupplier teleopSupplier) {
+    this.yawRateDamper = new YawRateDamper(config.yawRateDampingConfig, teleopSupplier);
     this.minDrivetrainBudgetAmps = config.minDrivetrainBudgetAmps;
     this.maxDrivetrainBudgetAmps = config.maxDrivetrainBudgetAmps;
     this.energyBudget = new EnergyBudget(config.mainBreakerRatingAmps, config.totalCurrentSupplier);
@@ -102,8 +109,11 @@ final class ChassisAuxLifecycle implements AutoCloseable {
     Preferences.remove(kPersistedGripKey);
   }
 
-  /** Evaluates {@link CoastPolicy} and dispatches async neutral mode only on transitions. */
+  /** Evaluates {@link CoastPolicy}, resets yaw damper when disabled, and dispatches coast mode. */
   void updateCoastState(boolean enabled, ChassisVelocities speeds, double dt, DrivetrainIO io) {
+    if (!enabled) {
+      yawRateDamper.reset();
+    }
     boolean wantCoast = coastPolicy.update(enabled, speeds.vx, speeds.vy, speeds.omega, dt);
     if (wantCoast != appliedNeutralCoast) {
       appliedNeutralCoast = wantCoast;
@@ -209,6 +219,27 @@ final class ChassisAuxLifecycle implements AutoCloseable {
     return copy;
   }
 
+  /** Returns the built-in 100 Hz teleop gyro yaw-rate damper. */
+  YawRateDamper yawRateDamper() {
+    return yawRateDamper;
+  }
+
+  /** Applies built-in 100 Hz teleop gyro yaw-rate damping to {@code desired}. */
+  ChassisVelocities applyYawRateDamping(
+      ChassisVelocities desired,
+      boolean enabled,
+      ControlIntent intent,
+      DrivetrainIO.Inputs ioInputs,
+      ChassisState state) {
+    return yawRateDamper.apply(
+        desired,
+        enabled,
+        intent,
+        ioInputs.gyroOmegaRadPerSec,
+        state.measuredSpeeds().omega,
+        state.dtSeconds());
+  }
+
   /** Publishes chassis telemetry and per-loop high-rate step cadence. */
   void publishTelemetry(
       ChassisTelemetry telemetry,
@@ -240,6 +271,7 @@ final class ChassisAuxLifecycle implements AutoCloseable {
         controlSteps,
         "count",
         Logging.Destination.LOG_ONLY);
+    yawRateDamper.logTelemetry();
   }
 
   /** Starts the HAL {@link Notifier} running {@code tickCallback} when {@code rateHz > 50}. */
