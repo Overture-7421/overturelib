@@ -147,13 +147,13 @@ along with how to read its logs and tune it on a real robot.
 | `CameraOffsets/Learn` *(Core)* | boolean | `true` | - | Turn `false` to freeze all learned camera mounting offsets |
 | `CameraOffsets/Apply` *(Core)* | boolean | `true` | - | Turn `false` to stop subtracting learned camera offsets |
 | `CameraOffsets/Reset` *(Core)* | button | `false` | - | Toggle `true` to zero all learned camera offsets immediately |
-| `Advanced/CameraOffsets/LearningGain` | `0 - 1` | `0.25` | `0 - 1` | How fast camera offsets adapt |
-| `Advanced/CameraOffsets/MaxOffset` | `m` | `0.09` | `0 - 0.3` | Clamp on learned X and Y camera offsets (`+/-9 cm` default) |
-| `Advanced/CameraOffsets/MaxYawOffset` | `rad` | `0.08` | `0 - 0.3` | Clamp on learned camera yaw offset (`+/-4.6 deg` default) |
-| `Advanced/CameraOffsets/MaxPositionVariance` | `m^2` | `0.012` | `0.001 - 0.1` | Robot pose must be tighter than this to learn camera offsets |
-| `Advanced/CameraOffsets/MaxMahalanobisSq` | chi-square | `4.5` | `0.5 - 22` | Frame agreement required to update camera offsets |
-| `Advanced/CameraOffsets/MaxAmbiguity` | `0 - 1` | `0.22` | `0 - 1` | Maximum tag ambiguity allowed when learning offsets |
-| `Advanced/CameraOffsets/MaxTurnRate` | `rad/s` | `1.5` | `0.1 - 10` | Maximum turn rate allowed when learning offsets |
+| `Advanced/CameraOffsets/LearningGain` | `0 - 1` | `0.25` | `0 - 1` | How fast camera mounting offsets adapt |
+| `Advanced/CameraOffsets/MaxOffset` | `m` | `0.09` | `0 - 0.3` | Maximum X/Y bracket error the estimator will auto-correct (`+/-9 cm` default) |
+| `Advanced/CameraOffsets/MaxYawOffset` | `rad` | `0.08` | `0 - 0.3` | Maximum angle bracket error the estimator will auto-correct (`+/-4.6 deg` default) |
+| `Advanced/CameraOffsets/MaxPositionVariance` | `m^2` | `0.012` | `0.001 - 0.1` | Robot pose must be at least this confident before learning camera bracket offsets |
+| `Advanced/CameraOffsets/MaxMahalanobisSq` | score | `4.5` | `0.5 - 22` | How closely a frame must agree with the robot pose to count toward learning camera offsets |
+| `Advanced/CameraOffsets/MaxAmbiguity` | `0 - 1` | `0.22` | `0 - 1` | Maximum tag ambiguity allowed when learning camera offsets (lower = cleaner image) |
+| `Advanced/CameraOffsets/MaxTurnRate` | `rad/s` | `1.5` | `0.1 - 10` | Fastest spin rate allowed when learning camera offsets (avoids motion blur) |
 
 ### Read-only estimator state (`/Tunables/Swerve/Chassis/PoseEstimator/State/...`)
 

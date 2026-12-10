@@ -9,26 +9,26 @@ key** available for that mechanism type.
 
 ## Engineering Terms Used in This Guide
 
-This guide keeps real robotics and control-systems terminology so you learn the exact language used
-across FRC, while explaining what each term physically does on the robot:
+This guide keeps the real engineering words used across FRC so you learn them naturally, while
+explaining what each one actually does on your robot:
 
 | Term | What it means on the robot |
 | ---- | -------------------------- |
-| **Stator current vs. Supply current** | **Stator current** flows inside the motor windings and directly controls output torque and heat — limiting it protects gears, belts, and motor temperature. **Supply current** is pulled from the robot battery through the PDH — limiting it prevents voltage dips (**brownouts**) and keeps the 120 A main breaker from tripping. |
-| **PID (`kP`, `kI`, `kD`)** | Closed-loop feedback controller that shrinks the *error* (`target - measured`): `kP` (proportional) pushes harder the farther you are from target; `kI` (integral) slowly adds push to clear steady leftover error (usually `0.0`); `kD` (derivative) damps fast changes in error to prevent overshoot and oscillation. |
-| **Feedforward (`kS`, `kV`, `kG`, `kA`)** | Predicts the voltage the motor needs *ahead of time* instead of waiting for error: `kS` overcomes static friction from rest, `kV` sustains steady cruise velocity, `kG` holds weight against gravity, and `kA` accelerates heavy rotational/linear inertia. |
-| **Motion Magic (Trapezoidal vs. S-curve Jerk)** | Generates a smooth velocity ramp (accelerate -> cruise -> decelerate) instead of slamming full voltage. Setting a positive **jerk** (rate of change of acceleration) rounds the corners into an **S-curve** for gentler starts and stops on tall elevators or heavy arms. |
-| **Dynamic Motion Magic** | Phoenix 6 request that temporarily overrides cruise velocity and acceleration per command (for gentle slow moves) with zero blocking CAN config writes. |
-| **Neutral mode (`BRAKE` vs. `COAST`)** | Motor behavior at `0 V`: `NeutralMode.BRAKE` shorts windings to resist movement and hold position; `NeutralMode.COAST` lets the shaft spin freely (essential for high-inertia flywheels and pushing mechanisms by hand in the pit). |
-| **FOC (Field-Oriented Control)** | Phoenix Pro motor commutation mode providing higher peak torque and efficiency on Kraken/Falcon motors. |
-| **Software limit switches (Soft limits)** | Position bounds enforced inside TalonFX firmware so the motor stops automatically before hitting physical end-stops. |
-| **Hard-stop homing & Debounce (dwell)** | Gently driving a mechanism at low open-loop voltage into a physical stop (ignoring soft limits) until speed stays low (and optional stator current stays high) continuously for a **settle/debounce** time, then resetting the encoder to the stop's known position. |
-| **Absolute encoder modes (`FUSED`, `REMOTE`, `SEED_ON_STARTUP`)** | An absolute CANcoder remembers shaft angle across power cycles. **Fused** (Phoenix Pro) blends the absolute CANcoder with the fast internal rotor sensor; **Remote** closes the loop directly on CANcoder packets; **Seed on startup** reads the CANcoder once at boot and then uses the internal rotor sensor. |
-| **Hysteresis** | Built-in reluctance to switch sides near a boundary. On a 410-degree overlap turret (`-205` to `+205 deg`), hysteresis keeps tiny sensor noise from making the turret flip back and forth across the overlap zone. |
-| **Deadband vs. Dead zone** | A **deadband** is a tiny ignore-zone around a target (e.g., `0.20 deg`) that filters sensor jitter so the motor does not buzz. A **dead zone** is an unreachable angular blind spot on a `< 360 deg` turret where the barrel physically cannot point. |
-| **Vernier / Chinese Remainder Theorem (CRT) & Residual** | Pairing two absolute CANcoders on gears with *different* tooth counts (e.g., 28T and 26T on a 100T turret ring) so their angle difference stays unique across multiple full turns — giving exact unwrapped angle on boot without homing. **Residual** is how much encoder 2 disagrees with encoder 1; a large residual flags a slipped gear or bad magnet offset. |
-| **Stall detection** | Sensing a captured game piece or mechanical jam on a roller when stator current stays high and spin speed stays low for a continuous debounce window — no optical beam-break required. |
-| **SysId (Quasistatic & Dynamic)** | Automated safe voltage sweeps that measure real `kS`, `kV`, `kG`, `kA`, and `kP` values. **Quasistatic** ramps slowly (friction and steady speed); **Dynamic** applies a sudden step (inertia and acceleration). |
+| **Stator current vs. Supply current** | **Stator current** flows inside the motor windings and controls how hard the motor twists (torque) and how hot it gets — limiting it protects gears, belts, and motor temperature. **Supply current** is pulled from the robot battery — limiting it stops battery voltage dips (**brownouts**) and keeps the 120 A main breaker from tripping. |
+| **PID (`kP`, `kI`, `kD`)** | Automatic feedback loop that shrinks the gap (*error*) between where the mechanism is and where you want it: `kP` pushes harder when farther away; `kI` slowly adds push to fix tiny steady error (usually `0.0`); `kD` acts like a shock absorber to stop bounce and overshoot. |
+| **Feedforward (`kS`, `kV`, `kG`, `kA`)** | Predicts the voltage the motor needs *ahead of time* instead of waiting for error: `kS` overcomes sticking friction from rest, `kV` keeps it moving at steady speed, `kG` holds up weight against gravity, and `kA` helps speed up heavy parts. |
+| **Motion Magic (Ramp vs. S-curve Jerk)** | Builds a smooth speed ramp (speed up -> cruise -> slow down) instead of slamming full voltage. Adding **jerk** (how fast acceleration changes) rounds off the corners into an **S-curve** so tall elevators or heavy arms start and stop gently. |
+| **Dynamic Motion Magic** | Temporarily slows down a single move (for example, lowering gently onto a peg or climbing slowly) without changing your saved motor config. |
+| **Neutral mode (`BRAKE` vs. `COAST`)** | What the motor does at `0 V`: `NeutralMode.BRAKE` resists movement so the mechanism stays put; `NeutralMode.COAST` lets it spin freely (important for fast flywheels and moving parts by hand in the pit). |
+| **FOC (Field-Oriented Control)** | Phoenix Pro motor mode that gives Kraken and Falcon motors slightly more torque and efficiency. |
+| **Software limit switches (Soft limits)** | Position limits stored inside the motor controller so it stops automatically before crashing into physical hard stops. |
+| **Hard-stop homing & Debounce** | Gently pushing a mechanism at low voltage into a physical stop until it stops moving (and optionally motor current rises) for a short **debounce** wait time, then resetting the encoder to the stop's known position. |
+| **Absolute encoder modes (`FUSED`, `REMOTE`, `SEED_ON_STARTUP`)** | An absolute CANcoder remembers its angle even after power-off. **Fused** (Phoenix Pro) blends the CANcoder with the fast built-in motor sensor; **Remote** runs the loop directly from the CANcoder; **Seed on startup** reads the CANcoder once at boot and then uses the built-in motor sensor. |
+| **Hysteresis** | Makes a mechanism slightly stubborn about switching sides near a boundary. On a 410-degree overlap turret (`-205` to `+205 deg`), pointing behind the robot can be reached from either side (`+190 deg` or `-170 deg`) — hysteresis stops tiny sensor noise from making it flip all the way around back and forth. |
+| **Deadband vs. Dead zone** | A **deadband** is a tiny ignore-zone around a target (like `0.20 deg`) so sensor noise doesn't make the motor buzz. A **dead zone** is an unreachable blind spot on a `< 360 deg` turret where the barrel physically cannot point. |
+| **Vernier / Chinese Remainder Theorem (CRT) & Residual** | Putting two absolute CANcoders on gears with *different* tooth counts (like 28T and 26T on a 100T turret ring) so their angle difference stays unique across multiple full turns — letting the robot know the exact turret angle immediately on power-up without homing. **Residual** is how much encoder 2 disagrees with encoder 1; a big residual warns you that a gear slipped or an offset is off. |
+| **Stall detection** | Detects a grabbed game piece or jam on a roller when motor current stays high and spin speed stays low for a short wait time — no beam-break sensor needed. |
+| **SysId (Quasistatic & Dynamic)** | Automated safe voltage sweeps that measure real `kS`, `kV`, `kG`, `kA`, and `kP` numbers. **Quasistatic** ramps voltage slowly (measures friction and cruise speed); **Dynamic** applies a quick voltage step (measures weight/inertia). |
 
 ---
 
@@ -61,26 +61,26 @@ every mechanism subsystem extends `BaseMechanism` (`SubsystemBase`). All five me
 
 ### Shared Builder Options (`MechanismBuilder`)
 
-| Builder Method | Default | Units | What it configures |
-| -------------- | ------- | ----- | ------------------ |
-| `addFollower(int canId, boolean opposed)` | none | CAN ID, bool | Adds a follower TalonFX on the same shaft/gearbox (`opposed = true` if facing opposite the leader). Also accepts `addFollower(FollowerConfig.aligned(id))` or `FollowerConfig.opposed(id)`. |
-| `inverted(boolean inverted)` | `false` | bool | Flips positive spin direction (`false` = CCW positive, `true` = CW positive). |
-| `neutralMode(NeutralMode mode)` | per type | enum | Active 0 V behavior: `NeutralMode.BRAKE` or `NeutralMode.COAST`. |
-| `enableFOC(boolean enabled)` | `true` | bool | Enables Phoenix Pro Field-Oriented Control on all control requests. |
-| `pid(double kP, double kI, double kD)` | `0, 0, 0` | V/unit, V/(unit*s), V/(unit/s) | Slot 0 closed-loop feedback gains. |
-| `feedforward(double kS, double kV)` | `0, 0` | V, V/(unit/s) | Slot 0 static friction and velocity feedforward (turrets, flywheels, rollers, gravity-free hoods). |
-| `feedforward(double kS, double kV, double kG)` | `0, 0, 0` | V, V/(unit/s), V | Slot 0 static, velocity, and gravity feedforward (elevators use `Elevator_Static`; arms use `Arm_Cosine`). |
-| `kA(double kA)` | `0.0` | V/(unit/s^2) | Slot 0 acceleration feedforward for heavy inertia (from SysId). |
-| `motionMagic(double cruise, double accel)` | `0, 0` | unit/s, unit/s^2 | Trapezoidal Motion Magic profile limits (m/s for elevators, mech rps for rotary axes). |
-| `motionMagic(double cruise, double accel, double jerk)` | `0, 0, 0` | unit/s, unit/s^2, unit/s^3 | S-curve Motion Magic profile (`jerk = 0` disables jerk limiting). |
-| `currentLimitsAmps(double stator, double supply)` | `60 A`, `40 A` | A per motor | Stator (torque/heat) and nominal supply (battery) current limits per motor. |
-| `supplyCurrentLowerLimit(double lowerAmps, double lowerTimeSec)` | disabled (`0, 0`) | A, s | Phoenix 6 two-stage supply limit: allows peak `supply` briefly, then steps down to `lowerAmps` after `lowerTimeSec`. |
-| `minSupplyCurrentPerMotorAmps(double minAmps)` | `15 A` | A per motor | Guaranteed per-motor supply floor when `EnergyBudget` sheds load. |
-| `energyBudget(EnergyBudget budget, int priority)` | `null` | priority tier | Auto-registers with `EnergyBudget` on boot (lower number = higher priority: `kPriorityCritical`, `kPriorityAuxiliary`, `kPriorityDrivetrain`). Also has 3-arg overload with `minPerMotorAmps`. |
-| `coastRequest(CoastRequest req)` | per type | enum | Disabled-mode coast policy: `ALWAYS_BRAKE`, `AUTOMATIC` (coasts 0.5 s after stopping while disabled), or `ALWAYS_COAST`. Active mode always restores `neutralMode` on enable. |
-| `tempWarningCelsius(double tempC)` | `70 C` | deg C | Motor temperature threshold that raises a Driver Station overheat alert (min `20 C`). |
-| `signalUpdateHz(double posHz, double velHz)` | `100 Hz`, `100 Hz` | Hz | CAN publish rates for position and velocity signals (min `4 Hz`). |
-| `customizeTalonConfig(Consumer<TalonFXConfiguration> fn)` | `null` | callback | Escape hatch to edit the final Phoenix 6 `TalonFXConfiguration` right before applying (e.g., Motion Magic Expo, closed-loop voltage ramps, hardware limit switches). |
+| Builder Method | Default | Units | What it does |
+| -------------- | ------- | ----- | ------------ |
+| `addFollower(int canId, boolean opposed)` | none | CAN ID, bool | Adds an extra TalonFX motor bolted to the same shaft/gearbox (`opposed = true` if mounted facing the opposite way). Also accepts `FollowerConfig.aligned(id)` / `FollowerConfig.opposed(id)`. |
+| `inverted(boolean inverted)` | `false` | bool | Flips which way counts as positive (`false` = CCW positive, `true` = CW positive). Flip this if positive voltage moves your mechanism backwards. |
+| `neutralMode(NeutralMode mode)` | per type | enum | What the motor does at `0 V`: `BRAKE` holds position, `COAST` spins freely. |
+| `enableFOC(boolean enabled)` | `true` | bool | Turns Phoenix Pro Field-Oriented Control (extra torque and efficiency) on or off. |
+| `pid(double kP, double kI, double kD)` | `0, 0, 0` | V/unit, V/(unit*s), V/(unit/s) | Feedback gains: `kP` pushes harder when far from target, `kI` fixes tiny steady error (usually `0.0`), `kD` damps bounce and overshoot. |
+| `feedforward(double kS, double kV)` | `0, 0` | V, V/(unit/s) | Voltage predicted ahead of time for gravity-free mechanisms: `kS` overcomes sticking friction, `kV` keeps steady cruise speed. |
+| `feedforward(double kS, double kV, double kG)` | `0, 0, 0` | V, V/(unit/s), V | Same as above, plus `kG` to hold up weight against gravity (constant on elevators, `cos(angle)`-scaled on arms). |
+| `kA(double kA)` | `0.0` | V/(unit/s^2) | Extra voltage while speeding up or slowing down heavy parts (measured with SysId; leave `0.0` if uncharacterized). |
+| `motionMagic(double cruise, double accel)` | `0, 0` | unit/s, unit/s^2 | Smooth speed ramp: top cruising speed (`cruise`) and how fast it speeds up/slows down (`accel`) so the mechanism moves fast without slamming. |
+| `motionMagic(double cruise, double accel, double jerk)` | `0, 0, 0` | unit/s, unit/s^2, unit/s^3 | Extra-smooth S-curve ramp: adding `jerk` softens the start and end of acceleration so tall elevators or heavy arms don't jerk the robot (`0` = standard ramp). |
+| `currentLimitsAmps(double stator, double supply)` | `60 A`, `40 A` | A per motor | `stator` caps motor torque/heat (protects gears and belts); `supply` caps battery draw (prevents brownouts). |
+| `supplyCurrentLowerLimit(double lowerAmps, double lowerTimeSec)` | disabled (`0, 0`) | A, s | Two-stage battery limit: lets the motor pull full `supply` amps briefly for quick punch, then drops to `lowerAmps` if high draw lasts longer than `lowerTimeSec`. |
+| `minSupplyCurrentPerMotorAmps(double minAmps)` | `15 A` | A per motor | Lowest battery current per motor that `EnergyBudget` is ever allowed to trim this mechanism down to when the battery sags or the breaker gets hot. |
+| `energyBudget(EnergyBudget budget, int priority)` | `null` | priority tier | Connects to `EnergyBudget` on startup (lower number = more important, protected longer: `kPriorityCritical`, `kPriorityAuxiliary`, `kPriorityDrivetrain`). Also has a 3-arg overload with `minPerMotorAmps`. |
+| `coastRequest(CoastRequest req)` | per type | enum | Disabled pit behavior: `ALWAYS_BRAKE`, `AUTOMATIC` (coasts 0.5 s after stopping while disabled so you can move it by hand), or `ALWAYS_COAST`. Always restores `neutralMode` on enable. |
+| `tempWarningCelsius(double tempC)` | `70 C` | deg C | Motor temperature that triggers a Driver Station overheat warning (min `20 C`). |
+| `signalUpdateHz(double posHz, double velHz)` | `100 Hz`, `100 Hz` | Hz | How many times per second the motor sends position and velocity over CAN (min `4 Hz`). |
+| `customizeTalonConfig(Consumer<TalonFXConfiguration> fn)` | `null` | callback | Escape hatch to edit the raw Phoenix 6 `TalonFXConfiguration` right before applying (for niche Pro settings like Motion Magic Expo or hardware limit switches). |
 
 ### Shared Runtime Methods & Commands (`BaseMechanism`)
 
@@ -117,16 +117,16 @@ geometry (or direct `rotorRotationsPerMeter`) and command heights directly in **
 
 | Option | Default | Units | What it controls |
 | ------ | ------- | ----- | ---------------- |
-| `gearRatio(double ratio)` | required* | motor turns / drum turn | Gearbox reduction from motor shaft to drum/sprocket. Pair with `drumRadiusMeters` or `drumDiameterMeters`. |
-| `drumRadiusMeters(double r)` / `drumDiameterMeters(double d)` | required* | m | Pitch radius (or pitch diameter) of the rope drum or chain sprocket. |
-| `stageMultiplier(double mult)` | `1.0` | ratio | Rigging multiplier: `1.0` for continuous rigging, `2.0` for 2-stage cascade rigging. |
-| `rotorRotationsPerMeter(double rotPerM)` | optional* | motor turns / m | Direct alternative to `gearRatio` + `drumRadiusMeters` (ideal for leadscrews or tape-measured ratios). |
-| `rangeMeters(double minM, double maxM)` | `[0.0, 1.0]` | m | Safe physical travel bounds; clamps all targets and configures firmware soft limits. |
-| `startingHeightMeters(double m)` | `NaN` (keep sensor) | m | Boot sensor seed when no absolute encoder is attached (e.g., `0.0` stowed). |
-| `toleranceMeters(double m)` | `0.02` | m | Arrival window for `isAtTarget()`, `isAtHeight(...)`, and `goToMeters(...)`. |
-| `softLimitsEnabled(boolean enabled)` | `true` | bool | Enables/disables TalonFX forward and reverse firmware soft limits. |
-| `absoluteEncoder(AbsoluteEncoderConfig cfg)` | `null` | config | Optional single absolute CANcoder on the drum/shaft. |
-| `homing(HomingConfig cfg)` | `null` | config | Optional hard-stop homing configuration for `homeCommand()`. |
+| `gearRatio(double ratio)` | required* | motor turns / drum turn | How many motor turns spin the rope drum or chain sprocket once (for example, `10.0` for a 10:1 gearbox). Pair with `drumRadiusMeters` or `drumDiameterMeters`. |
+| `drumRadiusMeters(double r)` / `drumDiameterMeters(double d)` | required* | m | Radius (or diameter) of the rope drum or chain sprocket, measured from the shaft center to the middle of the rope/chain (*pitch radius*). |
+| `stageMultiplier(double mult)` | `1.0` | ratio | How far the carriage moves per meter of cable pulled: `1.0` for continuous rigging (1 m cable = 1 m lift), `2.0` for a 2-stage cascade elevator (1 m cable = 2 m lift). |
+| `rotorRotationsPerMeter(double rotPerM)` | optional* | motor turns / m | Direct alternative to `gearRatio` + `drumRadiusMeters` (great for leadscrews or when you measured rotations per meter with a tape measure). |
+| `rangeMeters(double minM, double maxM)` | `[0.0, 1.0]` | m | Safe bottom and top height limits. Clamps all targets inside this range and stops the motor in firmware before hitting the ends. |
+| `startingHeightMeters(double m)` | `NaN` (keep sensor) | m | Height the elevator starts at when the robot powers on (for example, `0.0` stowed at the bottom). Ignored if an absolute CANcoder is attached. |
+| `toleranceMeters(double m)` | `0.02` | m | How close to the target height counts as "there" for `isAtTarget()`, `isAtHeight(...)`, and `goToMeters(...)`. |
+| `softLimitsEnabled(boolean enabled)` | `true` | bool | Turns the motor controller's built-in bottom/top soft limits on or off. |
+| `absoluteEncoder(AbsoluteEncoderConfig cfg)` | `null` | config | Optional absolute CANcoder on the drum/shaft so the elevator knows its height immediately on power-up. |
+| `homing(HomingConfig cfg)` | `null` | config | Optional hard-stop homing setup for `homeCommand()` (gently touches the bottom stop and zeros the sensor). |
 
 *\*Must provide either `rotorRotationsPerMeter(...)` or both `gearRatio(...)` and `drumRadiusMeters(...)`/`drumDiameterMeters(...)`.*
 
@@ -171,15 +171,15 @@ gravity compensation for lightweight shooter hoods or horizontal pivots.
 
 | Option | Default | Units | What it controls |
 | ------ | ------- | ----- | ---------------- |
-| `gearRatio(double ratio)` | `1.0` | motor turns / arm turn | Total reduction from motor shaft to pivot axle. |
-| `rangeDegrees(double minDeg, double maxDeg)` | `[0.0, 90.0]` | deg | Safe angular travel bounds; clamps targets and configures firmware soft limits. |
-| `startingAngleDegrees(double deg)` | `NaN` (keep sensor) | deg | Boot sensor seed when no absolute CANcoder is attached. |
-| `toleranceDegrees(double deg)` | `2.0` | deg | Arrival window for `isAtTarget()`, `isAtAngleDegrees(...)`, and `goToDegrees(...)`. |
-| `gravityCompensation(boolean enabled)` | `true` | bool | `true` uses Phoenix `Arm_Cosine` (`kG * cos(angle)`); set `false` for hoods or horizontal pivots. |
-| `motionMagicDegrees(double cruiseDegPerS, double accelDegPerS2)` | `0, 0` | deg/s, deg/s^2 | Degree-native convenience wrapper around `motionMagic(rps, rps^2)`. |
-| `softLimitsEnabled(boolean enabled)` | `true` | bool | Enables/disables TalonFX firmware soft limits. |
-| `absoluteEncoder(AbsoluteEncoderConfig cfg)` | `null` | config | Optional fused, remote, or startup-seeded CANcoder on the pivot axle. |
-| `homing(HomingConfig cfg)` | `null` | config | Optional hard-stop homing (common for shooter hoods). |
+| `gearRatio(double ratio)` | `1.0` | motor turns / arm turn | How many full turns the motor spins for 1 full 360-degree turn of the arm (for example, `30.0` for a 30:1 gearbox). |
+| `rangeDegrees(double minDeg, double maxDeg)` | `[0.0, 90.0]` | deg | Safe lowest and highest angles. Clamps all targets inside this range and stops the motor in firmware before crashing into the frame. |
+| `startingAngleDegrees(double deg)` | `NaN` (keep sensor) | deg | Angle the arm starts at when the robot turns on (ignored if an absolute CANcoder is attached). |
+| `toleranceDegrees(double deg)` | `2.0` | deg | How close to the target angle counts as "there" for `isAtTarget()`, `isAtAngleDegrees(...)`, and `goToDegrees(...)`. |
+| `gravityCompensation(boolean enabled)` | `true` | bool | When `true`, scales `kG` by `cos(angle)` (`Arm_Cosine`) so the motor pushes hardest when the arm sticks straight out (`0 deg`) and zero when straight up (`90 deg`). Set `false` for lightweight hoods or horizontal pivots. |
+| `motionMagicDegrees(double cruiseDegPerS, double accelDegPerS2)` | `0, 0` | deg/s, deg/s^2 | Same as `motionMagic(...)`, but lets you type degrees/sec instead of rotations/sec. |
+| `softLimitsEnabled(boolean enabled)` | `true` | bool | Turns the motor controller's built-in angle soft limits on or off. |
+| `absoluteEncoder(AbsoluteEncoderConfig cfg)` | `null` | config | Optional absolute CANcoder on the pivot shaft so the arm knows its angle immediately on power-up. |
+| `homing(HomingConfig cfg)` | `null` | config | Optional hard-stop homing setup for `homeCommand()` (commonly used on shooter hoods). |
 
 ### Arm Commands & Runtime Methods
 
@@ -236,31 +236,31 @@ turrets (e.g., `-205` to `+205 deg`), `< 360 deg` turrets with dead-zone reporti
 
 | Option | Default | Units | What it controls |
 | ------ | ------- | ----- | ---------------- |
-| `gearRatio(double ratio)` | `1.0` | motor turns / turret turn | Total reduction from motor shaft to turret ring. |
-| `rangeDegrees(double minDeg, double maxDeg)` | `[-180, 180]` | deg | Bounded travel range with firmware soft limits (supports symmetric or asymmetric overlap and `< 360 deg` dead zones). |
-| `continuous()` | off (`false`) | mode | Disables soft limits for 360-degree slip-ring turrets; always takes shortest angular path. |
-| `startingAngleDegrees(double deg)` | `NaN` | deg | Boot sensor seed when no single or dual absolute CANcoder is attached. |
-| `wrapHysteresisDegrees(double deg)` | `12.0` | deg | Extra angular penalty resisting wrap-branch flips near overlap boundaries so noise never causes chatter. |
-| `wrapProfileThresholdDegrees(double deg)` | `20.0` | deg | Error threshold above which Motion Magic takes over from velocity-FF `PositionVoltage`. |
-| `targetDeadbandDegrees(double deg)` | `0.20` | deg | Minimum target change required to update the setpoint (filters camera/odometry jitter). |
-| `toleranceDegrees(double deg)` | `3.0` | deg | Aiming window for `isAimed()` / `isAtTarget()`. |
-| `motionMagicDegrees(double cruiseDegPerS, double accelDegPerS2)` | `0, 0` | deg/s, deg/s^2 | Degree-native convenience wrapper for wrap slew speed and acceleration. |
-| `cableSpringCompensation(double fwdZoneDeg, double revZoneDeg, double springVolts)` | disabled (`0, 0, 0`) | deg, deg, V | Adds `+springVolts` past `fwdZoneDeg` and `-springVolts` past `revZoneDeg` to counter stiff drag-chain cables. |
-| `singleEncoder(AbsoluteEncoderConfig cfg)` | `null` | config | Single absolute CANcoder (best for `< 360 deg` turrets; mutually exclusive with `dualEncoders`). |
-| `dualEncoders(DualEncoderConfig cfg)` | `null` | config | Vernier / CRT dual-CANcoder pair for multi-turn absolute boot angle & live slipped-gear detection (mutually exclusive with `singleEncoder`). |
-| `homing(HomingConfig cfg)` | `null` | config | Optional hard-stop homing for `homeCommand()`. |
+| `gearRatio(double ratio)` | `1.0` | motor turns / turret turn | How many motor turns spin the turret one full 360-degree circle (for example, `50.0` for 50:1). |
+| `rangeDegrees(double minDeg, double maxDeg)` | `[-180, 180]` | deg | Safe left and right angle limits enforced inside the motor so wires can't snap. Works for overlap turrets (like `-205` to `+205 deg`) and `< 360 deg` turrets that have a rear blind spot (*dead zone*). |
+| `continuous()` | off (`false`) | mode | For 360-degree slip-ring turrets that can spin forever with no wires to twist: turns off soft limits and always rotates the shortest way. |
+| `startingAngleDegrees(double deg)` | `NaN` | deg | Angle the turret starts at when powered on (ignored if a single or dual absolute CANcoder is attached). |
+| `wrapHysteresisDegrees(double deg)` | `12.0` | deg | How stubborn the turret is about staying on its current side in the overlap zone (for example, `+190 deg` vs `-170 deg`). Stops tiny sensor noise from making the turret flip all the way around back and forth. |
+| `wrapProfileThresholdDegrees(double deg)` | `20.0` | deg | When the turret is farther than this from its target (like during a big 300-degree spin-around), it uses smooth **Motion Magic** so it doesn't overshoot. Once closer than this, it switches to fast direct position tracking with speed feedforward to stay locked on moving targets. |
+| `targetDeadbandDegrees(double deg)` | `0.20` | deg | Tiny ignore-zone around the current target: if the target shifts by less than this, the turret ignores it so tiny camera/sensor noise doesn't make the motor buzz. |
+| `toleranceDegrees(double deg)` | `3.0` | deg | How close the barrel must point to the target before `isAimed()` returns `true` (safe to shoot). |
+| `motionMagicDegrees(double cruiseDegPerS, double accelDegPerS2)` | `0, 0` | deg/s, deg/s^2 | Top wrap speed and acceleration in degrees/sec instead of rotations/sec. |
+| `cableSpringCompensation(double fwdZoneDeg, double revZoneDeg, double springVolts)` | disabled (`0, 0, 0`) | deg, deg, V | Adds a small helper push (`+springVolts` past `fwdZoneDeg`, `-springVolts` past `revZoneDeg`) when stiff drag-chain cables try to spring the turret back toward center. |
+| `singleEncoder(AbsoluteEncoderConfig cfg)` | `null` | config | One absolute CANcoder (best for `< 360 deg` turrets; cannot be combined with `dualEncoders`). |
+| `dualEncoders(DualEncoderConfig cfg)` | `null` | config | Two geared absolute CANcoders (Vernier / CRT) so a multi-turn turret knows its exact angle on power-up without homing and warns you if a gear slips (cannot be combined with `singleEncoder`). |
+| `homing(HomingConfig cfg)` | `null` | config | Optional hard-stop homing setup for `homeCommand()`. |
 
 ### Dual-Encoder Vernier / CRT Options (`DualEncoderConfig`)
 
-`TurretMechanism.Config.build()` validates at startup that the gear pair's unique CRT span
-(`uniqueRangeDegrees()`) is at least as wide as `maxAngleDegrees - minAngleDegrees`.
+`TurretMechanism.Config.build()` automatically checks at startup that your two gear sizes can
+uniquely tell every angle apart across the turret's full travel range (`uniqueRangeDegrees() >= max - min`).
 
 | Method | Default | What it controls |
 | ------ | ------- | ---------------- |
-| `DualEncoderConfig.of(enc1, enc2, turretTeeth, enc1Teeth, enc2Teeth)` | required | Creates CRT config for arbitrary distinct gear tooth counts (e.g., `100, 28, 26` or coprime `100, 19, 23`). |
-| `withMaxResidualDegrees(double deg)` | `20.0 deg` | Largest allowed disagreement between encoder 2 and encoder 1 before flagging a slipped gear or bad offset. |
-| `withMaxConsecutiveFaults(int count)` | `5` | Consecutive faulty reads required before latching the Driver Station alert (ignores 1-tick CAN glitches). |
-| `withVerifyContinuously(boolean verify)` | `true` | Keeps polling both CANcoders every 20 ms tick to catch mid-match gear slips (`false` = boot-only). |
+| `DualEncoderConfig.of(enc1, enc2, turretTeeth, enc1Teeth, enc2Teeth)` | required | Sets up two absolute CANcoders on gears with different tooth counts (like `28T` and `26T` on a `100T` turret ring) so the robot knows the exact multi-turn angle immediately on power-up. |
+| `withMaxResidualDegrees(double deg)` | `20.0 deg` | How far encoder 2 is allowed to disagree with encoder 1 before warning you of a slipped gear or bad magnet offset. |
+| `withMaxConsecutiveFaults(int count)` | `5` | How many bad reads in a row must happen before raising a Driver Station warning (ignores single-tick CAN glitches). |
+| `withVerifyContinuously(boolean verify)` | `true` | Keeps checking both CANcoders every 20 ms during a match to catch slipped gears live (`false` = check at power-up only). |
 
 ### Turret Commands & Runtime Methods
 
@@ -308,11 +308,11 @@ active-braking and stripping belts.
 
 | Option | Default | Units | What it controls |
 | ------ | ------- | ----- | ---------------- |
-| `gearRatio(double ratio)` | `1.0` | motor turns / wheel turn | Pulley/gear ratio (`< 1.0` geared up for speed, `> 1.0` geared down for torque). |
-| `wheelRadiusMeters(double r)` / `wheelDiameterMeters(double d)` | `0.0` (unset) | m | Outer wheel radius/diameter to enable rim surface speed (`getSurfaceSpeedMps`, `setTargetSurfaceSpeedMps`). |
-| `idleVelocityRps(double rps)` | `0.0` | rps | Warm standby spin speed held by `idle()` between shots (`0.0` coasts freely). |
-| `toleranceRps(double rps)` | `2.0` | rps | Speed window for `isAtTarget()`, `isAtVelocityRps(...)`, `isAtSpeedFor(...)`, and `spinUpToRps(...)`. |
-| `useMotionMagicVelocity(boolean enabled)` | `false` | bool | Uses acceleration-ramped `MotionMagicVelocityVoltage` (using `motionMagic(...)` accel) instead of step `VelocityVoltage` to reduce belt slip and current spikes. |
+| `gearRatio(double ratio)` | `1.0` | motor turns / wheel turn | Pulley or gear ratio (`< 1.0` geared up for faster spin, `> 1.0` geared down for more torque). |
+| `wheelRadiusMeters(double r)` / `wheelDiameterMeters(double d)` | `0.0` (unset) | m | Shooter wheel size so you can read and command wheel rim speed in meters/sec (`getSurfaceSpeedMps`, `setTargetSurfaceSpeedMps`). |
+| `idleVelocityRps(double rps)` | `0.0` | rps | Low standby spin speed held by `idle()` between shots so spin-up is faster (`0.0` coasts freely). |
+| `toleranceRps(double rps)` | `2.0` | rps | How close the wheel speed must be to the target before `isAtTarget()` / `isAtSpeedFor(...)` returns `true` (ready to shoot). |
+| `useMotionMagicVelocity(boolean enabled)` | `false` | bool | Ramps flywheel speed up smoothly (using your `motionMagic(...)` acceleration) instead of jumping instantly to target speed — reduces belt slip and battery spikes. |
 
 ### Flywheel Commands & Runtime Methods
 
@@ -350,9 +350,9 @@ and optional sensorless game-piece detection (`StallDetectionConfig`).
 
 | Option | Default | Units | What it controls |
 | ------ | ------- | ----- | ---------------- |
-| `gearRatio(double ratio)` | `1.0` | motor turns / roller turn | Gear/pulley reduction from motor shaft to roller shaft. |
-| `stallDetection(StallDetectionConfig cfg)` | `null` (off) | config | Enables debounced stator-current + low-speed game-piece/jam detection (`isStalled()`, `intakeUntilStalled(...)`). |
-| `neutralMode(NeutralMode mode)` | `COAST` | enum | Switch to `NeutralMode.BRAKE` on indexers/grabbers that must stop game pieces crisply. |
+| `gearRatio(double ratio)` | `1.0` | motor turns / roller turn | Gear or pulley ratio from motor shaft to roller shaft. |
+| `stallDetection(StallDetectionConfig cfg)` | `null` (off) | config | Detects a grabbed game piece or jam by watching for high motor current + slow roller speed for a short wait time (`isStalled()`, `intakeUntilStalled(...)`) — no optical sensor needed. |
+| `neutralMode(NeutralMode mode)` | `COAST` | enum | Defaults to `COAST`; switch to `NeutralMode.BRAKE` on indexers or grabbers that need to stop game pieces immediately. |
 
 ### Stall Detection Options (`StallDetectionConfig`)
 

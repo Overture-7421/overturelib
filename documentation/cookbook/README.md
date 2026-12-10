@@ -285,7 +285,10 @@ dodgeCfg.maxDodgeMeters = 1.0;
 
 ## 15. Driver & Operator Controllers (`OverXboxController` & `OverConsole`)
 
-Adds radial stick deadzones, non-conflicting chorded bumper/trigger helpers (`leftBumperOnly`, `rightBumperOnly`, `bothBumpers`, `leftTriggerOnly`, `rightTriggerOnly`, `bothTriggers`), rumble commands, and automatic Driver Station disconnect alerts.
+Adds smooth circular stick deadzones (so slight stick drift doesn't creep the robot), bumper and
+trigger combos that never conflict with each other (`leftBumperOnly`, `rightBumperOnly`,
+`bothBumpers`, `leftTriggerOnly`, `rightTriggerOnly`, `bothTriggers`), rumble commands, and
+automatic Driver Station disconnect alerts.
 
 ```java
 OverXboxController driver = new OverXboxController(0, 0.12, 0.15);
@@ -330,9 +333,9 @@ Pass `addRequirement = false` to `StaticEffect` / `BlinkEffect` when lighting se
 
 ## 17. Heading Lock & Aim-at-Point (`aimAt` / `aimAtPoint`)
 
-Locks robot heading to a fixed field angle or tracks a field target point while the driver keeps
-full 2D translation control. Uses `HeadingController` derived automatically from your
-`ChassisProfile` (no PID tuning required).
+Locks the robot to face a fixed field direction or continuously point at a field target while the
+driver still drives around freely with the left stick. Uses `HeadingController` computed
+automatically from your robot's CAD config (no PID tuning required).
 
 ```java
 // Snap to 0 deg (alliance-flipped) while holding B:
@@ -400,8 +403,9 @@ driver.rightTrigger().whileTrue(indexer.runVoltsWhen(shotReady, 11.5));
 ## 20. Mechanism Homing, Gentle Slow Moves & Live Match Trim
 
 Every positional mechanism (`ElevatorMechanism`, `ArmMechanism`, `TurretMechanism`) supports
-hard-stop homing, non-blocking Dynamic Motion Magic slow moves, and live operator trim offsets
-without redeploying code.
+hard-stop homing (touching a physical stop to zero the encoder), temporarily slower moves via
+Dynamic Motion Magic (great for climbing or gently clamping a game piece), and live operator trim
+nudges without redeploying code.
 
 ```java
 // Hard-stop homing on startup or pit button:
@@ -434,10 +438,11 @@ driver.y().whileTrue(elevator.sysIdDynamic(SysIdRoutine.Direction.kReverse));
 
 ## 22. Wire PathPlanner Autonomous at 100 Hz (`followHighRate` + `ChassisForces`)
 
-Evaluates a `PathPlannerTrajectory`, `PPHolonomicDriveController`, and per-wheel `ChassisForces`
-feedforward at **100 Hz** against fresh 250 Hz odometry. See the full template in
-[PathPlannerConfig.java](../swerve/examples/PathPlannerConfig.java) (which also configures
-`AutoBuilder` with per-wheel `ChassisForces`) and
+Runs a `PathPlannerTrajectory`, `PPHolonomicDriveController`, and per-wheel `ChassisForces`
+push-force feedforward at **100 Hz** using fresh 250 Hz wheel/gyro readings. Compose mechanism
+steps in Java with `Commands.sequence` / `Commands.parallel` (if you rely on PathPlanner GUI
+`.auto` files and `NamedCommands.registerCommand(...)`, use `PathPlannerConfig.configure(chassis)`
+instead). See [PathPlannerConfig.java](../swerve/examples/PathPlannerConfig.java) and
 [Swerve & Path Following](../swerve/README.md#pathplanner).
 
 ```java

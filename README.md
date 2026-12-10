@@ -52,9 +52,9 @@ Sources live in `src/main/java` and publish as `com.overture.lib:OvertureLib-jav
 - **Path-follower agnostic.** OvertureLib does not depend on PathPlanner or BLine; robot
   projects wire whichever follower they choose using the worked examples in
   [documentation/swerve](documentation/swerve/README.md).
-- **Geometry-based vision noise.** `SlipAwarePoseEstimator` computes directional range,
-  cross-range, and heading covariance from tag count, distance, ambiguity, and yaw latency; tune
-  camera weight with `trustScale` instead of hand-crafted standard-deviation matrices.
+- **Geometry-based vision noise.** `SlipAwarePoseEstimator` computes directional error bars
+  (*covariance*) automatically from tag count, distance, image ambiguity, and camera delay — tune
+  overall camera weight with `trustScale` instead of hand-crafted standard-deviation matrices.
 - **External simulation.** There is no in-library simulation layer; unmodified robot code runs
   against an external physics simulator.
 - `LimelightHelpers.java` is vendored from
