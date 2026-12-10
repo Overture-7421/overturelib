@@ -29,6 +29,8 @@ import org.wpilib.math.kinematics.ChassisVelocities;
  * #followWithEvents(String)} for those).
  */
 public final class BLinePaths {
+  private static final double kHighRatePeriodSec = 0.01;
+
   private final Chassis chassis;
 
   /**
@@ -111,9 +113,9 @@ public final class BLinePaths {
                         return s != null ? s.measuredSpeeds() : chassis.getCurrentSpeeds();
                       },
                       latestOutput::set,
-                      new PIDController(3.5, 0.0, 0.15),
-                      new PIDController(6.0, 0.0, 0.3),
-                      new PIDController(4.0, 0.0, 0.0))
+                      new PIDController(3.5, 0.0, 0.15, kHighRatePeriodSec),
+                      new PIDController(6.0, 0.0, 0.3, kHighRatePeriodSec),
+                      new PIDController(4.0, 0.0, 0.0, kHighRatePeriodSec))
                   .withDefaultShouldFlip();
 
           FollowPathV2 cmd = resetPose ? builder.build(path).withPoseReset() : builder.build(path);
