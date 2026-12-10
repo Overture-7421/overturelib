@@ -7,6 +7,7 @@ Guides for using the library from a robot project, with the example code they re
 | [cookbook](cookbook/README.md) | Short 3–8 line student recipes for heading hold, `driveToPose`, `ShotSolver`, corridors, 100 Hz control, breaker budget, characterization, and replay |
 | [architecture](architecture.md) | One-page mentor map: how one 20 ms tick runs, hardware seams, math-vs-logic map, and where to edit what |
 | [swerve](swerve/README.md) | Building a drivetrain on `SwerveChassis`, wiring IMU hooks, and following paths with PathPlanner or BLine |
+| [mechanisms](mechanisms/README.md) | Ready-to-use `ElevatorMechanism`, `ArmMechanism`, `TurretMechanism` (with wrap-around & dual-encoder CRT), `FlywheelMechanism`, and `RollerMechanism` wired to `EnergyBudget`, alerts, logging, and SysId |
 | [vision](vision/README.md) | Configuring all Limelight and PhotonVision cameras in one `OverVision` subsystem, plus disabled camera throttling |
 | [pose-estimator](pose-estimator/README.md) | Plain-English guide to `SlipAwarePoseEstimator`: how it works, what its logs mean, and every live `/Tunables` knob |
 | [alliance-flip](alliance-flip/README.md) | Writing field positions once, in blue coordinates, and getting the red ones from them |

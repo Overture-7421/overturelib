@@ -42,6 +42,10 @@ Robot Code (Chassis, Vision, Robot)
   ├── OverVision (multi-camera sorting, trust scales, tunables)
   │     └── ┄┄┄ VisionCamera ┄┄┄        (LimelightVisionCamera, PhotonVisionCamera │ fakes)
   │
+  ├── Default Mechanisms (Elevator, Arm, Turret, Flywheel, Roller ── extends BaseMechanism)
+  │     ├── ┄┄┄ MechanismIO ┄┄┄         (production: PhoenixMechanismIO │ tests: InMemoryMechanismIO)
+  │     └── ┄┄┄ DualEncoderIO ┄┄┄       (production: PhoenixDualEncoderIO │ tests: InMemoryDualEncoderIO)
+  │
   ├── Logging ── ┄┄┄ LogSink ┄┄┄        (production: Phoenix SignalLogger │ tests: MockLogSink)
   └── HardwareConfigQueue ── ┄┄┄ Executor ┄┄┄  (single serialized CAN-config daemon │ tests: sync)
 ```
@@ -58,6 +62,8 @@ Robot Code (Chassis, Vision, Robot)
 | Change 100 Hz inner swerve control loop or `followHighRate` handoff | `ChassisControlLoop`, `ChassisIntentBuffer`, `ChassisAuxLifecycle`, `HighRateChassisController` |
 | Change traction, anti-tip, force feedforward, or battery-budget clamping | `DrivetrainDynamics`, `SwerveSetpointGenerator`, `ModuleCommandResolver`, `ChassisForceMath` |
 | Change main-breaker thermal model or whole-robot priority current allocation | `com.overture.lib.energy` (`BreakerModel`, `EnergyBudget`, `BreakerThermalMath`, `CurrentBudgetMath`) |
+| Build or customize competition elevators, arms/hoods, turrets, flywheels, or rollers | `com.overture.lib.subsystems.mechanisms` (`BaseMechanism`, `ElevatorMechanism`, `ArmMechanism`, `TurretMechanism`, `FlywheelMechanism`, `RollerMechanism`) |
+| Change dual-encoder CRT turret solving, turret wrap hysteresis, or mechanism unit math | `DualEncoderMath`, `TurretMath`, `MechanismMath` |
 | Change serialized async CAN config writes across drivetrain and mechanisms | `HardwareConfigQueue` (`docs/adr/0001-single-serialized-hardware-config-queue.md`) |
 | Change online carpet grip adaptation or battery sag model | `GripEstimator` / `BatteryBudget` + `OnlineEstimatorsTest` |
 | Change heading lock or aim-at-point responsiveness | `HeadingController` + `HeadingControlMath` + `AimMath` |
@@ -80,6 +86,7 @@ All equations, geometry, filters, and transcendental `Math.*` calls live in stat
 - **Localization (`com.overture.lib.math`)**: `Mat3`, `PoseFilterMath`, `SlipMath`, `BlendMath`, `VisionGateMath`, `TiltMath`, `AimRateMath`, `MovingTargetMath`, `AxisMath`.
 - **Swerve control (`com.overture.lib.subsystems.swerve`)**: `ChassisFrameMath`, `AimMath`, `HeadingControlMath`, `DriveSteerCouplingMath`, `SampleTimeMath`, `StandstillMath`, `PoseProfileMath`, `YawRateDampingMath`, `CorridorMath`, `WheelRadiusMath`, `PoseToleranceMath`, `DodgeMath`.
 - **Dynamics (`com.overture.lib.subsystems.swerve.dynamics`)**: `TractionMath`, `WheelForceMath`, `ChassisForceMath`.
+- **Mechanisms (`com.overture.lib.subsystems.mechanisms`)**: `MechanismMath`, `DualEncoderMath`, `TurretMath`.
 - **Energy & vision**: `BreakerThermalMath`, `CurrentBudgetMath`, `VisionSpeedMath`.
 
 ## Making changes safely
