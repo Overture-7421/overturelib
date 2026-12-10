@@ -34,7 +34,7 @@ public final class AimAtMovingTargetCommand extends Command {
   private final Supplier<Translation2d> targetSupplier;
   private final double translationScale;
 
-  private ShotSolution latestSolution;
+  private volatile ShotSolution latestSolution;
   private double filteredAx = 0.0;
   private double filteredAy = 0.0;
 
@@ -75,6 +75,7 @@ public final class AimAtMovingTargetCommand extends Command {
 
   @Override
   public void initialize() {
+    latestSolution = null;
     filteredAx = 0.0;
     filteredAy = 0.0;
   }
@@ -86,6 +87,11 @@ public final class AimAtMovingTargetCommand extends Command {
       return;
     }
     chassis.addSpeedModifier((desired, state) -> applyAim(desired, state, target));
+  }
+
+  @Override
+  public void end(boolean interrupted) {
+    latestSolution = null;
   }
 
   @Override

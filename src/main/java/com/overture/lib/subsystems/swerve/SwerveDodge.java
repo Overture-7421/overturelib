@@ -159,7 +159,7 @@ public final class SwerveDodge {
     private final double maxModuleSpeedMps;
     private final Config cfg;
 
-    private Phase phase = Phase.IDLE;
+    private volatile Phase phase = Phase.IDLE;
     private boolean flickReleased = false;
     private boolean movingAlongLine = true;
     private Translation2d triggerFlickDir = new Translation2d(0.0, 1.0);
@@ -195,7 +195,7 @@ public final class SwerveDodge {
      *
      * @param currentHeading current field-relative robot heading
      */
-    public void start(Rotation2d currentHeading) {
+    public synchronized void start(Rotation2d currentHeading) {
       phase = Phase.ARMED;
       flickReleased = false;
       peakFlickFrac = 0.0;
@@ -206,7 +206,7 @@ public final class SwerveDodge {
     }
 
     /** Immediately cancels any armed or in-progress dodge arc and returns the engine to idle. */
-    public void cancel() {
+    public synchronized void cancel() {
       phase = Phase.IDLE;
     }
 
@@ -239,7 +239,7 @@ public final class SwerveDodge {
      * @param buttonHeld {@code true} while the dodge hold button remains pressed
      * @return computed {@link DodgeStep} speeds, rumble level, and status flags
      */
-    public DodgeStep step(
+    public synchronized DodgeStep step(
         ChassisSpeeds driverDesiredRobot,
         Translation2d fieldFlickStick,
         ChassisState state,

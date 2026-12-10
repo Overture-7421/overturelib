@@ -8,6 +8,7 @@ import com.ctre.phoenix6.configs.CurrentLimitsConfigs;
 import com.ctre.phoenix6.hardware.TalonFX;
 import com.overture.lib.utils.HardwareConfigQueue;
 import edu.wpi.first.math.MathUtil;
+import edu.wpi.first.wpilibj.RobotBase;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
@@ -56,7 +57,7 @@ public final class MechanismCurrentLimiter {
         Objects.requireNonNull(motors, "motors").length,
         motors.clone(),
         null,
-        HardwareConfigQueue::enqueue);
+        RobotBase.isSimulation() ? Runnable::run : HardwareConfigQueue::enqueue);
   }
 
   /** Package-private constructor injecting a deterministic config sink and queue for unit tests. */

@@ -31,7 +31,8 @@ public final class MaintainHeadingCommand extends Command {
   private final HeadingHoldMath.Config config;
   private final BooleanSupplier enabledSupplier;
 
-  private HeadingHoldMath.State holdState = HeadingHoldMath.State.unlatched(Rotation2d.kZero);
+  private volatile HeadingHoldMath.State holdState =
+      HeadingHoldMath.State.unlatched(Rotation2d.kZero);
 
   /**
    * Creates a maintain-heading assist command with default settle thresholds (0.05 deadband, 10

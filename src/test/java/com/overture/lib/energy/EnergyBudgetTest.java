@@ -122,4 +122,49 @@ class EnergyBudgetTest {
       assertTrue(shooterCalls.isEmpty());
     }
   }
+
+  @Test
+  void energyBudgetAccountsForPdhMechanismDrawAndShedsHardwareLoadUnderSevereVoltageSag() {
+    double[] pdhCurrent = {210.0}; // 60 A drive + 150 A unreported mechanism draw via PDH
+    List<Double> shooterCalls = new ArrayList<>();
+    List<Double> indexerCalls = new ArrayList<>();
+    List<Double> driveCalls = new ArrayList<>();
+    List<Double> rollerCalls = new ArrayList<>();
+    try (EnergyBudget budget = new EnergyBudget(120.0, () -> pdhCurrent[0])) {
+      budget.registerConsumer(
+          "Shooter", EnergyBudget.kPriorityCritical, 60.0, 140.0, shooterCalls::add);
+      budget.registerConsumer(
+          "Indexer", EnergyBudget.kPriorityAuxiliary, 40.0, 160.0, indexerCalls::add);
+      budget.registerConsumer(
+          "Drivetrain", EnergyBudget.kPriorityDrivetrain, 55.0, 240.0, driveCalls::add);
+      budget.registerConsumer(
+          "Rollers", EnergyBudget.kPriorityDrivetrain + 5, 20.0, 80.0, rollerCalls::add);
+
+      // Prime unsagged state at t = 0: zero writes.
+      budget.update(115.0, 60.0, 55.0, 115.0, 0.02, 0.02);
+      assertTrue(shooterCalls.isEmpty());
+      assertTrue(driveCalls.isEmpty());
+
+      // Severe voltage sag (sagDrivetrainBudget floored at 55 A): must throttle Rollers,
+      // Drivetrain, Indexer, and Shooter down toward their safe floors rather than leaving them
+      // unthrottled at 620 - 60 = 560 A.
+      budget.update(55.0, 60.0, 55.0, 115.0, 0.02, 0.04);
+      assertEquals(20.0, rollerCalls.get(rollerCalls.size() - 1), 1e-6);
+      assertEquals(55.0, driveCalls.get(driveCalls.size() - 1), 1e-6);
+      assertEquals(40.0, indexerCalls.get(indexerCalls.size() - 1), 1e-6);
+      assertEquals(60.0, shooterCalls.get(shooterCalls.size() - 1), 1e-6);
+
+      // Thermal shedding with PDH mechanism draw (150 A non-drive) must deduct mechanism current
+      // from thermalDrivetrainAllowance instead of assuming only 4 A electronics draw.
+      pdhCurrent[0] = 320.0; // 170 A drive + 150 A mechanisms
+      double t = 0.06;
+      double allowed = 115.0;
+      for (int i = 0; i < 400; i++) {
+        t += 0.02;
+        allowed = budget.update(115.0, 170.0, 55.0, 115.0, 0.02, t);
+      }
+      assertTrue(budget.getBreakerModel().isWarning());
+      assertEquals(55.0, allowed, 1e-6);
+    }
+  }
 }

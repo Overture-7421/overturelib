@@ -97,6 +97,7 @@ public class LedsManager extends SubsystemBase {
     ledStrip = new AddressableLED(pwmPort);
     ledStrip.setLength(ledLength);
     ledStrip.setData(ledBuffer);
+    ledStrip.start();
   }
 
   /**

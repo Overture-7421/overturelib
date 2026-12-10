@@ -212,7 +212,7 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
 
   @Override
   public void setNeutralCoast(boolean coast) {
-    HardwareConfigQueue.enqueue(
+    runConfigWrite(
         () -> {
           for (SwerveModule m : modules) {
             m.setNeutralCoast(coast);
@@ -222,12 +222,24 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
 
   @Override
   public void setDriveSupplyCurrentLimit(double perMotorAmps) {
-    HardwareConfigQueue.enqueue(
+    runConfigWrite(
         () -> {
           for (SwerveModule m : modules) {
             m.setDriveSupplyCurrentLimit(perMotorAmps);
           }
         });
+  }
+
+  /**
+   * Executes Phoenix 6 config writes inline in simulation (avoiding native sim thread races) and on
+   * the serialized {@link HardwareConfigQueue} daemon worker on real hardware.
+   */
+  private static void runConfigWrite(Runnable task) {
+    if (RobotBase.isSimulation()) {
+      task.run();
+    } else {
+      HardwareConfigQueue.enqueue(task);
+    }
   }
 
   @Override

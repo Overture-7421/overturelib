@@ -255,6 +255,10 @@ final class ChassisCommands {
                 }),
             Commands.waitSeconds(0.5),
             sysIdCommand)
-        .finallyDo(() -> setCharacterizing.accept(false));
+        .finallyDo(
+            () -> {
+              chassis.sysIdVoltage(0.0);
+              setCharacterizing.accept(false);
+            });
   }
 }

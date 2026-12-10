@@ -155,9 +155,11 @@ public final class EnergyBudget implements AutoCloseable {
       double maxDrivetrainBudgetAmps,
       double dtSeconds,
       double timestampSeconds) {
-    double otherAmps = sumReportedCurrents() + kBaselineElectronicsAmps;
+    double reportedOtherAmps = sumReportedCurrents() + kBaselineElectronicsAmps;
     double driveAmps = Math.max(0.0, drivetrainSupplyCurrentAmps);
-    lastTotalCurrentAmps = resolveTotalCurrent(driveAmps + otherAmps);
+    lastTotalCurrentAmps = resolveTotalCurrent(driveAmps + reportedOtherAmps);
+    double effectiveOtherAmps =
+        Math.max(reportedOtherAmps, Math.max(0.0, lastTotalCurrentAmps - driveAmps));
 
     double heat = breaker.update(lastTotalCurrentAmps, dtSeconds);
     breakerAlert.set(breaker.isWarning());
@@ -169,10 +171,10 @@ public final class EnergyBudget implements AutoCloseable {
             BreakerModel.kWarningHeat,
             BreakerModel.kCriticalHeat,
             kMaxUnconstrainedTotalAmps);
-    double sagTotalBudgetAmps = Math.max(0.0, sagDrivetrainBudgetAmps) + otherAmps;
+    double sagTotalBudgetAmps = Math.max(0.0, sagDrivetrainBudgetAmps) + effectiveOtherAmps;
     double effectiveTotalBudgetAmps = Math.min(sagTotalBudgetAmps, lastThermalBudgetAmps);
 
-    double thermalDrivetrainAllowance = effectiveTotalBudgetAmps - otherAmps;
+    double thermalDrivetrainAllowance = effectiveTotalBudgetAmps - effectiveOtherAmps;
     lastDrivetrainBudgetAmps =
         MathUtil.clamp(
             Math.min(sagDrivetrainBudgetAmps, thermalDrivetrainAllowance),
@@ -181,7 +183,10 @@ public final class EnergyBudget implements AutoCloseable {
 
     double hardwareAllocatableAmps =
         computeHardwareAllocatableAmps(
-            sagDrivetrainBudgetAmps, maxDrivetrainBudgetAmps, lastThermalBudgetAmps);
+            sagDrivetrainBudgetAmps,
+            minDrivetrainBudgetAmps,
+            maxDrivetrainBudgetAmps,
+            lastThermalBudgetAmps);
     dispatchConsumerLimits(hardwareAllocatableAmps, timestampSeconds);
     logTelemetry(heat);
     return lastDrivetrainBudgetAmps;
@@ -189,22 +194,31 @@ public final class EnergyBudget implements AutoCloseable {
 
   /**
    * Computes total allocatable current across registered hardware consumers, keeping all consumers
-   * at 100% nominal when cool and unsagged while shedding load under thermal heat or voltage sag.
+   * at 100% nominal when cool and unsagged while shedding load proportionally under thermal heat or
+   * voltage sag.
    */
   private double computeHardwareAllocatableAmps(
       double sagDrivetrainBudgetAmps,
+      double minDrivetrainBudgetAmps,
       double maxDrivetrainBudgetAmps,
       double thermalTotalBudgetAmps) {
+    double sumMin = 0.0;
     double sumMax = 0.0;
     for (ConsumerEntry c : consumers) {
+      sumMin += c.minAmps;
       sumMax += c.maxAmps;
     }
     double thermalNet =
         Double.isFinite(thermalTotalBudgetAmps)
             ? Math.max(0.0, thermalTotalBudgetAmps - kBaselineElectronicsAmps)
             : sumMax;
-    double sagDeficit = Math.max(0.0, maxDrivetrainBudgetAmps - sagDrivetrainBudgetAmps);
-    double sagCap = Math.max(0.0, sumMax - sagDeficit);
+    double sagSpan = maxDrivetrainBudgetAmps - minDrivetrainBudgetAmps;
+    double sagFraction =
+        sagSpan > 1e-6
+            ? MathUtil.clamp(
+                (sagDrivetrainBudgetAmps - minDrivetrainBudgetAmps) / sagSpan, 0.0, 1.0)
+            : 1.0;
+    double sagCap = sumMin + sagFraction * (sumMax - sumMin);
     return Math.min(sumMax, Math.min(thermalNet, sagCap));
   }
 
