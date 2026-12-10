@@ -1,24 +1,25 @@
-# OvertureLib documentation
+# OvertureLib Documentation
 
-Guides for using the library from a robot project, with the example code they refer to.
+Guides, recipes, and architecture references for building a competition FRC robot with OvertureLib.
 
-| Guide | What it covers |
-| ----- | -------------- |
-| [quickstart](quickstart/README.md) | Zero-to-driving student setup: vendordep install, `OverRobot` + `Logging`, and wiring `Chassis`, `Vision`, a mechanism, controllers, and LEDs in `RobotContainer` |
-| [cookbook](cookbook/README.md) | Short 3–8 line student recipes for heading hold, `driveToPose`, `ShotSolver`, corridors, dodge, 100 Hz control, breaker budget, controllers, LEDs, characterization, and replay |
-| [architecture](architecture.md) | One-page mentor map: how one 20 ms tick runs, hardware seams, math-vs-logic map, and where to edit what |
-| [swerve](swerve/README.md) | Building a drivetrain on `SwerveChassis`, wiring IMU hooks, and following paths with PathPlanner or BLine |
-| [mechanisms](mechanisms/README.md) | Ready-to-use `ElevatorMechanism`, `ArmMechanism`, `TurretMechanism` (with wrap-around & dual-encoder CRT), `FlywheelMechanism`, and `RollerMechanism` wired to `EnergyBudget`, alerts, logging, and SysId |
-| [vision](vision/README.md) | Configuring all Limelight and PhotonVision cameras in one `OverVision` subsystem, plus disabled camera throttling |
-| [pose-estimator](pose-estimator/README.md) | Plain-English guide to `SlipAwarePoseEstimator`: how it works, what its logs mean, and every live `/Tunables` knob |
-| [alliance-flip](alliance-flip/README.md) | Writing field positions once, in blue coordinates, and getting the red ones from them |
+## Recommended Reading Order
 
-## About the examples
+| Guide | Who it is for | What it covers |
+| ----- | ------------- | -------------- |
+| [Student Quickstart](quickstart/README.md) | New & returning students | Zero-to-driving robot setup: vendordeps, `OverRobot` + `Logging`, `SwerveChassis`, `OverVision`, mechanisms, controllers, LEDs, and pit bring-up checklist |
+| [Student Cookbook](cookbook/README.md) | Students building match features | Copy-paste recipes for heading lock, `driveToPose`, `ShotSolver` + turret/hood/flywheel, `corridorAssist`, `SwerveDodge`, dynamic COM anti-tip, 100 Hz control, `EnergyBudget`, `CoastRequest`, SysId, controllers, LEDs, and offline replay |
+| [Default Mechanisms](mechanisms/README.md) | Students building robot subsystems | Complete per-mechanism configuration & options reference for `ElevatorMechanism`, `ArmMechanism`, `TurretMechanism` (overlap + dual-encoder CRT), `FlywheelMechanism`, and `RollerMechanism` |
+| [Swerve & Path Following](swerve/README.md) | Drivetrain & auto leads | Configuring `SwerveChassisConfig`, IMU mount pose, and wiring PathPlanner or BLine |
+| [Vision (`OverVision`)](vision/README.md) | Vision & localization leads | Configuring Limelight and PhotonVision cameras, moving-camera transforms, alliance pipelines, and disabled thermal throttling |
+| [Pose Estimator (`SlipAwarePoseEstimator`)](pose-estimator/README.md) | Tuning & debugging | How slip-aware fusion works, reading AdvantageScope logs, and every live `/Tunables` knob |
+| [Alliance Flip](alliance-flip/README.md) | Autonomous & targeting | Writing field coordinates once in Blue alliance space and flipping cleanly for Red |
+| [Architecture Guide](architecture.md) | Mentors & library maintainers | 20 ms + 100 Hz + 250 Hz loop map, hardware seams, `*Math` purity map, and where to edit what |
 
-The examples are plain Java files, written the way they would sit in a robot project and
-based on Shelby's code ([FRC-Shelby-2026OS](https://github.com/Overture-7421/FRC-Shelby-2026OS)).
-Copy them into a robot and change the numbers.
+Also see the [Domain Glossary](../GLOSSARY.md) for canonical terms and [ADRs](../docs/adr/) for key architectural trade-offs.
 
-They are not part of the Gradle build. They depend on libraries OvertureLib deliberately
-does not, so nothing compiles them when the library changes: if you change an API one of
-them uses, update the example with it.
+## About the Example Files
+
+Files under `documentation/swerve/examples/` and `documentation/vision/examples/` are ready-to-copy
+robot templates. They depend on robot-side libraries (PathPlanner, BLine) that OvertureLib
+deliberately does not import, so Gradle does not compile them — keep them updated whenever you
+change a public library API.

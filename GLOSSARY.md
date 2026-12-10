@@ -1,17 +1,17 @@
 # OvertureLib
 
-Team 7421's shared FRC robot library covering swerve drivetrain control, slip-aware localization, multi-camera vision, and match-loop orchestration.
+Team 7421's shared FRC robot library covering swerve drivetrain control, slip-aware localization, multi-camera vision, competition mechanisms, power budgeting, and match-loop orchestration.
 
 ## Language
 
 ### Match Loop
 
 **Over Robot**:
-The `TimedRobot` base class (`OverRobot`) that automatically executes the **Overture Loop** inside a `final` `robotPeriodic()` and exposes `beforeLoop()` / `afterLoop()` hooks so teams never forget loop wiring.
+The robot lifecycle base class that runs the **Overture Loop** automatically every period and exposes pre- and post-loop hooks.
 _Avoid_: Custom TimedRobot, base robot wrapper
 
 **Overture Loop**:
-The single per-period robot cycle that updates tunables, executes scheduled commands, and flushes pending hardware outputs on the same tick.
+The single per-period robot cycle that updates live tunables, runs scheduled commands, and flushes pending hardware outputs on the same tick.
 _Avoid_: Main loop, periodic helper, flush pipeline
 
 **Post-Flush Hook**:
@@ -19,11 +19,11 @@ An end-of-tick action owned by a subsystem and executed by the **Overture Loop**
 _Avoid_: Late callback, deferred update
 
 **Log Sink**:
-The recording seam behind telemetry logging that writes to on-robot signal logs in production and to an in-memory adapter in tests.
+The recording seam behind telemetry logging that routes signals to on-robot logs in production and to an in-memory adapter in tests.
 _Avoid_: Telemetry wrapper, logger backend
 
 **Hardware Config Queue**:
-The single robot-wide serialized background queue for blocking vendor hardware configuration writes (such as current-limit or neutral-mode changes), preventing concurrent native races and main-loop stalls.
+The single robot-wide serialized background queue for blocking vendor hardware configuration writes, preventing concurrent native races and main-loop stalls.
 _Avoid_: Async config executor, CAN thread pool
 
 ### Swerve Drivetrain
@@ -41,7 +41,7 @@ The hardware seam between the **Chassis** and physical or simulated swerve actua
 _Avoid_: Hardware layer, HAL wrapper, IO interface
 
 **Module Wiring**:
-The per-module physical identity of a swerve corner: its display name, motor and encoder CAN IDs, absolute encoder offset, and motor inversions.
+The per-module physical identity of a swerve corner: its display name, motor and encoder IDs, absolute encoder offset, and motor inversions.
 _Avoid_: Module config bag, corner settings
 
 **Speed Modifier**:
@@ -49,7 +49,7 @@ A per-tick, self-expiring adjustment layered onto the **Chassis** motion intent 
 _Avoid_: Velocity hook, drive override
 
 **Grip Estimate**:
-The live, match-persisted estimate of carpet-to-tire friction coefficient used to clamp wheel forces against wheelspin.
+The live, match-persisted estimate of carpet-to-tire friction coefficient used to bound wheel forces against wheelspin.
 _Avoid_: CoF variable, traction constant
 
 **Battery Budget**:
@@ -57,39 +57,39 @@ The live estimate of battery internal resistance and available drivetrain curren
 _Avoid_: Current cap, power limiter
 
 **Odometry Sampler**:
-The background 200/250 Hz sampling pipeline (`OdometrySampler` + `OdometryQueue`) that captures latency-compensated wheel and gyro snapshots for chronological pose integration.
+The background high-rate sampling pipeline that captures latency-compensated wheel and gyro snapshots for chronological pose integration.
 _Avoid_: Background thread, polling task
 
 **High-Rate Control Loop**:
-The 100 Hz `Notifier` inner swerve loop owned by the **Chassis** control loop that evaluates active **Speed Modifiers**, **Drive-To-Pose**, and high-rate controller callbacks against fresh high-rate odometry.
+The inner swerve control loop owned by the **Chassis** that evaluates active **Speed Modifiers**, **Drive-To-Pose**, and high-rate trajectory callbacks against fresh **Odometry Sampler** snapshots.
 _Avoid_: Fast loop, async drive loop
 
 **Breaker Model**:
-The Miner's-rule thermal integrator (`BreakerModel`) estimating main 120 A circuit-breaker heat accumulation and cooldown from whole-robot current draw.
+The thermal integrator estimating main circuit-breaker heat accumulation and cooldown from whole-robot current draw.
 _Avoid_: Fuse timer, overload counter
 
 **Energy Budget**:
-The whole-robot power coordinator (`EnergyBudget`) combining fast **Battery Budget** sag limits with **Breaker Model** thermal ceilings to allocate priority-tiered hardware current limits uniformly across the **Chassis** and **Default Mechanisms**.
+The whole-robot power coordinator combining fast **Battery Budget** sag limits with **Breaker Model** thermal ceilings to allocate priority-tiered supply current limits across the **Chassis** and **Default Mechanisms**.
 _Avoid_: Power manager, finance manager
 
 **Coast Policy**:
-The shared disabled-mode neutral state machine (`CoastPolicy`) used by both the **Chassis** and **Default Mechanisms** to switch resting motors to Coast after 0.5 s for pit work while enforcing active Brake immediately on enable.
+The shared disabled-mode neutral state machine used by both the **Chassis** and **Default Mechanisms** to coast resting motors for pit work while restoring active braking immediately on enable.
 _Avoid_: Neutral toggle, brake switcher
 
 **Drive-To-Pose**:
-The profiled holonomic point-to-point pose controller (`DriveToPoseCommand`) combining PTOS line-of-sight braking, physics-derived heading control, and force feedforward.
+The profiled holonomic point-to-point pose controller combining line-of-sight braking, physics-derived heading control, and force feedforward.
 _Avoid_: Auto-align command, PID drive
 
 **Corridor Assist**:
-The non-requiring driver assist (`CorridorAssistCommand`) that centers the chassis along a year-agnostic `FieldCorridor`, snaps heading along the passage axis, and caps passage speed.
+The non-requiring driver assist that centers the **Chassis** along a narrow field passage, aligns heading with the passage axis, and caps passage speed.
 _Avoid_: Trench assist, tunnel mode
 
 **Shot Solver**:
-The year-agnostic shoot-on-the-move solver (`ShotSolver`) computing virtual targets, bearing rate/acceleration feedforwards, and physical predicted-miss distance for moving shots.
+The shoot-on-the-move solver computing virtual targets, bearing rate and acceleration feedforwards, and physical predicted-miss distance for moving shots.
 _Avoid_: Shooter calculator, turret math
 
 **Input Replay**:
-The deterministic recording and offline replay pipeline (`InputRecorder` + `ReplayDrivetrainIO`) reproducing match pose-estimation behavior in JUnit from logged sensor snapshots.
+The deterministic recording and offline replay pipeline reproducing match pose-estimation behavior in tests from logged sensor snapshots.
 _Avoid_: Log simulator, playback runner
 
 ### Localization & Vision
@@ -108,10 +108,14 @@ _Avoid_: Camera frame, AprilTag packet
 
 ### Default Mechanisms
 
+**Default Mechanisms**:
+The ready-to-use competition mechanism subsystems (elevator, arm, turret, flywheel, and roller) wired to **Energy Budget**, **Coast Policy**, telemetry, alerts, and system identification.
+_Avoid_: Standard mechanisms, motor wrappers
+
 **Mechanism I/O**:
-The hardware seam (`MechanismIO` / `DualEncoderIO`) separating OvertureLib's ready-to-use competition mechanisms (`ElevatorMechanism`, `ArmMechanism`, `TurretMechanism`, `FlywheelMechanism`, `RollerMechanism`) from Phoenix 6 devices so every mechanism is unit-testable without vendor desktop natives.
+The hardware seam separating **Default Mechanisms** from physical motor and encoder drivers so every mechanism is unit-testable without desktop vendor natives.
 _Avoid_: Motor wrapper, actuator driver
 
 **Dual-Encoder Turret**:
-A multi-turn absolute turret configuration (`DualEncoderConfig` + `DualEncoderMath`) using two differently geared absolute CANcoders to solve absolute angle over the Chinese Remainder Theorem (Vernier) period at startup and monitor encoder-2 residual for slipped-gear faults.
+A multi-turn absolute turret setup using two differently geared absolute encoders to solve unwrapped angle on boot and detect slipped gears from encoder disagreement.
 _Avoid_: Vernier hack, CRT script

@@ -86,7 +86,7 @@ Robot Code (Chassis, Vision, Robot)
 
 ## Math vs. Logic Map (enforced by `LibraryRulesTest`)
 
-All equations, geometry, filters, and transcendental `Math.*` calls live in stateless `final` `*Math` utility classes (`<= 500` code lines/file, `<= 40` code lines/method across the whole library):
+All equations, geometry, filters, and transcendental `Math.*` calls live in stateless `final` `*Math` utility classes (`<= 500` code lines/file, `<= 40` code lines/method, pure ASCII, and Javadoc on every type and non-override method/constructor across the whole library):
 
 - **Localization (`com.overture.lib.math`)**: `Mat3`, `PoseFilterMath`, `SlipMath`, `BlendMath`, `VisionGateMath`, `TiltMath`, `AimRateMath`, `MovingTargetMath`, `AxisMath`.
 - **Swerve control (`com.overture.lib.subsystems.swerve`)**: `ChassisFrameMath`, `AimMath`, `HeadingControlMath`, `DriveSteerCouplingMath`, `SampleTimeMath`, `StandstillMath`, `PoseProfileMath`, `YawRateDampingMath`, `CorridorMath`, `WheelRadiusMath`, `PoseToleranceMath`, `DodgeMath`.

@@ -70,6 +70,39 @@ One switch covers every Limelight on the robot.
 The switch stays where you leave it until the robot code restarts, so turn it back on
 when you are done: an unthrottled camera runs hot while the robot waits in the queue.
 
+## Configuration Options Reference
+
+### `OverVision.Defaults` (shared defaults for all cameras)
+
+| Field | Default | What it controls |
+| ----- | ------- | ---------------- |
+| `limelightMode` | `MEGA_TAG_2` | Default Limelight solve mode (`MEGA_TAG_1` or `MEGA_TAG_2`). |
+| `limelightModel` | `LL3` | Default Limelight model (`LL3`, `LL3A`, `LL3G`, `LL4`) used to scale MegaTag2 spin yaw-lag uncertainty. |
+| `imuAssistAlpha` | `0.005` | Limelight 4 Mode 4 internal IMU complementary filter gain. |
+| `yawCorrectionThresholdDegrees` | `10.0` | MegaTag1 heading disagreement threshold before the yaw watchdog resets gyro heading. |
+| `yawCorrectionMinTags` | `2` | Minimum visible tags required for a MegaTag1 yaw watchdog reset (keep `>= 2`). |
+| `yawCorrectionMinStreak` | `5` | Consecutive disagreeing frames required before triggering a yaw reset. |
+| `yawCorrectionMaxSpeedMetersPerSecond` | `1.5` | Maximum robot translation speed allowed during a yaw watchdog reset. |
+| `singleTagStrategy` | `LOWEST_AMBIGUITY` | Default PhotonVision single-tag fallback (`LOWEST_AMBIGUITY` or `TRIG_SOLVE`). |
+| `trustScale` | `1.0` | Global initial trust multiplier inherited by cameras without an override. |
+
+### `CameraConfig.Limelight` Overrides
+
+- `.withModel(LimelightModel)` — set `LL3`, `LL3A`, `LL3G`, or `LL4` so spin uncertainty matches
+  your hardware's real yaw latency.
+- `.withMode(LimelightMode)` — override `MEGA_TAG_1` vs. `MEGA_TAG_2` on one camera.
+- `.withAlliancePipelines(blueIndex, redIndex)` — switches Limelight pipelines automatically when
+  Driver Station alliance changes (no `LimelightHelpers` calls needed).
+- `.withImuAssistAlpha(alpha)`, `.withYawCorrectionThresholdDegrees(deg)`,
+  `.withYawCorrectionMinTags(n)`, `.withYawCorrectionMinStreak(n)`,
+  `.withYawCorrectionMaxSpeedMetersPerSecond(mps)` — per-camera watchdog/IMU overrides.
+- `.withTrustScale(scale)` and `.withEnabled(boolean)` — initial camera weight and mute state.
+
+### `CameraConfig.Photon` Overrides
+
+- `.withSingleTagStrategy(SingleTagStrategy)` — `LOWEST_AMBIGUITY` or gyro-assisted `TRIG_SOLVE`.
+- `.withTrustScale(scale)` and `.withEnabled(boolean)` — initial camera weight and mute state.
+
 ## Telemetry and tunables
 
 For each camera `<name>`, `OverVision` publishes:

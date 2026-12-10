@@ -40,6 +40,7 @@ public final class EnergyBudget implements AutoCloseable {
   private static final double kQuantizeStepAmps = 10.0;
   private static final double kHardwareUpdateCooldownSeconds = 2.5;
 
+  /** Tracked power consumer registered with {@link EnergyBudget}. */
   private static final class ConsumerEntry {
     final String name;
     final int priority;

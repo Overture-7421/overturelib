@@ -4,6 +4,22 @@ OvertureLib builds the drivetrain. It does not choose how the robot follows path
 wired up in the robot project, so a robot can use PathPlanner, BLine, both or neither
 without the library carrying any of them.
 
+## `SwerveChassisConfig.Builder` Options at a Glance
+
+Declare your drivetrain once from CAD facts in `Chassis.java` (`SwerveChassisConfig.builder()`).
+Free speed, nominal drive/turn `kV`, heading control, 3D COM weight transfer, tire traction, and
+battery budgeting are derived automatically:
+
+| Category | Builder Methods | Notes |
+| -------- | --------------- | ----- |
+| **CAN & IMU** | `canBus(nameOrBus)`, `pigeonId(id)` or `pigeon(OverPigeon)` | Single CANivore or RIO bus; `OverPigeon` handles mount-pose gravity subtraction. |
+| **Geometry & Motors** | `moduleGeometryMeters(wheelbase, trackwidth)` or `moduleLocations(FL, FR, BL, BR)`, `drivetrain(driveMotor, [turnMotor,] driveRatio, turnRatio, wheelDiamM)`, `couplingGearRatio(ratio)` | Set `couplingGearRatio` for coaxial modules (e.g., SDS MK4i/MK4n) so steer velocity cancels wheel roll. |
+| **Mass & Anti-Tip** | `massKg(kg)`, `centerOfMass(Translation3d or Supplier<Translation3d>)` | Supply a dynamic `Supplier<Translation3d>` tied to elevator/arm extension for live anti-tip. |
+| **Modules** | `modules(fl, fr, bl, br)` using `ModuleWiring(name, driveId, turnId, canCoderId, offsetRot [, driveInv, turnInv])` | Always in FL, FR, BL, BR order. |
+| **Current & Power** | `currentLimitsAmps(statorA, supplyA)`, `powerDistribution(pdh)`, `mainBreakerRatingAmps(120.0)`, `batteryVoltageFloorV(9.4)` | Connects drivetrain to whole-robot `EnergyBudget` and `BreakerModel`. |
+| **Control & Tuning** | `driveControlMode(DriveControlMode)`, `yawRateDamping(...)` / `disableYawRateDamping()`, `dodgeConfig(...)`, `estimatorConfig(...)`, `motorTempWarnC(80.0)`, `controlLoopHz(100.0)` | Defaults: `PREFER_TORQUE_CURRENT_FOC`, 100 Hz inner loop, teleop yaw-rate damping enabled. |
+| **Phoenix Escape Hatches** | `customizeDriveMotor(...)`, `customizeTurnMotor(...)`, `customizeCanCoder(...)` | Optional raw CTRE config tweaks executed only inside `PhoenixSwerveModuleIO`. |
+
 ## What a path follower plugs into
 
 Every path follower asks for the same handful of things, and `SwerveChassis` already has

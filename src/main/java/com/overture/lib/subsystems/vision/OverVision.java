@@ -168,8 +168,12 @@ public class OverVision extends SubsystemBase implements ComplexTunable, AutoClo
                 PhotonVisionCamera.fromConfig(pv, defaults, tagLayout, initialTransform, null);
           };
 
+  /**
+   * Timestamped vision measurement paired with its camera telemetry path for chronological sorting.
+   */
   private record PendingMeasurement(VisionMeasurement measurement, String poseLogPath) {}
 
+  /** Per-camera runtime state, tunables, and adapter owned by {@link OverVision}. */
   private static final class CameraSlot {
     final int cameraId;
     final String name;

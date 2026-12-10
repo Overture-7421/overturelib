@@ -129,6 +129,7 @@ public final class SwerveDodge {
     }
   }
 
+  /** Internal state machine phase for {@link Engine}. */
   private enum Phase {
     IDLE,
     ARMED,

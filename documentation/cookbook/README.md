@@ -298,4 +298,108 @@ new Trigger(vision::hasAnyTarget)
     .whileTrue(new BlinkEffect(leds, "all", new Color8Bit(0, 255, 0), 0.35));
 ```
 
-Pass `addRequirement = false` to `StaticEffect` / `BlinkEffect` when lighting separate slices (`"left"` and `"right"`) in parallel without cancelling each other.
+Pass `addRequirement = false` to `StaticEffect` / `BlinkEffect` when lighting separate slices
+(`"left"` and `"right"`) in parallel without cancelling each other.
+
+---
+
+## 17. Heading Lock & Aim-at-Point (`aimAt` / `aimAtPoint`)
+
+Locks robot heading to a fixed field angle or tracks a field target point while the driver keeps
+full 2D translation control. Uses `HeadingController` derived automatically from your
+`ChassisProfile` (no PID tuning required).
+
+```java
+// Snap to 0 deg (alliance-flipped) while holding B:
+driver.b().whileTrue(chassis.aimAt(() -> AllianceFlip.flipIfRed(Rotation2d.kZero)));
+
+// Point the front of the robot continuously at a field target:
+driver.x().whileTrue(chassis.aimAtPoint(() -> AllianceFlip.flipIfRed(targetMeters)));
+```
+
+---
+
+## 18. Dynamic Center-of-Mass Anti-Tip (`centerOfMass` + Mechanism Extension)
+
+Feeds live elevator height or arm angle into `SwerveChassisConfig.Builder.centerOfMass(...)` so
+`DrivetrainDynamics` shifts its 3D weight-transfer model in real time and softens acceleration
+automatically whenever your superstructure is extended.
+
+```java
+// Pass a supplier returning live robot-frame COM (x, y, z) in meters:
+Supplier<Translation3d> liveCom = () -> {
+  double t = elevator.getExtensionFraction(); // 0.0 stowed -> 1.0 fully raised
+  return new Translation3d(0.0, 0.0, 0.20 + 0.35 * t);
+};
+// In SwerveChassisConfig.builder():
+// .centerOfMass(liveCom)
+```
+
+For a folding intake pivot (e.g., stowed at `80 deg`, deployed at `4 deg`), use
+`pivot.getFractionBetween(80.0, 4.0)` to interpolate X/Z shift cleanly.
+
+---
+
+## 19. Full Shoot-on-the-Move Superstructure (Turret + Hood + Flywheel + Indexer)
+
+Combines `ShotSolver` with `TurretMechanism`, `ArmMechanism` (hood), `FlywheelMechanism`, and
+`RollerMechanism` (indexer) so every mechanism tracks the same motion-compensated `ShotSolution`
+and only fires when aim, hood angle, flywheel speed, and predicted miss radius are all ready.
+
+```java
+// Evaluate once per loop (or cache in a helper):
+ShotSolution sol = hubSolver.solve(
+    chassis.getEstimatedPose(),
+    chassis.getCurrentFieldSpeeds(),
+    AllianceFlip.flipIfRed(hubTargetMeters));
+
+turret.setDefaultCommand(
+    turret.trackSolution(() -> sol, () -> chassis.getEstimatedPose().getRotation()));
+hood.setDefaultCommand(hood.trackShotSolution(() -> sol, Ballistics.kHoodDeg));
+flywheel.setDefaultCommand(flywheel.trackShotSolution(() -> sol, Ballistics.kFlywheelRps));
+
+BooleanSupplier shotReady = () ->
+    sol.valid()
+        && turret.isAimed()
+        && sol.isWithinMissRadius(
+            turret.getFieldMuzzleHeading(chassis.getEstimatedPose().getRotation()), 0.25)
+        && hood.isAtAngleFor(sol, Ballistics.kHoodDeg)
+        && flywheel.isAtSpeedFor(sol, Ballistics.kFlywheelRps);
+
+driver.rightTrigger().whileTrue(indexer.runVoltsWhen(shotReady, 11.5));
+```
+
+---
+
+## 20. Mechanism Homing, Gentle Slow Moves & Live Match Trim
+
+Every positional mechanism (`ElevatorMechanism`, `ArmMechanism`, `TurretMechanism`) supports
+hard-stop homing, non-blocking Dynamic Motion Magic slow moves, and live operator trim offsets
+without redeploying code.
+
+```java
+// Hard-stop homing on startup or pit button:
+operator.button(8).onTrue(hood.homeCommand());
+
+// Gentle 30%-speed move to compress a game piece or climb smoothly:
+operator.button(5).whileTrue(arm.goToDegreesSlow(12.0, 0.30, 0.30));
+
+// Live operator trim (+/- 1 deg on hood, +/- 2 RPS on flywheel):
+operator.button(9).onTrue(Commands.runOnce(() -> hood.addOffsetDegrees(1.0)));
+operator.button(10).onTrue(Commands.runOnce(() -> flywheel.addOffsetRps(2.0)));
+```
+
+---
+
+## 21. Mechanism SysId Characterization (`sysIdQuasistatic` / `sysIdDynamic`)
+
+Every `BaseMechanism` ships with pre-wired WPILib `SysIdRoutine` commands (linear meters for
+elevators, angular rotations for arms/turrets/flywheels/rollers):
+
+```java
+// Bind in test mode and record a .wpilog via Logging.startLogging():
+driver.a().whileTrue(elevator.sysIdQuasistatic(SysIdRoutine.Direction.kForward));
+driver.b().whileTrue(elevator.sysIdQuasistatic(SysIdRoutine.Direction.kReverse));
+driver.x().whileTrue(elevator.sysIdDynamic(SysIdRoutine.Direction.kForward));
+driver.y().whileTrue(elevator.sysIdDynamic(SysIdRoutine.Direction.kReverse));
+```
