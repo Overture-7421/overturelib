@@ -176,43 +176,50 @@ public class RobotContainer {
 }
 ```
 
-## 5. Wire Autonomous Path Following (PathPlanner or BLine)
+## 5. Wire Autonomous Path Following at 100 Hz (PathPlanner or BLine)
 
-OvertureLib is path-follower agnostic: `SwerveChassis` exposes the exact five hooks every
-holonomic follower expects (`chassis::getEstimatedPose`, `chassis::resetPose`,
-`chassis::getCurrentSpeeds`, `chassis::setTargetSpeeds`, and `chassis` as the subsystem
-requirement). Pick **either** PathPlanner or BLine in your robot project:
+OvertureLib is path-follower agnostic and provides `chassis.followHighRate(state -> ...)` so your
+path follower's PID and force feedforward evaluate at **100 Hz** against fresh 250 Hz odometry
+(instead of waiting 20 ms between WPILib scheduler ticks). Pick **either** PathPlanner or BLine:
 
-### Option A: PathPlanner
+### Option A: PathPlanner (`followHighRate` + `AutoBuilder`)
 
 1. Install the PathPlanner vendordep (`https://3015rangerrobotics.github.io/pathplannerlib/PathplannerLib.json`)
    and enter your robot's mass, gear ratio, wheel radius, and module positions in the PathPlanner
    app (`src/main/deploy/pathplanner/settings.json`).
 2. Copy [PathPlannerConfig.java](../swerve/examples/PathPlannerConfig.java) next to `Chassis.java`.
-3. In `RobotContainer`'s constructor, register any `NamedCommands`, call
-   `PathPlannerConfig.configure(chassis)`, and build the auto chooser **after** both:
+3. Follow individual paths at **true 100 Hz** with per-wheel `ChassisForces` feedforward via
+   `PathPlannerConfig.followPathHighRate(...)`, or use `PathPlannerConfig.configure(chassis)` for
+   `AutoBuilder` autos with `NamedCommands`:
 
 ```java
+// True 100 Hz PathPlanner trajectory + per-wheel force feedforward via chassis.followHighRate:
+PathPlannerPath scorePath = PathPlannerPath.fromPathFile("LeftToScore");
+Command highRateAuto = Commands.sequence(
+    PathPlannerConfig.followPathHighRate(chassis, scorePath, true),
+    elevator.goToMeters(1.20));
+
+// Or standard AutoBuilder (50 Hz outer PID + 100 Hz inner dynamics + per-wheel ChassisForces):
 NamedCommands.registerCommand("RaiseElevator", elevator.goToMeters(1.20));
 PathPlannerConfig.configure(chassis);
-
 autoChooser = AutoBuilder.buildAutoChooser();
 SmartDashboard.putData("Auto Chooser", autoChooser);
 ```
 
-### Option B: BLine
+### Option B: BLine (`followHighRate`)
 
 1. Install the BLine vendordep (`https://bline-metrics.edan-liahovetsky.workers.dev/vendor/BLine-Lib.json`)
    and place your exported paths in `src/main/deploy/autos/paths/<name>.json`.
-2. Copy [BLinePaths.java](../swerve/examples/BLinePaths.java) next to `Chassis.java`.
-3. Build your autos in `RobotContainer`'s constructor using `resetAndFollow(...)` for the **first**
-   path only and `follow(...)` for every path after it:
+2. Copy [BLinePaths.java](../swerve/examples/BLinePaths.java) next to `Chassis.java`. Both
+   `resetAndFollow(...)` and `follow(...)` execute BLine inside `chassis.followHighRate(...)` at
+   **100 Hz** (use `resetAndFollow` on the **first** path only, and `followWithEvents` if a path
+   triggers WPILib `CommandScheduler` events):
 
 ```java
 BLinePaths paths = new BLinePaths(chassis);
 autoChooser.setDefaultOption("None", Commands.none());
 autoChooser.addOption(
-    "Two-Piece Left",
+    "Two-Piece Left (100 Hz)",
     Commands.sequence(
         paths.resetAndFollow("LeftPart1"),
         elevator.goToMeters(1.20),

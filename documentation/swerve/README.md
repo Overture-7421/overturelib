@@ -108,18 +108,23 @@ it, in `frc.robot.Subsystems.Chassis`, and switching is a matter of which one
     | `flModuleX`, `flModuleY` | `0.282575`, `0.276225` | `.moduleGeometryMeters(wheelbase, trackwidth)` (half of each) |
     | `driveCurrentLimit` | `60.0` | `.currentLimitsAmps(120.0, 60.0)` (supply limit) |
 
-3. Copy [PathPlannerConfig.java](examples/PathPlannerConfig.java) next to the chassis and
-   call it from `RobotContainer`:
+3. Copy [PathPlannerConfig.java](examples/PathPlannerConfig.java) next to the chassis. It
+   provides both **`followPathHighRate(chassis, path, resetPose)`** (runs PathPlanner trajectory
+   sampling, holonomic PID, and per-wheel `ChassisForces` feedforward at **true 100 Hz** inside
+   `chassis.followHighRate(...)`) and **`configure(chassis)`** (wires `AutoBuilder` with per-wheel
+   `ChassisForces` for GUI-composed autos with `NamedCommands`):
 
     ```java
     public final Chassis chassis = new Chassis();
     private final SendableChooser<Command> autoChooser;
 
     public RobotContainer() {
-        // Before the chooser, which builds every auto in deploy/pathplanner/autos as it is
-        // created. NamedCommands.registerCommand(...) goes before it too, for the same reason.
-        PathPlannerConfig.configure(chassis);
+        // Option 1: True 100 Hz PathPlanner path via chassis.followHighRate:
+        PathPlannerPath leg1 = PathPlannerPath.fromPathFile("LeftToScore");
+        Command highRateLeg = PathPlannerConfig.followPathHighRate(chassis, leg1, true);
 
+        // Option 2: AutoBuilder (registers NamedCommands first, passes per-wheel ChassisForces):
+        PathPlannerConfig.configure(chassis);
         autoChooser = AutoBuilder.buildAutoChooser();
         SmartDashboard.putData("Auto Chooser", autoChooser);
     }
@@ -147,8 +152,9 @@ The path following gains are the two `PIDConstants` at the top of `PathPlannerCo
    from `src/main/deploy/autos/paths/<name>.json`, and the default constraints from
    `src/main/deploy/autos/config.json`.
 
-3. Copy [BLinePaths.java](examples/BLinePaths.java) next to the chassis and build the
-   autos from it in `RobotContainer`:
+3. Copy [BLinePaths.java](examples/BLinePaths.java) next to the chassis. Both `resetAndFollow`
+   and `follow` execute BLine's `FollowPathV2` inside `chassis.followHighRate(...)` at **100 Hz**
+   against fresh 250 Hz odometry:
 
     ```java
     public final Chassis chassis = new Chassis();
@@ -158,7 +164,7 @@ The path following gains are the two `PIDConstants` at the top of `PathPlannerCo
     public RobotContainer() {
         autoChooser.setDefaultOption("None", Commands.none());
         autoChooser.addOption(
-                "Left double pass",
+                "Left double pass (100 Hz)",
                 Commands.sequence(
                         paths.resetAndFollow("LeftDoublePass1"),
                         paths.follow("LeftDoublePass2")));
@@ -170,8 +176,12 @@ The path following gains are the two `PIDConstants` at the top of `PathPlannerCo
     }
     ```
 
-Two things about BLine that the example is built around:
+Three things about BLine that the example is built around:
 
+- **100 Hz by default via `followHighRate`.** `follow(...)` and `resetAndFollow(...)` step
+  `FollowPathV2` inside `ChassisControlLoop`'s 100 Hz `Notifier`. If a path contains BLine event
+  triggers that schedule WPILib commands (which must run on the main thread), use
+  `paths.followWithEvents(...)` for that segment instead.
 - **The pose reset belongs to the first path only.** BLine resets the pose every time a
   command built with a reset starts. `resetAndFollow` is for the first path of an auto and
   `follow` for the rest; a reset on a later path throws away what odometry and vision
@@ -179,9 +189,6 @@ Two things about BLine that the example is built around:
 - **A path file is read when its command is built**, and a missing one throws. Building
   the autos in the `RobotContainer` constructor, as above, makes that a crash at startup
   in the pits instead of at the start of a match.
-
-If a path has event triggers that schedule commands, BLine's README recommends composing
-the auto with its own `BLineCommands.sequence` instead of `Commands.sequence`.
 
 The path following gains are the three `PIDController`s in `BLinePaths`. They are BLine's
 suggested starting values and have not been tuned on a robot.

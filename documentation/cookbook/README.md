@@ -406,44 +406,37 @@ driver.y().whileTrue(elevator.sysIdDynamic(SysIdRoutine.Direction.kReverse));
 
 ---
 
-## 22. Wire PathPlanner Autonomous (`AutoBuilder`)
+## 22. Wire PathPlanner Autonomous at 100 Hz (`followHighRate` + `ChassisForces`)
 
-Connects `SwerveChassis` to PathPlanner using `resetPose` (not `resetOdometry`) and alliance
-flipping. See [PathPlannerConfig.java](../swerve/examples/PathPlannerConfig.java) and
+Evaluates a `PathPlannerTrajectory`, `PPHolonomicDriveController`, and per-wheel `ChassisForces`
+feedforward at **100 Hz** against fresh 250 Hz odometry. See the full template in
+[PathPlannerConfig.java](../swerve/examples/PathPlannerConfig.java) (which also configures
+`AutoBuilder` with per-wheel `ChassisForces`) and
 [Swerve & Path Following](../swerve/README.md#pathplanner).
 
 ```java
-AutoBuilder.configure(
-    chassis::getEstimatedPose,
-    chassis::resetPose,
-    chassis::getCurrentSpeeds,
-    (ChassisVelocities speeds) -> chassis.setTargetSpeeds(speeds),
-    new PPHolonomicDriveController(new PIDConstants(6.0, 0.0, 0.0), new PIDConstants(6.0, 0.0, 0.0)),
-    RobotConfig.fromGUISettings(),
-    UtilityFunctions::isRedAlliance,
-    chassis);
-// Register NamedCommands before AutoBuilder.buildAutoChooser().
+Command follow = chassis.followHighRate(state -> {
+  PathPlannerTrajectoryState goal = trajectory.sample(state.timestampSeconds() - startSec);
+  ChassisVelocities speeds = ppController.calculateRobotRelativeSpeeds(state.pose(), goal);
+  ChassisForces forces = ChassisForces.fromPerWheelRobotRelative(
+      goal.feedforwards.robotRelativeForcesXNewtons(),
+      goal.feedforwards.robotRelativeForcesYNewtons());
+  return HighRateChassisController.ControlOutput.of(speeds, forces);
+}).until(() -> Timer.getTimestamp() - startSec >= trajectory.getTotalTimeSeconds());
 ```
 
 ---
 
-## 23. Wire BLine Autonomous (`FollowPathV2`)
+## 23. Wire BLine Autonomous at 100 Hz (`BLinePaths` + `followHighRate`)
 
-Connects `SwerveChassis` to BLine. Use `withPoseReset()` on the **first** path of an auto only so
-later segments keep vision-fused pose updates. See
-[BLinePaths.java](../swerve/examples/BLinePaths.java) and
+Runs BLine's `FollowPathV2` inside `chassis.followHighRate(...)` at **100 Hz**. Use
+`resetAndFollow(...)` on the **first** path of an auto only so later segments keep vision-fused
+pose updates. See [BLinePaths.java](../swerve/examples/BLinePaths.java) and
 [Swerve & Path Following](../swerve/README.md#bline).
 
 ```java
-FollowPathV2.Builder bline = new FollowPathV2.Builder(
-    DriveType.SWERVE, chassis,
-    chassis::getEstimatedPose, chassis::resetPose,
-    chassis::getCurrentSpeeds, chassis::setTargetSpeeds,
-    new PIDController(3.5, 0.0, 0.15),
-    new PIDController(6.0, 0.0, 0.3),
-    new PIDController(4.0, 0.0, 0.0)).withDefaultShouldFlip();
-
+BLinePaths paths = new BLinePaths(chassis);
 Command auto = Commands.sequence(
-    bline.build(new Path("Part1")).withPoseReset(),
-    bline.build(new Path("Part2")));
+    paths.resetAndFollow("Part1"), // 100 Hz via followHighRate + initial pose reset
+    paths.follow("Part2"));        // 100 Hz via followHighRate (no pose reset)
 ```
