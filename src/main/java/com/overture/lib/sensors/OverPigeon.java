@@ -8,6 +8,7 @@ import com.ctre.phoenix6.BaseStatusSignal;
 import com.ctre.phoenix6.CANBus;
 import com.ctre.phoenix6.configs.MountPoseConfigs;
 import com.ctre.phoenix6.configs.Pigeon2Configuration;
+import com.overture.lib.utils.PhoenixUtil;
 import java.util.Objects;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
@@ -33,8 +34,10 @@ public class OverPigeon implements AutoCloseable {
 
   private final PigeonIO io;
   private final Alert isConnectedAlert;
+  private final Alert configFailedAlert;
   private final PigeonIO.AccelSample accelSample = new PigeonIO.AccelSample();
   private final PigeonIO.SimAccelSample simAccelSample = new PigeonIO.SimAccelSample();
+  private boolean configApplied = true;
 
   // Cached 3x3 rotation matrix mapping Pigeon-frame vectors into robot-frame (+X fwd, +Y left, +Z
   // up) vectors. Defaults to identity (flat mount, arrow forward).
@@ -88,21 +91,26 @@ public class OverPigeon implements AutoCloseable {
   /** Package-private constructor injecting a {@link PigeonIO} seam for unit tests. */
   OverPigeon(int deviceId, CANBus canbus, PigeonIO io) {
     this.io = Objects.requireNonNull(io, "io");
-    String busLabel =
-        (canbus != null && !canbus.getName().isEmpty()) ? ("@" + canbus.getName()) : "";
+    String busLabel = PhoenixUtil.formatBusLabel(canbus);
     this.isConnectedAlert =
         new Alert(
             "Devices",
             "Pigeon-" + deviceId + busLabel,
             "Pigeon " + deviceId + busLabel + " is not connected",
             Alert.Level.MEDIUM);
+    this.configFailedAlert =
+        new Alert(
+            "Devices",
+            "PigeonConfig-" + deviceId + busLabel,
+            "Pigeon " + deviceId + busLabel + " failed to apply configuration",
+            Alert.Level.HIGH);
     refreshMountPose();
   }
 
   /**
-   * Applies {@code config} to the Pigeon 2 and updates the cached {@link MountPoseConfigs} rotation
-   * matrix. Call during initialization (not in a periodic loop) if you change mount pose or gyro
-   * settings from code.
+   * Applies {@code config} to the Pigeon 2, latches a high-priority Driver Station alert if the
+   * write fails, and updates the cached {@link MountPoseConfigs} rotation matrix. Call during
+   * initialization (not in a periodic loop) if you change mount pose or gyro settings from code.
    *
    * @param config full Pigeon 2 configuration to apply
    * @return {@code true} if the device accepted the configuration
@@ -110,8 +118,20 @@ public class OverPigeon implements AutoCloseable {
   public boolean configure(Pigeon2Configuration config) {
     Objects.requireNonNull(config, "config");
     boolean ok = io.applyConfig(config);
+    configApplied = ok;
+    configFailedAlert.set(!ok);
     setCachedMountPose(config.MountPose);
     return ok;
+  }
+
+  /**
+   * Returns whether the most recent {@link #configure(Pigeon2Configuration)} call succeeded (or
+   * {@code true} if no explicit code configuration has been applied).
+   *
+   * @return {@code true} when no Pigeon 2 configuration failure is active
+   */
+  public boolean isConfigApplied() {
+    return configApplied;
   }
 
   /**
@@ -134,12 +154,13 @@ public class OverPigeon implements AutoCloseable {
   }
 
   /**
-   * Releases the underlying Driver Station disconnection alert resource. Use this during test
-   * teardown or when disposing of a temporary {@code OverPigeon} instance.
+   * Releases the underlying Driver Station alert resources. Use this during test teardown or when
+   * disposing of a temporary {@code OverPigeon} instance.
    */
   @Override
   public void close() {
     isConnectedAlert.close();
+    configFailedAlert.close();
   }
 
   /**

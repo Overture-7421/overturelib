@@ -7,6 +7,7 @@ package com.overture.lib.energy;
 import com.ctre.phoenix6.configs.CurrentLimitsConfigs;
 import com.ctre.phoenix6.hardware.TalonFX;
 import com.overture.lib.utils.HardwareConfigQueue;
+import com.overture.lib.utils.PhoenixUtil;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
@@ -144,7 +145,9 @@ public final class MechanismCurrentLimiter {
         return;
       }
       if (motor != null) {
-        motor.getConfigurator().apply(config, kConfigApplyTimeoutSec);
+        PhoenixUtil.applyRuntimeConfig(
+            () -> motor.getConfigurator().apply(config, kConfigApplyTimeoutSec),
+            "Mechanism motor " + motor.getDeviceID());
       }
     }
   }

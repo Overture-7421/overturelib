@@ -9,6 +9,7 @@ import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.controls.Follower;
 import com.ctre.phoenix6.hardware.TalonFX;
 import com.ctre.phoenix6.signals.MotorAlignmentValue;
+import com.overture.lib.utils.PhoenixUtil;
 import org.wpilib.util.Alert;
 
 /**
@@ -20,12 +21,14 @@ import org.wpilib.util.Alert;
  */
 public class OverTalonFX extends TalonFX {
   private final Alert isConnectedAlert;
+  private final Alert configFailedAlert;
+  private final boolean configApplied;
 
   /**
-   * Constructs an {@code OverTalonFX}, immediately applies {@code config} to the motor controller,
-   * and registers a high-priority disconnection alert under {@code "Devices"}. Use this in
-   * mechanism subsystems (shooter, elevator, intake, arm) instead of raw {@link TalonFX} so every
-   * motor is configured up front and monitored for disconnects.
+   * Constructs an {@code OverTalonFX}, applies {@code config} to the motor controller with bounded
+   * retries, and registers high-priority disconnection and configuration-failure alerts under
+   * {@code "Devices"}. Use this in mechanism subsystems (shooter, elevator, intake, arm) instead of
+   * raw {@link TalonFX} so every motor is configured reliably up front and monitored for faults.
    *
    * <p>The configuration object is only read, so one {@link TalonFXConfiguration} may be reused
    * across several identical motors.
@@ -37,15 +40,42 @@ public class OverTalonFX extends TalonFX {
   public OverTalonFX(TalonFXConfiguration config, int id, CANBus bus) {
     super(id, bus);
 
-    getConfigurator().apply(config);
-
-    String busLabel = (bus != null && !bus.getName().isEmpty()) ? ("@" + bus.getName()) : "";
+    String busLabel = PhoenixUtil.formatBusLabel(bus);
     isConnectedAlert =
         new Alert(
             "Devices",
             "Motor-" + id + busLabel,
             "Motor " + id + busLabel + " is not connected",
             Alert.Level.HIGH);
+    configFailedAlert =
+        new Alert(
+            "Devices",
+            "MotorConfig-" + id + busLabel,
+            "Motor " + id + busLabel + " failed to apply configuration",
+            Alert.Level.HIGH);
+    configApplied =
+        PhoenixUtil.applyWithAlert(
+            PhoenixUtil.kDefaultBootAttempts,
+            () -> getConfigurator().apply(config),
+            configFailedAlert,
+            "Motor " + id + busLabel);
+  }
+
+  /**
+   * Returns whether this motor accepted its startup {@link TalonFXConfiguration}. When {@code
+   * false}, a high-priority Driver Station alert is latched under {@code "Devices"}.
+   *
+   * @return {@code true} if startup configuration succeeded within the retry budget
+   */
+  public boolean isConfigApplied() {
+    return configApplied;
+  }
+
+  @Override
+  public void close() {
+    isConnectedAlert.close();
+    configFailedAlert.close();
+    super.close();
   }
 
   /**

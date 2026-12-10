@@ -12,6 +12,7 @@ import com.ctre.phoenix6.controls.PositionVoltage;
 import com.ctre.phoenix6.controls.VelocityTorqueCurrentFOC;
 import com.ctre.phoenix6.controls.VelocityVoltage;
 import com.ctre.phoenix6.controls.VoltageOut;
+import com.ctre.phoenix6.hardware.ParentDevice;
 import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.ctre.phoenix6.sim.TalonFXSimState;
 import com.overture.lib.energy.MechanismCurrentLimiter;
@@ -19,6 +20,7 @@ import com.overture.lib.motorcontrollers.OverTalonFX;
 import com.overture.lib.sensors.OverCANCoder;
 import com.overture.lib.subsystems.swerve.SwerveChassisConfig.PhoenixCustomizers;
 import com.overture.lib.subsystems.swerve.SwerveChassisConfig.ResolvedModuleConfig;
+import com.overture.lib.utils.PhoenixUtil;
 import org.wpilib.framework.RobotBase;
 import org.wpilib.math.system.DCMotor;
 import org.wpilib.units.measure.Angle;
@@ -106,14 +108,16 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     BaseStatusSignal.refreshAll(inputSignals);
   }
 
-  /** Sets Phoenix CAN update frequencies for all module signals and returns the batched array. */
+  /** Sets Phoenix CAN update frequencies, optimizes unused signals, and returns batched array. */
   private BaseStatusSignal[] configureAndCollectSignals() {
     BaseStatusSignal.setUpdateFrequencyForAll(
         OdometrySampler.kDefaultRateHz,
         drivePositionSignal,
         driveVelocitySignal,
         turnAngleSignal,
-        turnVelocitySignal);
+        turnVelocitySignal,
+        canCoder.getPosition(false),
+        canCoder.getVelocity(false));
     BaseStatusSignal.setUpdateFrequencyForAll(
         100.0,
         driveStatorCurrentSignal,
@@ -122,6 +126,9 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
         turnVoltageSignal,
         driveFeedForwardSignal);
     BaseStatusSignal.setUpdateFrequencyForAll(4.0, driveTempSignal, turnTempSignal);
+    PhoenixUtil.tryUntilOK(
+        PhoenixUtil.kDefaultBootAttempts,
+        () -> ParentDevice.optimizeBusUtilizationForAll(driveMotor, turnMotor, canCoder));
     return new BaseStatusSignal[] {
       drivePositionSignal,
       driveVelocitySignal,
@@ -251,15 +258,17 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   public void setNeutralCoast(boolean coast) {
     if (driveMotorOutput.NeutralMode != NeutralModeValue.Coast) {
       NeutralModeValue driveMode = coast ? NeutralModeValue.Coast : driveMotorOutput.NeutralMode;
-      driveMotor
-          .getConfigurator()
-          .apply(copyMotorOutput(driveMotorOutput).withNeutralMode(driveMode), 0.05);
+      MotorOutputConfigs nextDrive = copyMotorOutput(driveMotorOutput).withNeutralMode(driveMode);
+      PhoenixUtil.applyRuntimeConfig(
+          () -> driveMotor.getConfigurator().apply(nextDrive, 0.05),
+          "Swerve drive motor " + driveMotor.getDeviceID());
     }
     if (turnMotorOutput.NeutralMode != NeutralModeValue.Coast) {
       NeutralModeValue turnMode = coast ? NeutralModeValue.Coast : turnMotorOutput.NeutralMode;
-      turnMotor
-          .getConfigurator()
-          .apply(copyMotorOutput(turnMotorOutput).withNeutralMode(turnMode), 0.05);
+      MotorOutputConfigs nextTurn = copyMotorOutput(turnMotorOutput).withNeutralMode(turnMode);
+      PhoenixUtil.applyRuntimeConfig(
+          () -> turnMotor.getConfigurator().apply(nextTurn, 0.05),
+          "Swerve turn motor " + turnMotor.getDeviceID());
     }
   }
 
@@ -271,7 +280,9 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     CurrentLimitsConfigs next =
         MechanismCurrentLimiter.buildUpdatedLimits(driveCurrentLimits, amps);
     next.SupplyCurrentLowerLimit = Math.min(nominalDriveSupplyLowerLimitA, amps);
-    driveMotor.getConfigurator().apply(next, 0.05);
+    PhoenixUtil.applyRuntimeConfig(
+        () -> driveMotor.getConfigurator().apply(next, 0.05),
+        "Swerve drive motor " + driveMotor.getDeviceID());
   }
 
   /** Copies {@link CurrentLimitsConfigs} so dynamic supply throttling preserves stator limits. */

@@ -26,9 +26,9 @@ correction has one place to live.
 Speeds sent to `setTargetSpeeds` go through the exact same physics loop as the driver's:
 active per-loop `SpeedModifier`s (`aimAt`, `scaleSpeed`, `dodge`) layer on top, and
 `DrivetrainDynamics` / `SwerveSetpointGenerator` enforce COM weight transfer, tire traction,
-and live battery budgeting before commanding the modules. Call `OvertureLoop.run()` once in
-`Robot.robotPeriodic()` so tunables, commands, and `chassis.flushOutputs()` run in order on
-the same 20 ms tick.
+and live battery budgeting before commanding the modules. Extend `OverRobot` (or call
+`OvertureLoop.run()` once in `Robot.robotPeriodic()`) so tunables, commands, and
+`chassis.flushOutputs()` run in order on the same 20 ms tick.
 
 ## IMU acceleration for `SlipAwarePoseEstimator`
 
