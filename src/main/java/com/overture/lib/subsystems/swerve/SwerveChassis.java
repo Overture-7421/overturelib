@@ -770,38 +770,6 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   }
 
   /**
-   * Returns a deprecated compatibility wrapper for teleop gyro yaw-rate damping.
-   *
-   * @deprecated Gyro yaw-rate damping is now enabled automatically at 100 Hz inside {@link
-   *     SwerveChassis} during teleop. Configure or disable it via {@link
-   *     SwerveChassisConfig.Builder#yawRateDamping(HeadingHoldMath.Config)} or {@link
-   *     SwerveChassisConfig.Builder#disableYawRateDamping()} and remove {@code maintainHeading}
-   *     bindings from robot code.
-   * @param rotationInput supplier returning the driver's rotation stick or omega input
-   * @return non-requiring compatibility command
-   */
-  @Deprecated
-  public MaintainHeadingCommand maintainHeading(DoubleSupplier rotationInput) {
-    return new MaintainHeadingCommand(this, rotationInput);
-  }
-
-  /**
-   * Returns a deprecated gyro yaw-rate damping command with custom deadband, gain, and saturation
-   * limits.
-   *
-   * @deprecated Configure custom parameters via {@link
-   *     SwerveChassisConfig.Builder#yawRateDamping(HeadingHoldMath.Config)} instead.
-   * @param rotationInput supplier returning the driver's rotation stick or omega input
-   * @param config deadband, damping gain, and saturation configuration
-   * @return non-requiring compatibility command
-   */
-  @Deprecated
-  public MaintainHeadingCommand maintainHeading(
-      DoubleSupplier rotationInput, HeadingHoldMath.Config config) {
-    return new MaintainHeadingCommand(this, rotationInput, config);
-  }
-
-  /**
    * Returns a non-requiring corridor-assist command that centers the robot on the nearest capturing
    * {@link FieldCorridor}, snaps heading to the passage axis, and applies the corridor's speed cap
    * while keeping driver forward/reverse control active. Bind with {@code whileTrue(...)} or run

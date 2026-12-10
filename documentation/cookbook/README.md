@@ -12,7 +12,7 @@ Short copy-paste recipes (3-8 lines each) for common robot behaviors, plus the e
 // Enabled automatically by default. To tune or disable (e.g. while checking Pigeon polarity):
 SwerveChassisConfig config = SwerveChassisConfig.builder()
     // ...
-    .disableYawRateDamping() // or .yawRateDamping(new HeadingHoldMath.Config(...))
+    .disableYawRateDamping() // or .yawRateDamping(new YawRateDampingMath.Config(...))
     .build();
 ```
 

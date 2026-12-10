@@ -61,7 +61,7 @@ Robot Code (Chassis, Vision, Robot)
 | Change serialized async CAN config writes across drivetrain and mechanisms | `HardwareConfigQueue` (`docs/adr/0001-single-serialized-hardware-config-queue.md`) |
 | Change online carpet grip adaptation or battery sag model | `GripEstimator` / `BatteryBudget` + `OnlineEstimatorsTest` |
 | Change heading lock or aim-at-point responsiveness | `HeadingController` + `HeadingControlMath` + `AimMath` |
-| Change `driveToPose`, `maintainHeading`, or `corridorAssist` | `DriveToPoseCommand`/`PoseProfileMath`, `MaintainHeadingCommand`/`HeadingHoldMath`, `CorridorAssistCommand`/`CorridorMath` |
+| Change `driveToPose`, built-in yaw-rate damping, or `corridorAssist` | `DriveToPoseCommand`/`PoseProfileMath`, `YawRateDamper`/`YawRateDampingMath`, `CorridorAssistCommand`/`CorridorMath` |
 | Change shoot-on-the-move virtual target or miss-radius readiness | `ShotSolver`, `ShotSolution`, `MovingTargetMath`, `AimRateMath`, `AimAtMovingTargetCommand` |
 | Change disabled auto-coast policy or starting-line pose alert | `CoastPolicy`/`StandstillMath`, `StartPoseAlert`/`PoseToleranceMath` |
 | Change wheel-radius characterization, steer SysId, or deterministic replay | `WheelRadiusCharacterizationCommand`/`WheelRadiusMath`, `ChassisCommands`, `InputRecorder`/`ReplayDrivetrainIO` |
@@ -78,7 +78,7 @@ Robot Code (Chassis, Vision, Robot)
 All equations, geometry, filters, and transcendental `Math.*` calls live in stateless `final` `*Math` utility classes (`<= 500` code lines/file, `<= 40` code lines/method across the whole library):
 
 - **Localization (`com.overture.lib.math`)**: `Mat3`, `PoseFilterMath`, `SlipMath`, `BlendMath`, `VisionGateMath`, `TiltMath`, `AimRateMath`, `MovingTargetMath`, `AxisMath`.
-- **Swerve control (`com.overture.lib.subsystems.swerve`)**: `ChassisFrameMath`, `AimMath`, `HeadingControlMath`, `DriveSteerCouplingMath`, `SampleTimeMath`, `StandstillMath`, `PoseProfileMath`, `HeadingHoldMath`, `CorridorMath`, `WheelRadiusMath`, `PoseToleranceMath`, `DodgeMath`.
+- **Swerve control (`com.overture.lib.subsystems.swerve`)**: `ChassisFrameMath`, `AimMath`, `HeadingControlMath`, `DriveSteerCouplingMath`, `SampleTimeMath`, `StandstillMath`, `PoseProfileMath`, `YawRateDampingMath`, `CorridorMath`, `WheelRadiusMath`, `PoseToleranceMath`, `DodgeMath`.
 - **Dynamics (`com.overture.lib.subsystems.swerve.dynamics`)**: `TractionMath`, `WheelForceMath`, `ChassisForceMath`.
 - **Energy & vision**: `BreakerThermalMath`, `CurrentBudgetMath`, `VisionSpeedMath`.
 
