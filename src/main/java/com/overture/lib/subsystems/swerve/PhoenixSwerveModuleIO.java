@@ -13,20 +13,27 @@ import com.ctre.phoenix6.controls.VelocityTorqueCurrentFOC;
 import com.ctre.phoenix6.controls.VelocityVoltage;
 import com.ctre.phoenix6.controls.VoltageOut;
 import com.ctre.phoenix6.signals.NeutralModeValue;
+import com.ctre.phoenix6.sim.TalonFXSimState;
+import com.overture.lib.energy.MechanismCurrentLimiter;
 import com.overture.lib.motorcontrollers.OverTalonFX;
 import com.overture.lib.sensors.OverCANCoder;
+import com.overture.lib.subsystems.swerve.SwerveChassisConfig.PhoenixCustomizers;
 import com.overture.lib.subsystems.swerve.SwerveChassisConfig.ResolvedModuleConfig;
+import edu.wpi.first.math.system.plant.DCMotor;
 import edu.wpi.first.units.measure.Angle;
 import edu.wpi.first.units.measure.AngularVelocity;
 import edu.wpi.first.units.measure.Current;
 import edu.wpi.first.units.measure.Temperature;
 import edu.wpi.first.units.measure.Voltage;
+import edu.wpi.first.wpilibj.RobotBase;
 
 /**
  * Production Phoenix 6 adapter for {@link SwerveModuleIO}, owning the two TalonFX motors, fused
  * CANcoder, status signal subscriptions, and reusable CTRE control requests for one corner.
  */
 final class PhoenixSwerveModuleIO implements SwerveModuleIO {
+  private static final double kKrakenX44FreeSpeedThresholdRadPerSec = 700.0;
+
   private final OverTalonFX driveMotor;
   private final OverTalonFX turnMotor;
   private final OverCANCoder canCoder;
@@ -57,16 +64,25 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   private final double nominalDriveSupplyLowerLimitA;
 
   /** Instantiates drive/turn TalonFX motors, fused CANcoder, and 200/100 Hz status signals. */
-  PhoenixSwerveModuleIO(ResolvedModuleConfig config) {
-    this.driveMotorOutput = copyMotorOutput(config.driveMotorConfigInternal().MotorOutput);
-    this.turnMotorOutput = copyMotorOutput(config.turnMotorConfigInternal().MotorOutput);
-    this.driveCurrentLimits = copyCurrentLimits(config.driveMotorConfigInternal().CurrentLimits);
+  PhoenixSwerveModuleIO(
+      ResolvedModuleConfig config,
+      PhoenixCustomizers customizers,
+      DCMotor driveMotorModel,
+      DCMotor turnMotorModel) {
+    var driveCfg = PhoenixSwerveConfigTranslator.buildDriveConfig(config, customizers);
+    var turnCfg = PhoenixSwerveConfigTranslator.buildTurnConfig(config, customizers);
+    var encoderCfg = PhoenixSwerveConfigTranslator.buildEncoderConfig(config, customizers);
+    this.driveMotorOutput = copyMotorOutput(driveCfg.MotorOutput);
+    this.turnMotorOutput = copyMotorOutput(turnCfg.MotorOutput);
+    this.driveCurrentLimits = copyCurrentLimits(driveCfg.CurrentLimits);
     this.nominalDriveSupplyLowerLimitA = this.driveCurrentLimits.SupplyCurrentLowerLimit;
-    this.driveMotor =
-        new OverTalonFX(config.driveMotorConfigInternal(), config.driveMotorId(), config.canBus());
-    this.turnMotor =
-        new OverTalonFX(config.turnMotorConfigInternal(), config.turnMotorId(), config.canBus());
-    this.canCoder = new OverCANCoder(config.encoderConfigInternal(), config.canBus());
+    this.driveMotor = new OverTalonFX(driveCfg, config.driveMotorId(), config.canBus());
+    this.turnMotor = new OverTalonFX(turnCfg, config.turnMotorId(), config.canBus());
+    this.canCoder = new OverCANCoder(encoderCfg, config.canBus());
+    if (RobotBase.isSimulation()) {
+      driveMotor.getSimState().setMotorType(resolveSimMotorType(driveMotorModel));
+      turnMotor.getSimState().setMotorType(resolveSimMotorType(turnMotorModel));
+    }
 
     turnMotor.setControl(turnVoltage.withPosition(0).withEnableFOC(config.useFOCTurn()));
     driveMotor.setPosition(0);
@@ -232,9 +248,18 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
 
   @Override
   public void setNeutralCoast(boolean coast) {
-    NeutralModeValue mode = coast ? NeutralModeValue.Coast : NeutralModeValue.Brake;
-    driveMotor.getConfigurator().apply(driveMotorOutput.withNeutralMode(mode), 0.05);
-    turnMotor.getConfigurator().apply(turnMotorOutput.withNeutralMode(mode), 0.05);
+    if (driveMotorOutput.NeutralMode != NeutralModeValue.Coast) {
+      NeutralModeValue driveMode = coast ? NeutralModeValue.Coast : driveMotorOutput.NeutralMode;
+      driveMotor
+          .getConfigurator()
+          .apply(copyMotorOutput(driveMotorOutput).withNeutralMode(driveMode), 0.05);
+    }
+    if (turnMotorOutput.NeutralMode != NeutralModeValue.Coast) {
+      NeutralModeValue turnMode = coast ? NeutralModeValue.Coast : turnMotorOutput.NeutralMode;
+      turnMotor
+          .getConfigurator()
+          .apply(copyMotorOutput(turnMotorOutput).withNeutralMode(turnMode), 0.05);
+    }
   }
 
   @Override
@@ -242,15 +267,10 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     if (!Double.isFinite(amps) || amps <= 0.0) {
       return;
     }
-    double lower = Math.min(nominalDriveSupplyLowerLimitA, amps);
-    driveMotor
-        .getConfigurator()
-        .apply(
-            driveCurrentLimits
-                .withSupplyCurrentLimitEnable(true)
-                .withSupplyCurrentLimit(amps)
-                .withSupplyCurrentLowerLimit(lower),
-            0.05);
+    CurrentLimitsConfigs next =
+        MechanismCurrentLimiter.buildUpdatedLimits(driveCurrentLimits, amps);
+    next.SupplyCurrentLowerLimit = Math.min(nominalDriveSupplyLowerLimitA, amps);
+    driveMotor.getConfigurator().apply(next, 0.05);
   }
 
   /** Copies {@link CurrentLimitsConfigs} so dynamic supply throttling preserves stator limits. */
@@ -280,5 +300,12 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     driveMotor.updateConnectionAlert();
     turnMotor.updateConnectionAlert();
     canCoder.updateConnectionAlert();
+  }
+
+  /** Maps a WPILib {@link DCMotor} to CTRE's {@link TalonFXSimState.MotorType} for sim back-EMF. */
+  private static TalonFXSimState.MotorType resolveSimMotorType(DCMotor motor) {
+    return motor != null && motor.freeSpeedRadPerSec > kKrakenX44FreeSpeedThresholdRadPerSec
+        ? TalonFXSimState.MotorType.KrakenX44
+        : TalonFXSimState.MotorType.KrakenX60;
   }
 }

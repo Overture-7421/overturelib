@@ -4,7 +4,10 @@
 
 package com.overture.lib.subsystems.swerve;
 
-/** Pure standstill detection and dwell-time accumulation equations used by {@link CoastPolicy}. */
+/**
+ * Pure standstill detection equations used by swerve disabled {@link
+ * com.overture.lib.subsystems.CoastPolicy}.
+ */
 final class StandstillMath {
   /** Utility class; not instantiable. */
   private StandstillMath() {}

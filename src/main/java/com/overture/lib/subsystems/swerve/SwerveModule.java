@@ -25,6 +25,8 @@ import java.util.Objects;
  */
 final class SwerveModule {
   private static final double kIdleDriveSpeedMps = 0.03;
+  private static final double kAntiCommutatorVelocityRps = 2.0;
+  private static final double kAntiCommutatorMinErrorRad = Math.toRadians(60.0);
   private static final TurnCommand kTurnZeroVolts = new TurnCommand.ZeroVolts();
   private static final DriveCommand kDriveIdleBrake = new DriveCommand.IdleBrake();
 
@@ -56,7 +58,7 @@ final class SwerveModule {
     this.io = Objects.requireNonNull(io, "io");
     this.wheelCircumferenceMeters = Math.PI * config.wheelDiameterMeters();
     this.useTorqueCurrentControl = config.useTorqueCurrentControl();
-    this.hasDriveSlot0KA = config.driveMotorConfigInternal().Slot0.kA > 0.0;
+    this.hasDriveSlot0KA = config.driveSlot0KA() > 0.0;
 
     readInputs();
   }
@@ -70,10 +72,25 @@ final class SwerveModule {
       SwerveModuleState measuredState,
       double turnDeadbandDegrees,
       boolean forceAngle) {
+    return conditionCommand(command, measuredState, 0.0, turnDeadbandDegrees, forceAngle);
+  }
+
+  /**
+   * Optimizes azimuth angle with spin-opposing anti-commutator lead (preventing high-speed steer
+   * overshoot past +/-90 deg from latching into a runaway 180-deg flip cycle), applies cubic cosine
+   * velocity scaling against true wheel alignment, and resolves idle deadband and feedforward sign.
+   */
+  static ConditionedCommand conditionCommand(
+      WheelTarget command,
+      SwerveModuleState measuredState,
+      double measuredTurnVelocityRps,
+      double turnDeadbandDegrees,
+      boolean forceAngle) {
     SwerveModuleState cmd =
         new SwerveModuleState(
             command.targetState().speedMetersPerSecond, command.targetState().angle);
     cmd.optimize(measuredState.angle);
+    cmd = guardAgainstCommutatorSpin(cmd, measuredState.angle, measuredTurnVelocityRps);
     double cosErr = Math.max(0.0, cmd.angle.minus(measuredState.angle).getCos());
     double cosScale = cosErr * cosErr * cosErr;
     cmd.speedMetersPerSecond *= cosScale;
@@ -106,6 +123,24 @@ final class SwerveModule {
         signedScale * command.wheelAccelMps2());
   }
 
+  /**
+   * Prevents a rapidly spinning wheel that overshoots +/-90 deg from flipping into the pole ahead
+   * in its spin direction (which would commutate the steer motor into a sustained runaway spin).
+   */
+  private static SwerveModuleState guardAgainstCommutatorSpin(
+      SwerveModuleState optimized, Rotation2d measuredAngle, double measuredTurnVelocityRps) {
+    if (!Double.isFinite(measuredTurnVelocityRps)
+        || Math.abs(measuredTurnVelocityRps) < kAntiCommutatorVelocityRps) {
+      return optimized;
+    }
+    double errRad = optimized.angle.minus(measuredAngle).getRadians();
+    if (Math.abs(errRad) > kAntiCommutatorMinErrorRad && errRad * measuredTurnVelocityRps > 0.0) {
+      return new SwerveModuleState(
+          -optimized.speedMetersPerSecond, optimized.angle.rotateBy(Rotation2d.k180deg));
+    }
+    return optimized;
+  }
+
   /** Returns whether azimuth optimization reversed the wheel direction by more than 90 degrees. */
   static boolean wasAngleFlipped(Rotation2d originalAngle, Rotation2d optimizedAngle) {
     return Math.abs(optimizedAngle.minus(originalAngle).getRadians()) > Math.PI / 2.0;
@@ -116,7 +151,12 @@ final class SwerveModule {
    */
   void setCommand(WheelTarget command, boolean forceAngleAndBrake) {
     ConditionedCommand cond =
-        conditionCommand(command, latestState, config.turnDeadbandDegrees(), forceAngleAndBrake);
+        conditionCommand(
+            command,
+            latestState,
+            latestTurnVelocityRps,
+            config.turnDeadbandDegrees(),
+            forceAngleAndBrake);
     TurnCommand turn =
         cond.holdTurnZeroVolts()
             ? kTurnZeroVolts

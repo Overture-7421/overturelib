@@ -65,11 +65,11 @@ The Miner's-rule thermal integrator (`BreakerModel`) estimating main 120 A circu
 _Avoid_: Fuse timer, overload counter
 
 **Energy Budget**:
-The whole-robot power coordinator (`EnergyBudget`) combining fast **Battery Budget** sag limits with **Breaker Model** thermal ceilings to allocate priority-tiered hardware current limits across subsystems.
+The whole-robot power coordinator (`EnergyBudget`) combining fast **Battery Budget** sag limits with **Breaker Model** thermal ceilings to allocate priority-tiered hardware current limits uniformly across the **Chassis** and **Default Mechanisms**.
 _Avoid_: Power manager, finance manager
 
 **Coast Policy**:
-The disabled-mode neutral state machine (`CoastPolicy`) that switches resting swerve motors to Coast after 0.5 s for pit pushing while enforcing Brake immediately on enable.
+The shared disabled-mode neutral state machine (`CoastPolicy`) used by both the **Chassis** and **Default Mechanisms** to switch resting motors to Coast after 0.5 s for pit work while enforcing active Brake immediately on enable.
 _Avoid_: Neutral toggle, brake switcher
 
 **Drive-To-Pose**:
@@ -101,3 +101,13 @@ _Avoid_: Camera source, vision driver
 **Vision Observation**:
 A timestamped robot-pose measurement from a **Vision Camera**, carrying tag count, distance, span, and ambiguity metadata for covariance shaping and outlier gating.
 _Avoid_: Camera frame, AprilTag packet
+
+### Default Mechanisms
+
+**Mechanism I/O**:
+The hardware seam (`MechanismIO` / `DualEncoderIO`) separating OvertureLib's ready-to-use competition mechanisms (`ElevatorMechanism`, `ArmMechanism`, `TurretMechanism`, `FlywheelMechanism`, `RollerMechanism`) from Phoenix 6 devices so every mechanism is unit-testable without vendor desktop natives.
+_Avoid_: Motor wrapper, actuator driver
+
+**Dual-Encoder Turret**:
+A multi-turn absolute turret configuration (`DualEncoderConfig` + `DualEncoderMath`) using two differently geared absolute CANcoders to solve absolute angle over the Chinese Remainder Theorem (Vernier) period at startup and monitor encoder-2 residual for slipped-gear faults.
+_Avoid_: Vernier hack, CRT script

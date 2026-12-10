@@ -12,7 +12,7 @@ import java.util.function.BooleanSupplier;
 
 /**
  * Package-private stateful wrapper around {@link YawRateDampingMath} owned by {@link
- * ChassisAuxLifecycle} to execute built-in 100 Hz teleop gyro yaw-rate damping.
+ * ChassisControlLoop} to execute built-in 100 Hz teleop gyro yaw-rate damping.
  */
 final class YawRateDamper {
   private static final double kExternalOmegaOverrideRadPerSec = 0.02;

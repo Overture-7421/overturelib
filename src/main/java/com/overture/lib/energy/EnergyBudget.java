@@ -135,6 +135,18 @@ public final class EnergyBudget implements AutoCloseable {
   }
 
   /**
+   * Unregisters a previously registered consumer and clears its reported current entry (called
+   * automatically when a mechanism subsystem closes).
+   *
+   * @param name unique consumer name passed to {@link #registerConsumer}
+   */
+  public void unregisterConsumer(String name) {
+    Objects.requireNonNull(name, "name");
+    consumers.removeIf(c -> name.equals(c.name));
+    reportedCurrents.remove(name);
+  }
+
+  /**
    * Updates breaker thermal state, computes the effective combined sag + thermal drivetrain current
    * budget, applies quantized rate-limited hardware limits to registered consumers, and logs energy
    * telemetry. Called once per control loop by {@code SwerveChassis}.
@@ -298,7 +310,8 @@ public final class EnergyBudget implements AutoCloseable {
   }
 
   /**
-   * Sends a quantized limit update to {@code entry} only when its 5 A bucket changes past cooldown.
+   * Sends a quantized limit update to {@code entry} only when its 10 A bucket changes past
+   * cooldown.
    */
   private static void applyQuantizedLimit(ConsumerEntry entry, double grantAmps, double nowSec) {
     double quantized =

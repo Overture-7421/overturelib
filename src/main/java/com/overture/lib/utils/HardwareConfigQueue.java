@@ -27,8 +27,8 @@ import java.util.concurrent.TimeUnit;
  */
 public final class HardwareConfigQueue {
   private static final Object kLock = new Object();
-  private static final double kSimStartupSettleSeconds = 0.30;
-  private static final long kSimStartupMaxWaitMs = 4_000L;
+  private static final double kSimStartupSettleSeconds = 2.0;
+  private static final long kSimStartupMaxWaitMs = 8_000L;
   private static ExecutorService defaultExecutor;
   private static volatile Executor testExecutor;
   private static volatile double simFirstEnqueueTimestampSec = Double.NaN;
@@ -58,6 +58,31 @@ public final class HardwareConfigQueue {
   }
 
   /**
+   * Queues a blocking neutral-mode configuration task asynchronously on real hardware. In
+   * simulation, disabled Coast transitions run inline on the calling robot thread (mutually
+   * exclusive with lock-step HALSim disabled config readbacks to avoid native Phoenix 6 races)
+   * while enabled active-mode restoration runs asynchronously via {@link
+   * #enqueueWhenSimEnabled(Runnable)}.
+   *
+   * @param coast {@code true} when transitioning to disabled Coast mode, {@code false} when
+   *     restoring active neutral mode on enable
+   * @param configTask blocking neutral-mode configuration action
+   * @throws NullPointerException if {@code configTask} is {@code null}
+   */
+  public static void enqueueNeutralMode(boolean coast, Runnable configTask) {
+    Objects.requireNonNull(configTask, "configTask");
+    if (!RobotBase.isSimulation() || testExecutor != null) {
+      enqueue(configTask);
+      return;
+    }
+    if (coast) {
+      runSafely(configTask);
+      return;
+    }
+    enqueueWhenSimEnabled(configTask);
+  }
+
+  /**
    * Queues a blocking vendor configuration task asynchronously on both real hardware and
    * simulation, guarding native simulator config readbacks by waiting until startup config reads
    * settle and running only while the robot is enabled in simulation.
@@ -72,11 +97,11 @@ public final class HardwareConfigQueue {
       return;
     }
     if (Double.isNaN(simFirstEnqueueTimestampSec)) {
-      simFirstEnqueueTimestampSec = Timer.getFPGATimestamp();
+      simFirstEnqueueTimestampSec = Timer.getTimestamp();
     }
     enqueue(
         () -> {
-          awaitSimStartupSettle();
+          awaitSimStartupSettle(true);
           if (!RobotState.isEnabled()) {
             return;
           }
@@ -154,15 +179,15 @@ public final class HardwareConfigQueue {
    * Waits on the background worker until initial HALSim vendor config readbacks finish (~0.15 s of
    * sim time) so async Phoenix 6 writes never overlap startup native config reads.
    */
-  private static void awaitSimStartupSettle() {
+  private static void awaitSimStartupSettle(boolean abortWhenDisabled) {
     double startSim = simFirstEnqueueTimestampSec;
     if (Double.isNaN(startSim)) {
       return;
     }
     long deadlineNs = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(kSimStartupMaxWaitMs);
-    while (Timer.getFPGATimestamp() - startSim < kSimStartupSettleSeconds
+    while (Timer.getTimestamp() - startSim < kSimStartupSettleSeconds
         && System.nanoTime() < deadlineNs) {
-      if (!RobotState.isEnabled()) {
+      if (abortWhenDisabled && !RobotState.isEnabled()) {
         return;
       }
       try {

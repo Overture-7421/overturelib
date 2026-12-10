@@ -4,7 +4,6 @@
 
 package com.overture.lib.subsystems.swerve;
 
-import com.ctre.phoenix6.signals.InvertedValue;
 import java.util.Objects;
 
 /**
@@ -20,8 +19,10 @@ import java.util.Objects;
  * @param turnMotorId CAN ID of the azimuth TalonFX
  * @param canCoderId CAN ID of the fused CANcoder
  * @param encoderOffsetRotations absolute CANcoder magnet offset in rotations
- * @param driveInverted drive motor positive direction
- * @param turnInverted turn motor positive direction
+ * @param driveInverted {@code true} for clockwise-positive drive motor, {@code false} for
+ *     counter-clockwise-positive
+ * @param turnInverted {@code true} for clockwise-positive azimuth motor, {@code false} for
+ *     counter-clockwise-positive
  */
 public record ModuleWiring(
     String name,
@@ -29,32 +30,29 @@ public record ModuleWiring(
     int turnMotorId,
     int canCoderId,
     double encoderOffsetRotations,
-    InvertedValue driveInverted,
-    InvertedValue turnInverted) {
+    boolean driveInverted,
+    boolean turnInverted) {
   /**
-   * Validates that the module name and motor inversion values are non-null. Use this 7-argument
-   * constructor in {@link SwerveChassisConfig.Builder#modules} when one or both motors on a corner
-   * need clockwise-positive inversion.
+   * Validates that the module name is non-null. Use this 7-argument constructor in {@link
+   * SwerveChassisConfig.Builder#modules} when one or both motors on a corner need
+   * clockwise-positive inversion.
    *
-   * @param name human-readable module label used in telemetry and alerts (e.g. {@code "Front
-   *     Left"})
-   * @param driveMotorId CAN ID of the drive TalonFX
-   * @param turnMotorId CAN ID of the azimuth TalonFX
-   * @param canCoderId CAN ID of the fused CANcoder
-   * @param encoderOffsetRotations absolute CANcoder magnet offset in rotations
-   * @param driveInverted drive motor positive direction
-   * @param turnInverted turn motor positive direction
+   * @param name corner display name
+   * @param driveMotorId drive motor CAN ID
+   * @param turnMotorId steer motor CAN ID
+   * @param canCoderId CANcoder CAN ID
+   * @param encoderOffsetRotations absolute zero offset in rotations
+   * @param driveInverted whether drive is clockwise-positive
+   * @param turnInverted whether steer is clockwise-positive
    */
   public ModuleWiring {
     Objects.requireNonNull(name, "name");
-    Objects.requireNonNull(driveInverted, "driveInverted");
-    Objects.requireNonNull(turnInverted, "turnInverted");
   }
 
   /**
-   * Creates module wiring with both drive and turn motors set to {@link
-   * InvertedValue#CounterClockwise_Positive}. Use this 5-argument constructor in {@code Chassis}
-   * setup when your swerve modules use standard counter-clockwise positive polarity.
+   * Creates module wiring with both drive and turn motors set to counter-clockwise-positive ({@code
+   * false}). Use this 5-argument constructor in {@code Chassis} setup when your swerve modules use
+   * standard counter-clockwise positive polarity.
    *
    * @param name human-readable module label used in telemetry and alerts (e.g. {@code "Front
    *     Left"})
@@ -69,13 +67,6 @@ public record ModuleWiring(
       int turnMotorId,
       int canCoderId,
       double encoderOffsetRotations) {
-    this(
-        name,
-        driveMotorId,
-        turnMotorId,
-        canCoderId,
-        encoderOffsetRotations,
-        InvertedValue.CounterClockwise_Positive,
-        InvertedValue.CounterClockwise_Positive);
+    this(name, driveMotorId, turnMotorId, canCoderId, encoderOffsetRotations, false, false);
   }
 }

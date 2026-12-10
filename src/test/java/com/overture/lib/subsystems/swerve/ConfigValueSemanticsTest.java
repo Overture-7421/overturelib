@@ -6,11 +6,9 @@ package com.overture.lib.subsystems.swerve;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
-import com.ctre.phoenix6.signals.InvertedValue;
 import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.overture.lib.sensors.CanCoderConfig;
 import edu.wpi.first.math.system.plant.DCMotor;
@@ -18,94 +16,70 @@ import edu.wpi.first.math.util.Units;
 import org.junit.jupiter.api.Test;
 
 /**
- * Verifies value semantics and canonical {@link ModuleWiring} resolution for {@link
- * SwerveChassisConfig} and underlying hardware config types.
+ * Pins value semantics and single-pass configuration resolution for {@link SwerveChassisConfig},
+ * {@link TalonFXConfiguration}, and {@link CanCoderConfig}.
  */
 class ConfigValueSemanticsTest {
   private static final double kEpsilon = 1e-12;
 
   @Test
-  void chassisConfigResolvesFourIndependentModulesFromModuleWiring() {
-    SwerveChassisConfig chassis =
+  void resolvedModuleConfigsAreVendorFreeAndPhoenixTranslatorAppliesDefaultsAndCustomizers() {
+    SwerveChassisConfig cfg =
         SwerveChassisConfig.builder()
             .canBus("OverCANivore")
             .pigeonId(13)
-            .moduleGeometryMeters(0.56, 0.55)
+            .moduleGeometryMeters(Units.inchesToMeters(22.25), Units.inchesToMeters(21.75))
             .drivetrain(
                 DCMotor.getKrakenX60Foc(1),
                 DCMotor.getKrakenX44Foc(1),
                 7.03,
                 287.0 / 11.0,
                 Units.inchesToMeters(4.0))
-            .massKg(68.0)
-            .currentLimitsAmps(120.0, 60.0)
-            .turnDeadbandDegrees(0.75)
-            .driveControlMode(DriveControlMode.VELOCITY_TORQUE_CURRENT_FOC)
+            .currentLimitsAmps(110.0, 55.0)
+            .driveSlot1(Double.NaN, 2.2, 0.42)
+            .configureDriveMotor(d -> d.ClosedLoopRamps.withVoltageClosedLoopRampPeriod(0.05))
+            .configureCanCoder(c -> c.absoluteDiscontinuityPoint = 1.0)
             .modules(
-                new ModuleWiring(
-                    "Front Left",
-                    4,
-                    3,
-                    12,
-                    -0.14,
-                    InvertedValue.Clockwise_Positive,
-                    InvertedValue.CounterClockwise_Positive),
+                new ModuleWiring("Front Left", 4, 3, 12, -0.14, true, false),
                 new ModuleWiring("Front Right", 8, 7, 11, 0.11),
                 new ModuleWiring("Back Left", 2, 1, 9, -0.03),
                 new ModuleWiring("Back Right", 6, 5, 10, 0.37))
             .build();
 
-    assertEquals("Front Left", chassis.frontLeft.moduleName());
-    assertEquals(4, chassis.frontLeft.driveMotorId());
-    assertEquals(3, chassis.frontLeft.turnMotorId());
-    assertEquals(12, chassis.frontLeft.encoderConfig().CanCoderId);
-    assertEquals(-0.14, chassis.frontLeft.encoderConfig().Offset, kEpsilon);
-    assertEquals(
-        InvertedValue.Clockwise_Positive,
-        chassis.frontLeft.driveMotorConfig().MotorOutput.Inverted);
-    assertEquals(
-        InvertedValue.CounterClockwise_Positive,
-        chassis.frontRight.driveMotorConfig().MotorOutput.Inverted);
-    assertEquals(0.75, chassis.frontLeft.turnDeadbandDegrees(), kEpsilon);
-    assertEquals(
-        DriveControlMode.VELOCITY_TORQUE_CURRENT_FOC, chassis.frontLeft.driveControlMode());
-    assertEquals(Units.inchesToMeters(4.0), chassis.frontLeft.wheelDiameterMeters(), kEpsilon);
-    assertEquals(7.03, chassis.frontLeft.driveGearRatio(), kEpsilon);
-    assertEquals(287.0 / 11.0, chassis.frontLeft.turnGearRatio(), kEpsilon);
-    assertEquals(
-        NeutralModeValue.Brake, chassis.frontLeft.driveMotorConfig().MotorOutput.NeutralMode);
-    assertEquals(
-        NeutralModeValue.Coast, chassis.frontLeft.turnMotorConfig().MotorOutput.NeutralMode);
-    assertEquals(12.0, chassis.frontLeft.driveMotorConfig().Voltage.PeakForwardVoltage, kEpsilon);
-    assertEquals(-12.0, chassis.frontLeft.driveMotorConfig().Voltage.PeakReverseVoltage, kEpsilon);
-    assertTrue(chassis.frontLeft.driveMotorConfig().Slot0.kV > 0.0);
-    assertTrue(chassis.frontLeft.driveMotorConfig().Slot1.kP >= 12.0);
-    assertTrue(chassis.frontLeft.useFOCDrive());
-    assertTrue(chassis.frontLeft.useFOCTurn());
+    assertEquals("OverCANivore", cfg.canBus.getName());
+    assertEquals(cfg.canBus, cfg.frontLeft.canBus());
+    assertEquals(110.0, cfg.frontLeft.driveStatorCurrentLimitAmps(), kEpsilon);
+    assertEquals(55.0, cfg.frontLeft.driveSupplyCurrentLimitAmps(), kEpsilon);
+    assertEquals(2.2, cfg.brakeDragKSAmps, kEpsilon);
+    assertEquals(0.42, cfg.brakeDragKVAmpsPerWheelRps, kEpsilon);
+    assertTrue(cfg.frontLeft.useTorqueCurrentControl());
+    assertTrue(cfg.frontLeft.driveInverted());
 
-    // Mutating a returned snapshot must not affect the resolved config.
-    TalonFXConfiguration snapshot = chassis.frontLeft.driveMotorConfig();
-    snapshot.Slot0.kP = 999.0;
-    assertEquals(0.5, chassis.frontLeft.driveMotorConfig().Slot0.kP, kEpsilon);
+    // Phoenix translation happens strictly at the Phoenix adapter seam.
+    TalonFXConfiguration driveA =
+        PhoenixSwerveConfigTranslator.buildDriveConfig(cfg.frontLeft, cfg.phoenixCustomizers);
+    TalonFXConfiguration driveB =
+        PhoenixSwerveConfigTranslator.buildDriveConfig(cfg.frontRight, cfg.phoenixCustomizers);
+    TalonFXConfiguration turnA =
+        PhoenixSwerveConfigTranslator.buildTurnConfig(cfg.frontLeft, cfg.phoenixCustomizers);
+    CanCoderConfig ccA =
+        PhoenixSwerveConfigTranslator.buildEncoderConfig(cfg.frontLeft, cfg.phoenixCustomizers);
 
-    assertNotSame(
-        chassis.frontLeft.driveMotorConfigInternal(),
-        chassis.frontRight.driveMotorConfigInternal());
-    assertNotSame(
-        chassis.frontLeft.turnMotorConfigInternal(), chassis.frontRight.turnMotorConfigInternal());
-    assertNotSame(
-        chassis.frontLeft.encoderConfigInternal(), chassis.frontRight.encoderConfigInternal());
-  }
-
-  @Test
-  void chassisConfigRequiresModuleWiring() {
-    SwerveChassisConfig.Builder builder =
-        SwerveChassisConfig.builder()
-            .pigeonId(13)
-            .moduleGeometryMeters(0.56, 0.55)
-            .drivetrain(DCMotor.getKrakenX60Foc(1), 7.03, 26.0, 0.1016)
-            .massKg(60.0);
-    assertThrows(NullPointerException.class, builder::build);
+    assertEquals(NeutralModeValue.Brake, driveA.MotorOutput.NeutralMode);
+    assertEquals(NeutralModeValue.Coast, turnA.MotorOutput.NeutralMode);
+    assertEquals(110.0, driveA.CurrentLimits.StatorCurrentLimit, kEpsilon);
+    assertEquals(55.0, driveA.CurrentLimits.SupplyCurrentLimit, kEpsilon);
+    assertEquals(110.0, driveA.TorqueCurrent.PeakForwardTorqueCurrent, kEpsilon);
+    assertEquals(1.0, driveA.TorqueCurrent.TorqueNeutralDeadband, kEpsilon);
+    assertEquals(12.0, driveA.Voltage.PeakForwardVoltage, kEpsilon);
+    assertEquals(-12.0, driveA.Voltage.PeakReverseVoltage, kEpsilon);
+    assertEquals(2.2, driveA.Slot1.kS, kEpsilon);
+    assertEquals(0.42, driveA.Slot1.kV, kEpsilon);
+    assertEquals(0.05, driveA.ClosedLoopRamps.VoltageClosedLoopRampPeriod, kEpsilon);
+    assertEquals(12, ccA.CanCoderId);
+    assertEquals(-0.14, ccA.Offset, kEpsilon);
+    assertEquals(1.0, ccA.absoluteDiscontinuityPoint, kEpsilon);
+    assertNotSame(driveA, driveB);
   }
 
   @Test
@@ -134,15 +108,15 @@ class ConfigValueSemanticsTest {
   @Test
   void canCoderConfigCopyIsIndependent() {
     CanCoderConfig original = new CanCoderConfig();
-    original.CanCoderId = 9;
-    original.Offset = 0.464111328125;
+    original.CanCoderId = 10;
+    original.Offset = 0.25;
 
     CanCoderConfig copy = new CanCoderConfig(original);
 
     original.CanCoderId = 12;
-    original.Offset = 0.352294921875;
+    original.Offset = -0.5;
 
-    assertEquals(9, copy.CanCoderId);
-    assertEquals(0.464111328125, copy.Offset, kEpsilon);
+    assertEquals(10, copy.CanCoderId);
+    assertEquals(0.25, copy.Offset, kEpsilon);
   }
 }

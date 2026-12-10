@@ -50,4 +50,31 @@ class SwerveModuleConditioningTest {
     assertFalse(xMode.holdTurnZeroVolts());
     assertTrue(xMode.idleDriveAtRest());
   }
+
+  @Test
+  void antiCommutatorLeadPrevents180DegFlipWhenSpinningPast90Deg() {
+    // Desired wheel direction is 0 deg; wheel overshot to +95 deg while spinning fast at +3.0 rps
+    // (~18.8 rad/s). Without spin-opposing lead, optimize() flips to +180 deg (ahead of spin),
+    // accelerating the module into a runaway helicopter spin. With lead, it stays on 0 deg so the
+    // steer controller brakes against the spin.
+    WheelTarget cmd = new WheelTarget(new SwerveModuleState(3.0, Rotation2d.kZero), 0, 0, 0, 0);
+    SwerveModuleState spinningPast90 = new SwerveModuleState(0.0, Rotation2d.fromDegrees(95.0));
+
+    ConditionedCommand out = SwerveModule.conditionCommand(cmd, spinningPast90, 3.0, 0.5, false);
+
+    assertEquals(0.0, out.targetState().angle.getDegrees(), 1e-6);
+    assertEquals(0.0, out.targetState().speedMetersPerSecond, 1e-6);
+
+    // At rest (0 rps), standard shortest-path optimization still flips to 180 deg.
+    ConditionedCommand atRest = SwerveModule.conditionCommand(cmd, spinningPast90, 0.0, 0.5, false);
+    assertEquals(180.0, Math.abs(atRest.targetState().angle.getDegrees()), 1e-6);
+
+    // Approaching a target pole normally at moderate speed (-0.8 rps, err=-83 deg) does NOT flip.
+    WheelTarget approachCmd =
+        new WheelTarget(new SwerveModuleState(2.0, Rotation2d.fromDegrees(-41.8)), 0, 0, 0, 0);
+    SwerveModuleState approaching = new SwerveModuleState(0.0, Rotation2d.fromDegrees(41.7));
+    ConditionedCommand approachOut =
+        SwerveModule.conditionCommand(approachCmd, approaching, -0.8, 0.5, false);
+    assertEquals(-41.8, approachOut.targetState().angle.getDegrees(), 1e-6);
+  }
 }
