@@ -10,6 +10,7 @@ import com.overture.lib.utils.HardwareConfigQueue;
 import java.util.Objects;
 import java.util.concurrent.Executor;
 import java.util.function.Consumer;
+import org.wpilib.driverstation.RobotState;
 import org.wpilib.framework.RobotBase;
 
 /**
@@ -56,7 +57,7 @@ public final class MechanismCurrentLimiter {
         Objects.requireNonNull(motors, "motors").length,
         motors.clone(),
         null,
-        RobotBase.isSimulation() ? Runnable::run : HardwareConfigQueue::enqueue);
+        HardwareConfigQueue::enqueueWhenSimEnabled);
   }
 
   /** Package-private constructor injecting a deterministic config sink and queue for unit tests. */
@@ -157,8 +158,12 @@ public final class MechanismCurrentLimiter {
   }
 
   /** Applies {@code config} to every bound {@link TalonFX} on the serialized config worker. */
+  /** Applies {@code config} to every bound {@link TalonFX} on the serialized config worker. */
   private void applyToHardware(CurrentLimitsConfigs config) {
     for (TalonFX motor : motors) {
+      if (RobotBase.isSimulation() && !RobotState.isEnabled()) {
+        return;
+      }
       if (motor != null) {
         motor.getConfigurator().apply(config, kConfigApplyTimeoutSec);
       }
