@@ -145,14 +145,17 @@ class EnergyBudgetTest {
       assertTrue(shooterCalls.isEmpty());
       assertTrue(driveCalls.isEmpty());
 
-      // Severe voltage sag (sagDrivetrainBudget floored at 55 A): must throttle Rollers,
-      // Drivetrain, Indexer, and Shooter down toward their safe floors rather than leaving them
-      // unthrottled at 620 - 60 = 560 A.
+      // Severe voltage sag (sagDrivetrainBudget floored at 55 A) on a cold breaker: must shed
+      // non-critical consumers (Rollers, Drivetrain, Indexer) down to their floors while leaving
+      // kPriorityCritical Shooter untouched so critical scoring flywheels never pulse/starve on
+      // transient voltage dips.
       budget.update(55.0, 60.0, 55.0, 115.0, 0.02, 0.04);
       assertEquals(20.0, rollerCalls.get(rollerCalls.size() - 1), 1e-6);
       assertEquals(55.0, driveCalls.get(driveCalls.size() - 1), 1e-6);
       assertEquals(40.0, indexerCalls.get(indexerCalls.size() - 1), 1e-6);
-      assertEquals(60.0, shooterCalls.get(shooterCalls.size() - 1), 1e-6);
+      assertTrue(
+          shooterCalls.isEmpty(),
+          "Critical shooter limit must stay untouched under cold-breaker transient voltage sag");
 
       // Thermal shedding with PDH mechanism draw (150 A non-drive) must deduct mechanism current
       // from thermalDrivetrainAllowance instead of assuming only 4 A electronics draw.
@@ -166,5 +169,35 @@ class EnergyBudgetTest {
       assertTrue(budget.getBreakerModel().isWarning());
       assertEquals(55.0, allowed, 1e-6);
     }
+  }
+
+  @Test
+  void powerDistributionCurrentSourceBacksOffWhenCanMissingAndRecovers() {
+    int[] calls = {0};
+    double[] reading = {Double.NaN};
+    PowerDistributionCurrentSource source =
+        new PowerDistributionCurrentSource(
+            () -> {
+              calls[0]++;
+              return reading[0];
+            });
+
+    // Consecutive invalid readings trip backoff after kMaxConsecutiveFailures (5) calls.
+    for (int i = 0; i < 100; i++) {
+      assertTrue(Double.isNaN(source.getAsDouble()));
+    }
+    assertEquals(5, calls[0], "Must stop polling missing PDH/PDP CAN after 5 consecutive failures");
+
+    // After the retry interval (250 skipped calls), a single probe detects recovery.
+    reading[0] = 42.5;
+    double recovered = Double.NaN;
+    for (int i = 0; i < 200; i++) {
+      recovered = source.getAsDouble();
+      if (Double.isFinite(recovered)) {
+        break;
+      }
+    }
+    assertEquals(42.5, recovered, 1e-9);
+    assertEquals(6, calls[0]);
   }
 }

@@ -112,6 +112,7 @@ class OverVisionTest {
     final List<Double> alphas = new ArrayList<>();
     int lastThrottle = -1;
     double lastYawOrientationDeg = Double.NaN;
+    int mt1Polls = 0;
     LimelightVisionCamera.LimelightFrame mt1;
     LimelightVisionCamera.LimelightFrame mt2;
 
@@ -148,6 +149,7 @@ class OverVisionTest {
 
     @Override
     public LimelightVisionCamera.LimelightFrame getMegaTag1() {
+      mt1Polls++;
       return mt1;
     }
 
@@ -506,5 +508,51 @@ class OverVisionTest {
     assertEquals(LimelightModel.LL4, copy.getModel());
     assertEquals(2.0, copy.getTrustScale(), 1e-9);
     assertTrue(copy.isEnabled());
+  }
+
+  @Test
+  void megaTag2SkipsMegaTag1NetworkTablePollWhenMovingFasterThanWatchdogLimit() {
+    FakeChassis chassis = new FakeChassis();
+    FakeFactory factory = new FakeFactory();
+    CameraConfig llCfg =
+        CameraConfig.limelight("ll", Transform3d.kZero)
+            .withModel(LimelightModel.LL4)
+            .withYawCorrectionMaxSpeedMetersPerSecond(0.5);
+    OverVision vision =
+        new OverVision(
+            kField,
+            chassis,
+            new OverVision.Defaults(),
+            List.of(llCfg),
+            factory,
+            () -> true,
+            () -> true,
+            () -> 10.0);
+    FakeLimelight ll = factory.limelights.get("ll");
+    ll.mt2 =
+        new LimelightVisionCamera.LimelightFrame(
+            new Pose2d(2.0, 2.0, Rotation2d.kZero),
+            10.0,
+            2,
+            1.8,
+            new LimelightVisionCamera.RawTagObservation[0]);
+
+    // Moving at 2.0 m/s (> 0.5 m/s watchdog ceiling): skips MT1 poll completely.
+    chassis.speeds = new ChassisSpeeds(2.0, 0.0, 0.0);
+    vision.periodic();
+    assertEquals(0, ll.mt1Polls);
+    assertEquals(1, chassis.received.size());
+
+    // Slowed below 0.5 m/s: watchdog polls MT1 normally.
+    chassis.speeds = new ChassisSpeeds(0.1, 0.0, 0.0);
+    ll.mt2 =
+        new LimelightVisionCamera.LimelightFrame(
+            new Pose2d(2.1, 2.0, Rotation2d.kZero),
+            10.04,
+            2,
+            1.8,
+            new LimelightVisionCamera.RawTagObservation[0]);
+    vision.periodic();
+    assertEquals(1, ll.mt1Polls);
   }
 }

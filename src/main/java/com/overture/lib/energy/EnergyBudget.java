@@ -206,8 +206,9 @@ public final class EnergyBudget implements AutoCloseable {
 
   /**
    * Computes total allocatable current across registered hardware consumers, keeping all consumers
-   * at 100% nominal when cool and unsagged while shedding load proportionally under thermal heat or
-   * voltage sag.
+   * at 100% nominal when cool and unsagged while shedding non-critical load proportionally under
+   * transient voltage sag (preserving {@link #kPriorityCritical} consumers such as scoring
+   * flywheels) and bounding all tiers when main-breaker thermal heat climbs.
    */
   private double computeHardwareAllocatableAmps(
       double sagDrivetrainBudgetAmps,
@@ -216,9 +217,13 @@ public final class EnergyBudget implements AutoCloseable {
       double thermalTotalBudgetAmps) {
     double sumMin = 0.0;
     double sumMax = 0.0;
+    double criticalHeadroom = 0.0;
     for (ConsumerEntry c : consumers) {
       sumMin += c.minAmps;
       sumMax += c.maxAmps;
+      if (c.priority <= kPriorityCritical) {
+        criticalHeadroom += c.maxAmps - c.minAmps;
+      }
     }
     double thermalNet =
         Double.isFinite(thermalTotalBudgetAmps)
@@ -230,7 +235,8 @@ public final class EnergyBudget implements AutoCloseable {
             ? MathUtil.clamp(
                 (sagDrivetrainBudgetAmps - minDrivetrainBudgetAmps) / sagSpan, 0.0, 1.0)
             : 1.0;
-    double sagCap = sumMin + sagFraction * (sumMax - sumMin);
+    double sagFloor = sumMin + criticalHeadroom;
+    double sagCap = sagFloor + sagFraction * Math.max(0.0, sumMax - sagFloor);
     return Math.min(sumMax, Math.min(thermalNet, sagCap));
   }
 

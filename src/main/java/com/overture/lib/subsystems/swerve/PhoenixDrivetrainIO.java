@@ -145,9 +145,9 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
       SwerveModuleState[] states = new SwerveModuleState[4];
       for (int i = 0; i < 4; i++) {
         moduleIOs[i].readOdometryRotations(samplerRotScratch);
-        modules[i].updateMeasuredTurnVelocityRps(samplerRotScratch[3]);
         positions[i] = modules[i].uncoupledPositionFromRaw(samplerRotScratch);
         states[i] = modules[i].uncoupledStateFromRaw(samplerRotScratch);
+        modules[i].updateMeasuredState(states[i], samplerRotScratch[3]);
         latencyScratch[i] = moduleIOs[i].getOdometryLatencySeconds();
       }
       Rotation2d yaw = pigeon.getLatencyCompensatedRotation2d();

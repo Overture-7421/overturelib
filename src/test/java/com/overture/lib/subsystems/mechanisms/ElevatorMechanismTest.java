@@ -177,7 +177,7 @@ class ElevatorMechanismTest {
               .rotorRotationsPerMeter(60.0)
               .rangeMeters(0.0, 1.45)
               .currentLimitsAmps(80.0, 50.0)
-              .energyBudget(budget, EnergyBudget.kPriorityCritical, 20.0)
+              .energyBudget(budget, EnergyBudget.kPriorityAuxiliary, 20.0)
               .coastRequest(CoastRequest.AUTOMATIC)
               .tempWarningCelsius(65.0)
               .build();

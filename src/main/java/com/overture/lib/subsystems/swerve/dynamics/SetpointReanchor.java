@@ -78,7 +78,9 @@ final class SetpointReanchor {
       return currentSetpoint;
     }
     return rebuildAnchoredSetpoint(
-        currentSetpoint, new ChassisSpeeds(clampedLinear.getX(), clampedLinear.getY(), anchoredOm));
+        currentSetpoint,
+        new ChassisSpeeds(clampedLinear.getX(), clampedLinear.getY(), anchoredOm),
+        desired);
   }
 
   /** Re-anchors speeds in the pivot frame when locked-pivot drift or a collision occurs. */
@@ -110,7 +112,7 @@ final class SetpointReanchor {
             spPivot.omegaRadiansPerSecond
                 + blend * (measPivot.omegaRadiansPerSecond - spPivot.omegaRadiansPerSecond));
     return rebuildAnchoredSetpoint(
-        currentSetpoint, toChassisCenterSpeeds(anchoredPivot, centerOfRotation));
+        currentSetpoint, toChassisCenterSpeeds(anchoredPivot, centerOfRotation), null);
   }
 
   /** Blends the setpoint sharply toward measured speeds during an impact. */
@@ -125,7 +127,8 @@ final class SetpointReanchor {
                 + kCollisionReanchorBlend * (measured.vyMetersPerSecond - sp.vyMetersPerSecond),
             sp.omegaRadiansPerSecond
                 + kCollisionReanchorBlend
-                    * (measured.omegaRadiansPerSecond - sp.omegaRadiansPerSecond)));
+                    * (measured.omegaRadiansPerSecond - sp.omegaRadiansPerSecond)),
+        null);
   }
 
   /** Projects setpoint-minus-measured velocity onto goal and cross-track axes to bound lead. */
@@ -173,16 +176,20 @@ final class SetpointReanchor {
     return measuredOmega + newErrOm;
   }
 
-  /** Rebuilds wheel velocities for {@code anchored} while retaining prior idle steer angles. */
+  /** Rebuilds wheel velocities for {@code anchored} while holding prior reversal/idle angles. */
   private SwerveSetpoint rebuildAnchoredSetpoint(
-      SwerveSetpoint currentSetpoint, ChassisSpeeds anchored) {
+      SwerveSetpoint currentSetpoint, ChassisSpeeds anchored, ChassisSpeeds desired) {
     SwerveModuleState[] anchoredMods = kinematics.toSwerveModuleStates(anchored);
+    SwerveModuleState[] desiredMods =
+        desired != null ? kinematics.toSwerveModuleStates(desired) : null;
     for (int i = 0; i < 4; i++) {
-      if (Math.abs(anchoredMods[i].speedMetersPerSecond) < 1e-3) {
-        anchoredMods[i] = new SwerveModuleState(0.0, currentSetpoint.moduleStates[i].angle);
-      } else {
-        anchoredMods[i].optimize(currentSetpoint.moduleStates[i].angle);
-      }
+      anchoredMods[i] =
+          WheelForceMath.optimizeReversalSafe(
+                  anchoredMods[i],
+                  currentSetpoint.moduleStates[i],
+                  desiredMods != null ? desiredMods[i] : null,
+                  0.0)
+              .state();
     }
     return new SwerveSetpoint(
         anchored,
