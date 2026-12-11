@@ -5,12 +5,14 @@
 package com.overture.lib.math;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 
-import com.ctre.phoenix6.signals.NeutralModeValue;
-import com.overture.lib.subsystems.swerve.SwerveModuleConfig;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.util.Units;
+import com.overture.lib.subsystems.swerve.ModuleWiring;
+import com.overture.lib.subsystems.swerve.SwerveChassisConfig;
 import org.junit.jupiter.api.Test;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.system.DCMotor;
+import org.wpilib.math.util.Units;
 
 /**
  * Pins down the unit contracts the port relies on when talking to Phoenix 6 and WPILib.
@@ -31,7 +33,9 @@ class UnitsContractTest {
   void rotation2dToPhoenixRotations() {
     assertEquals(0.125, Rotation2d.fromDegrees(45).getRotations(), kEpsilon);
     assertEquals(0.25, Rotation2d.fromDegrees(90).getRotations(), kEpsilon);
-    assertEquals(1.0, Rotation2d.fromDegrees(360).getRotations(), kEpsilon);
+    // WPILib 2027 stores a Rotation2d as cos/sin only, so a full turn reads back as zero. Anything
+    // that needs a continuous multi-turn angle must not round-trip it through Rotation2d.
+    assertEquals(0.0, Rotation2d.fromDegrees(360).getRotations(), kEpsilon);
     assertEquals(-0.5, Rotation2d.fromDegrees(-180).getRotations(), kEpsilon);
   }
 
@@ -55,46 +59,48 @@ class UnitsContractTest {
    * not reachable from a plain unit test. This covers the inputs to it, not the arithmetic.
    */
   @Test
-  void swerveModuleConfigDefaults() {
-    SwerveModuleConfig config = new SwerveModuleConfig(1, 2);
+  void swerveChassisConfigDefaults() {
+    SwerveChassisConfig config =
+        SwerveChassisConfig.builder()
+            .canBus("rio")
+            .pigeonId(13)
+            .drivetrain(DCMotor.getKrakenX60Foc(1), 7.03, 21.4, 0.1016)
+            .modules(
+                new ModuleWiring("FL", 1, 2, 10, 0.0),
+                new ModuleWiring("FR", 3, 4, 11, 0.0),
+                new ModuleWiring("BL", 5, 6, 12, 0.0),
+                new ModuleWiring("BR", 7, 8, 13, 0.0))
+            .build();
 
-    // 4 inch wheel, expressed in meters.
-    assertEquals(0.1016, config.WheelDiameter, 1e-12);
-    assertEquals(1.0, config.DriveGearRatio, 1e-12);
-    assertEquals(1.0, config.TurnGearRatio, 1e-12);
-
-    // Drive brakes and is current limited harder than turn; turn coasts.
-    assertEquals(NeutralModeValue.Brake, config.DriveMotorConfig.MotorOutput.NeutralMode);
-    assertEquals(NeutralModeValue.Coast, config.TurnMotorConfig.MotorOutput.NeutralMode);
-    assertEquals(40.0, config.DriveMotorConfig.CurrentLimits.SupplyCurrentLowerLimit, 1e-12);
-    assertEquals(120.0, config.DriveMotorConfig.CurrentLimits.StatorCurrentLimit, 1e-12);
-    assertEquals(80.0, config.TurnMotorConfig.CurrentLimits.StatorCurrentLimit, 1e-12);
-
-    // Open loop only, so it softens setVoltageDrive and SysId without slowing the closed
-    // velocity loop setState drives.
-    assertEquals(0.25, config.DriveMotorConfig.OpenLoopRamps.VoltageOpenLoopRampPeriod, 1e-12);
-    assertEquals(0.0, config.DriveMotorConfig.ClosedLoopRamps.VoltageClosedLoopRampPeriod, 1e-12);
-
-    // Phoenix defaults the peak to 16 V; the modules have always been clamped to a battery.
-    assertEquals(12.0, config.DriveMotorConfig.Voltage.PeakForwardVoltage, 1e-12);
-    assertEquals(-12.0, config.DriveMotorConfig.Voltage.PeakReverseVoltage, 1e-12);
+    assertEquals(0.1016, config.frontLeft.wheelDiameterMeters(), 1e-12);
+    assertEquals(7.03, config.frontLeft.driveGearRatio(), 1e-12);
+    assertEquals(21.4, config.frontLeft.turnGearRatio(), 1e-12);
+    assertEquals(40.0, config.frontLeft.driveSupplyCurrentLowerLimitAmps(), 1e-12);
+    assertEquals(
+        config.profile.statorCurrentLimitAmps(),
+        config.frontLeft.driveStatorCurrentLimitAmps(),
+        1e-12);
+    assertEquals(40.0, config.frontLeft.turnSupplyCurrentLimitAmps(), 1e-12);
+    assertEquals(75.0, config.frontLeft.turnKP(), 1e-12);
   }
 
-  /**
-   * OverTalonFX clones the configuration it is handed, because the Java configs are references
-   * where the C++ members were held by value. Two modules built from one config must not share
-   * gains.
-   */
   @Test
-  void moduleConfigsDoNotShareGainObjects() {
-    SwerveModuleConfig a = new SwerveModuleConfig(1, 2);
-    SwerveModuleConfig b = new SwerveModuleConfig(3, 4);
+  void resolvedModuleConfigsHaveIndependentValueSemantics() {
+    SwerveChassisConfig config =
+        SwerveChassisConfig.builder()
+            .canBus("rio")
+            .pigeonId(13)
+            .drivetrain(DCMotor.getKrakenX60Foc(1), 7.03, 21.4, 0.1016)
+            .modules(
+                new ModuleWiring("FL", 1, 2, 10, 0.0),
+                new ModuleWiring("FR", 3, 4, 11, 0.0),
+                new ModuleWiring("BL", 5, 6, 12, 0.0),
+                new ModuleWiring("BR", 7, 8, 13, 0.0))
+            .build();
 
-    a.TurnMotorConfig.Slot0.withKP(40);
-    b.TurnMotorConfig.Slot0.withKP(12);
-
-    assertEquals(40.0, a.TurnMotorConfig.Slot0.kP, 1e-12);
-    assertEquals(12.0, b.TurnMotorConfig.Slot0.kP, 1e-12);
+    assertNotEquals(config.frontLeft, config.frontRight);
+    assertEquals(75.0, config.frontLeft.turnKP(), 1e-12);
+    assertEquals(75.0, config.frontRight.turnKP(), 1e-12);
   }
 
   /**
@@ -108,7 +114,7 @@ class UnitsContractTest {
   }
 
   /**
-   * AprilTags converts the Limelight camera transform rotation, which WPILib reports in radians,
+   * OverVision converts the Limelight camera transform rotation, which WPILib reports in radians,
    * into the degrees that LimelightHelpers expects.
    */
   @Test

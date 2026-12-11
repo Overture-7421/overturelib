@@ -4,21 +4,25 @@
 
 package com.overture.lib.math;
 
-import edu.wpi.first.math.interpolation.InterpolatingDoubleTreeMap;
 import java.util.Map;
+import org.wpilib.math.interpolation.InterpolatingDoubleTreeMap;
 
 /**
  * An interpolating lookup table that can be populated in a single expression, the Java counterpart
  * of the C++ initializer-list constructor.
  */
 public class InterpolatingTable extends InterpolatingDoubleTreeMap {
-  /** Constructs an empty table. */
+  /**
+   * Constructs an empty interpolating lookup table. Use this when points will be added dynamically
+   * via {@code put(key, value)} during initialization.
+   */
   public InterpolatingTable() {
     super();
   }
 
   /**
-   * Constructs a table from a map of key/value pairs.
+   * Constructs an interpolating lookup table seeded from an existing map of key/value pairs. Use
+   * this when loading empirical shooter, hood, or time-of-flight curves from a {@link Map}.
    *
    * @param table the entries to seed the table with
    */
@@ -28,7 +32,9 @@ public class InterpolatingTable extends InterpolatingDoubleTreeMap {
   }
 
   /**
-   * Constructs a table from an alternating list of keys and values.
+   * Constructs an interpolating lookup table inline from alternating key/value pairs. Use this in
+   * constants classes for distance-to-RPM, distance-to-hood-angle, or distance-to-flight-time
+   * lookup tables (such as the input to {@link ShotSolver}).
    *
    * @param keysAndValues alternating key, value, key, value... entries
    * @throws IllegalArgumentException if an odd number of arguments is given

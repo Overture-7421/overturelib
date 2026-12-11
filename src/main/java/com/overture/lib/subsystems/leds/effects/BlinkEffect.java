@@ -5,10 +5,10 @@
 package com.overture.lib.subsystems.leds.effects;
 
 import com.overture.lib.subsystems.leds.LedsManager;
-import edu.wpi.first.wpilibj.AddressableLEDBufferView;
-import edu.wpi.first.wpilibj.Timer;
-import edu.wpi.first.wpilibj.util.Color8Bit;
-import edu.wpi.first.wpilibj2.command.Command;
+import org.wpilib.command2.Command;
+import org.wpilib.hardware.led.AddressableLEDBufferView;
+import org.wpilib.system.Timer;
+import org.wpilib.util.Color8Bit;
 
 /** Pulses a strip between off and a solid color on a cosine curve. */
 public class BlinkEffect extends Command {
@@ -18,7 +18,9 @@ public class BlinkEffect extends Command {
   private double startTime;
 
   /**
-   * Constructs a BlinkEffect with a one second period that requires the LED subsystem.
+   * Constructs a {@code BlinkEffect} with a 1.0-second pulse period that requires {@code leds}. Use
+   * this for attention-grabbing driver feedback such as "game piece acquired" or "locked onto
+   * target".
    *
    * @param leds the LED manager owning the strip
    * @param name the name of the strip slice to drive
@@ -29,25 +31,29 @@ public class BlinkEffect extends Command {
   }
 
   /**
-   * Constructs a BlinkEffect that requires the LED subsystem.
+   * Constructs a {@code BlinkEffect} with a custom pulse period that requires {@code leds}. Use a
+   * shorter period (such as {@code 0.25 s}) for urgent warnings like low battery or endgame.
    *
    * @param leds the LED manager owning the strip
    * @param name the name of the strip slice to drive
    * @param color the color to pulse
-   * @param period the pulse period, in seconds
+   * @param period the full blink cycle period, in seconds
    */
   public BlinkEffect(LedsManager leds, String name, Color8Bit color, double period) {
     this(leds, name, color, period, true);
   }
 
   /**
-   * Constructs a BlinkEffect.
+   * Constructs a {@code BlinkEffect} with full control over subsystem requirements. Pass {@code
+   * addRequirement = false} when running independent LED effects on separate strip slices in
+   * parallel without cancelling each other.
    *
    * @param leds the LED manager owning the strip
    * @param name the name of the strip slice to drive
    * @param color the color to pulse
-   * @param period the pulse period, in seconds
-   * @param addRequirement whether this command requires the LED subsystem
+   * @param period the full blink cycle period, in seconds
+   * @param addRequirement {@code true} to require {@code leds} (cancelling other LED commands),
+   *     {@code false} to run alongside commands on other slices
    */
   public BlinkEffect(
       LedsManager leds, String name, Color8Bit color, double period, boolean addRequirement) {
@@ -60,15 +66,19 @@ public class BlinkEffect extends Command {
     }
   }
 
+  /** Records the start timestamp so the cosine pulse always begins at full brightness. */
   @Override
   public void initialize() {
-    startTime = Timer.getFPGATimestamp();
+    startTime = Timer.getMonotonicTimestamp();
   }
 
+  /**
+   * Updates every LED in the slice along the cosine brightness curve for the current elapsed time.
+   */
   @Override
   public void execute() {
-    double elapsedTime = Timer.getFPGATimestamp() - startTime;
-    double blinkMultiplier = Math.cos(elapsedTime * 2.0 * Math.PI * 1.0 / period) * 0.5 + 0.5;
+    double elapsedTime = Timer.getMonotonicTimestamp() - startTime;
+    double blinkMultiplier = LedWaveMath.cosinePulse(elapsedTime, period);
 
     int red = (int) (color.red * blinkMultiplier);
     int green = (int) (color.green * blinkMultiplier);
@@ -79,9 +89,16 @@ public class BlinkEffect extends Command {
     }
   }
 
+  /** Leaves the strip in its last written state when cancelled or replaced by another effect. */
   @Override
   public void end(boolean interrupted) {}
 
+  /**
+   * Always returns {@code false} so the blink runs until interrupted or ended by a decorator such
+   * as {@code .withTimeout(...)} or {@code whileTrue(...)}.
+   *
+   * @return {@code false}
+   */
   @Override
   public boolean isFinished() {
     return false;

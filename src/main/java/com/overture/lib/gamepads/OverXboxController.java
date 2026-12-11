@@ -4,150 +4,218 @@
 
 package com.overture.lib.gamepads;
 
-import com.overture.lib.math.Utils;
 import com.overture.lib.utils.Logging;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.wpilibj.Alert;
-import edu.wpi.first.wpilibj.GenericHID;
-import edu.wpi.first.wpilibj2.command.Command;
-import edu.wpi.first.wpilibj2.command.Commands;
-import edu.wpi.first.wpilibj2.command.button.CommandXboxController;
-import edu.wpi.first.wpilibj2.command.button.Trigger;
+import com.overture.lib.utils.UtilityFunctions;
+import org.wpilib.command2.Command;
+import org.wpilib.command2.Commands;
+import org.wpilib.command2.button.CommandXboxController;
+import org.wpilib.command2.button.Trigger;
+import org.wpilib.driverstation.GenericHID;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.util.Alert;
 
 /** An Xbox controller with deadzone filtering, combined-button triggers and telemetry. */
 public class OverXboxController extends CommandXboxController {
   private final double stickDeadzone;
   private final double triggerDeadzone;
 
-  private final Alert isConnectedAlert =
-      new Alert("Controllers", "A Xbox Controller is not connected", Alert.AlertType.kWarning);
+  private final Alert isConnectedAlert;
 
   /**
-   * Constructs an OverXboxController.
+   * Constructs an {@code OverXboxController} with stick and trigger deadzones and creates a
+   * disconnection alert under the {@code "Controllers"} group. Use this in {@code RobotContainer}
+   * for driver or operator Xbox controllers.
    *
-   * @param port the driver station port the controller is plugged into
-   * @param stickDeadzone the deadzone applied to the sticks
-   * @param triggerDeadzone the threshold at which a trigger counts as pressed
+   * @param port the Driver Station port index the controller is plugged into (0-5)
+   * @param stickDeadzone radial deadzone in {@code [0, 1]} below which stick direction methods
+   *     return {@link Rotation2d#ZERO}
+   * @param triggerDeadzone threshold in {@code [0, 1]} at which trigger-based button helpers
+   *     ({@link #leftTriggerOnly()}, {@link #rightTriggerOnly()}, {@link #bothTriggers()}) activate
    */
   public OverXboxController(int port, double stickDeadzone, double triggerDeadzone) {
     super(port);
     this.stickDeadzone = stickDeadzone;
     this.triggerDeadzone = triggerDeadzone;
+    this.isConnectedAlert =
+        new Alert(
+            "Controllers",
+            "XboxController-" + port,
+            "Xbox Controller " + port + " is not connected",
+            Alert.Level.MEDIUM);
   }
 
   /**
-   * Returns the twist commanded by the triggers, counter-clockwise positive.
+   * Returns the combined rotation command from the analog triggers ({@code leftTrigger -
+   * rightTrigger}), counter-clockwise positive (WPILib standard). Use this for trigger-based
+   * turning schemes where the left trigger turns left and the right trigger turns right.
    *
-   * @return the twist, from -1 to 1
+   * @return net twist command in {@code [-1.0, 1.0]}, positive counter-clockwise
    */
   public double getTwist() {
     // Takes into account counter-clockwise twist as positive and clockwise twist as negative
-    double right = getRightTriggerAxis();
-    double left = getLeftTriggerAxis();
+    double right = getRightTrigger();
+    double left = getLeftTrigger();
     return left - right;
   }
 
   /**
-   * Returns the direction the left stick points in.
+   * Returns the angle the left thumbstick is pointing in (up = {@code 0 deg}, left = {@code +90
+   * deg}, right = {@code -90 deg}), or {@link Rotation2d#ZERO} inside {@code stickDeadzone}. Use
+   * this when a command needs the driver's left-stick pointing direction as a heading.
    *
-   * @return the left stick direction, or zero when the stick is centered
+   * @return the left stick direction, or {@link Rotation2d#ZERO} when inside the stick deadzone
    */
   public Rotation2d getLeftStickDirection() {
-    double x = Utils.applyAxisFilter(-getLeftY(), stickDeadzone);
-    double y = Utils.applyAxisFilter(-getLeftX(), stickDeadzone);
-
-    if (Math.hypot(x, y) < 1e-6) {
-      return Rotation2d.fromDegrees(0);
-    }
-
-    return new Rotation2d(x, y);
+    return radialStickDirection(-getLeftY(), -getLeftX());
   }
 
   /**
-   * Returns the direction the right stick points in.
+   * Returns the angle the right thumbstick is pointing in (up = {@code 0 deg}, left = {@code +90
+   * deg}, right = {@code -90 deg}), or {@link Rotation2d#ZERO} inside {@code stickDeadzone}. Use
+   * this for snap-to-heading driving, such as passing it to {@code SwerveChassis.aimAt(...)}.
    *
-   * @return the right stick direction, or zero when the stick is centered
+   * @return the right stick direction, or {@link Rotation2d#ZERO} when inside the stick deadzone
    */
   public Rotation2d getRightStickDirection() {
-    double x = Utils.applyAxisFilter(-getRightY(), stickDeadzone);
-    double y = Utils.applyAxisFilter(-getRightX(), stickDeadzone);
+    return radialStickDirection(-getRightY(), -getRightX());
+  }
 
-    if (Math.hypot(x, y) < 1e-6) {
-      return Rotation2d.fromDegrees(0);
+  /**
+   * Returns the alliance-aware 2D field-oriented right-stick vector in {@code [-1, 1]^2}, where
+   * {@code +X} points away from the blue wall and {@code +Y} points toward blue left (automatically
+   * negated on Red). Use this for field-relative directional inputs like {@code
+   * SwerveChassis.dodge(...)}.
+   *
+   * @return field-oriented 2D right-stick vector in {@code [-1, 1]^2}
+   */
+  public Translation2d getFieldOrientedRightStick() {
+    double alliance = UtilityFunctions.isRedAlliance() ? -1.0 : 1.0;
+    return new Translation2d(alliance * -getRightY(), alliance * -getRightX());
+  }
+
+  /** Returns the stick heading angle, or zero when radial deflection sits inside deadzone. */
+  private Rotation2d radialStickDirection(double x, double y) {
+    if (GamepadMath.radialMagnitude(x, y) < stickDeadzone) {
+      return Rotation2d.ZERO;
     }
-
     return new Rotation2d(x, y);
   }
 
   /**
-   * Returns a trigger for the left bumper being pressed on its own.
+   * Returns a trigger active only when the left bumper is pressed and the right bumper is released.
+   * Use this instead of {@link #leftBumper()} when {@link #bothBumpers()} is also bound so pressing
+   * both bumpers does not accidentally fire the left-bumper action.
    *
-   * @return the trigger
+   * @return a trigger active when only the left bumper is pressed
    */
   public Trigger leftBumperOnly() {
     return leftBumper().and(rightBumper().negate());
   }
 
   /**
-   * Returns a trigger for the right bumper being pressed on its own.
+   * Returns a trigger active only when the right bumper is pressed and the left bumper is released.
+   * Use this instead of {@link #rightBumper()} when {@link #bothBumpers()} is also bound so
+   * single-bumper and two-bumper actions do not conflict.
    *
-   * @return the trigger
+   * @return a trigger active when only the right bumper is pressed
    */
   public Trigger rightBumperOnly() {
     return rightBumper().and(leftBumper().negate());
   }
 
   /**
-   * Returns a trigger for both bumpers being pressed together.
+   * Returns a trigger active when both the left and right bumpers are pressed simultaneously. Use
+   * this for chorded driver actions (such as locking wheels into X mode or resetting a mechanism)
+   * without giving up single-bumper bindings.
    *
-   * @return the trigger
+   * @return a trigger active when both bumpers are pressed together
    */
   public Trigger bothBumpers() {
     return rightBumper().and(leftBumper());
   }
 
   /**
-   * Returns a trigger for the left trigger being pulled on its own.
+   * Returns a trigger active only when the left trigger exceeds {@code triggerDeadzone} and the
+   * right trigger does not. Use this when {@link #bothTriggers()} has its own binding so pulling
+   * both triggers does not also run the left-trigger command.
    *
-   * @return the trigger
+   * @return a trigger active when only the left analog trigger is pulled
    */
   public Trigger leftTriggerOnly() {
     return leftTrigger(triggerDeadzone).and(rightTrigger(triggerDeadzone).negate());
   }
 
   /**
-   * Returns a trigger for the right trigger being pulled on its own.
+   * Returns a trigger active only when the right trigger exceeds {@code triggerDeadzone} and the
+   * left trigger does not. Use this when {@link #bothTriggers()} has its own binding so pulling
+   * both triggers does not also run the right-trigger command.
    *
-   * @return the trigger
+   * @return a trigger active when only the right analog trigger is pulled
    */
   public Trigger rightTriggerOnly() {
     return rightTrigger(triggerDeadzone).and(leftTrigger(triggerDeadzone).negate());
   }
 
   /**
-   * Returns a trigger for both triggers being pulled together.
+   * Returns a trigger active when both analog triggers are pulled past {@code triggerDeadzone}
+   * simultaneously. Use this for a third trigger action (such as ejecting or overriding) alongside
+   * {@link #leftTriggerOnly()} and {@link #rightTriggerOnly()}.
    *
-   * @return the trigger
+   * @return a trigger active when both analog triggers are pulled together
    */
   public Trigger bothTriggers() {
     return leftTrigger(triggerDeadzone).and(rightTrigger(triggerDeadzone));
   }
 
   /**
-   * Returns a command that rumbles the controller.
+   * Sets both left and right rumble motors immediately to the same intensity (clamped to {@code
+   * [0.0, 1.0]}); pass {@code 0.0} to stop. Use this inside commands or callbacks (like dodge
+   * feedback) that dynamically vary rumble strength each loop.
    *
-   * @param intensity the rumble intensity, from 0 to 1
-   * @return the command
+   * @param intensity symmetric rumble strength in {@code [0.0, 1.0]}
    */
-  public Command getRumbleCommand(double intensity) {
-    return Commands.runOnce(() -> setRumble(GenericHID.RumbleType.kBothRumble, intensity));
+  public void setRumble(double intensity) {
+    double clamped = Math.clamp(intensity, 0.0, 1.0);
+    getHID().setRumble(GenericHID.RumbleType.LEFT_RUMBLE, clamped);
+    getHID().setRumble(GenericHID.RumbleType.RIGHT_RUMBLE, clamped);
   }
 
-  /** Publishes the connection state of the controller. */
+  /**
+   * Returns a command that rumbles both motors while scheduled and automatically stops rumbling
+   * when ended or interrupted. Use this with {@code .withTimeout(...)} on a trigger to alert the
+   * driver when a game piece is intaked, a shot is lined up, or endgame begins.
+   *
+   * @param intensity symmetric rumble strength in {@code [0.0, 1.0]}
+   * @return a command that holds the requested rumble until cancelled or ended
+   */
+  public Command getRumbleCommand(double intensity) {
+    // startEnd stops rumble automatically when the button is released or the command is
+    // interrupted.
+    return Commands.startEnd(() -> setRumble(intensity), () -> setRumble(0.0));
+  }
+
+  /**
+   * Returns whether this Xbox controller is currently connected to the Driver Station. Use this if
+   * robot code needs to check controller presence before reading inputs or switching control modes.
+   *
+   * @return {@code true} if the controller is connected
+   */
+  public boolean isConnected() {
+    return getHID().isConnected();
+  }
+
+  /**
+   * Updates the Driver Station disconnection alert and logs the connection state to {@code
+   * /Controllers/XboxController-<port>/IsConnected}. Call this once per robot period in {@code
+   * Robot.robotPeriodic()} so an unplugged gamepad is caught immediately.
+   */
   public void updateTelemetry() {
     isConnectedAlert.set(!isConnected());
 
+    // In 2027 getHID() is the CommandGenericHID, and the raw GenericHID sits one level below it.
     Logging.logBoolean(
-        "/Controllers/XboxController-" + getHID().getPort() + "/IsConnected", isConnected());
+        "/Controllers/XboxController-" + getHID().getHID().getPort() + "/IsConnected",
+        isConnected());
   }
 }

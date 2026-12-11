@@ -4,6 +4,23 @@ OvertureLib builds the drivetrain. It does not choose how the robot follows path
 wired up in the robot project, so a robot can use PathPlanner, BLine, both or neither
 without the library carrying any of them.
 
+## `SwerveChassisConfig.Builder` Options at a Glance
+
+Tell `SwerveChassisConfig.builder()` the physical facts of your robot from CAD (size, motors,
+gear ratios, weight, and CAN IDs). OvertureLib automatically calculates top speed, baseline motor
+feedforward (`kV`), heading control, anti-tip weight transfer, carpet traction limits, and battery
+protection from those numbers:
+
+| Category | Builder Methods | What it means on the robot |
+| -------- | --------------- | -------------------------- |
+| **CAN & Gyro (IMU)** | `canBus(nameOrBus)`, `pigeonId(id)` or `pigeon(OverPigeon)` | Which CAN bus your drivetrain lives on and which Pigeon 2 gyro it reads. |
+| **Size & Motors** | `moduleGeometryMeters(wheelbase, trackwidth)` or `moduleLocations(FL, FR, BL, BR)`, `drivetrain(driveMotor, [turnMotor,] driveRatio, turnRatio, wheelDiamM)`, `couplingGearRatio(ratio)` | Wheel spacing, motor types, gear ratios, and tire size. On *coaxial* modules (like SDS MK4i/MK4n), turning the steering motor slightly rolls the wheel — setting `couplingGearRatio` cancels that extra roll automatically. |
+| **Weight & Anti-Tip** | `massKg(kg)`, `centerOfMass(Translation3d or Supplier<Translation3d>)` | Robot weight and balance point (COM). Pass a live supplier tied to your elevator or arm so the chassis softens stops when tall and avoids tipping. |
+| **Four Corners** | `modules(fl, fr, bl, br)` using `ModuleWiring(name, driveId, turnId, canCoderId, offsetRot [, driveInv, turnInv])` | CAN IDs, zeroing offsets, and motor directions in FL, FR, BL, BR order. |
+| **Battery & Breaker** | `currentLimitsAmps(statorA, supplyA)`, `powerDistribution(pdh)`, `mainBreakerRatingAmps(120.0)`, `batteryVoltageFloorV(9.4)` | Protects motors, prevents brownouts, and connects the drivetrain to `EnergyBudget`. |
+| **Drive Feel & Alerts** | `driveControlMode(DriveControlMode)`, `yawRateDamping(...)` / `disableYawRateDamping()`, `dodgeConfig(...)`, `estimatorConfig(...)`, `motorTempWarnC(80.0)`, `controlLoopHz(100.0)` | Defaults: TorqueCurrentFOC drive, 100 Hz inner loop, straight-line gyro damping on, motor heat warning at 80 C. |
+| **Advanced Escape Hatches** | `customizeDriveMotor(...)`, `customizeTurnMotor(...)`, `customizeCanCoder(...)` | Optional callbacks for tweaking raw Phoenix 6 settings directly if needed. |
+
 ## What a path follower plugs into
 
 Every path follower asks for the same handful of things, and `SwerveChassis` already has
@@ -23,9 +40,36 @@ things. A path follower resetting the pose says "the robot is here now", while
 follower `resetPose`, so that anything that should happen on a placement and not on a
 correction has one place to live.
 
-Speeds sent to `setTargetSpeeds` go through the same path as the driver's: an active
-`SpeedsHelper` still rewrites them, and they are discretized and desaturated before
-reaching the modules.
+Speeds sent to `setTargetSpeeds` go through the exact same physics loop as the driver's:
+active per-loop `SpeedModifier`s (`aimAt`, `scaleSpeed`, `dodge`) layer on top, and
+`DrivetrainDynamics` / `SwerveSetpointGenerator` enforce COM weight transfer, tire traction,
+and live battery budgeting before commanding the modules. Extend `OverRobot` (or call
+`OvertureLoop.run()` once in `Robot.robotPeriodic()`) so tunables, commands, and
+`chassis.flushOutputs()` run in order on the same 20 ms tick.
+
+## How the Pigeon 2 Helps Track Position (`SlipAwarePoseEstimator`)
+
+`SwerveChassis` tracks where the robot is on the field by combining wheel turns, 200 Hz gyro
+heading, and AprilTag cameras inside [`SlipAwarePoseEstimator`](../pose-estimator/README.md).
+The Pigeon 2 also has an *accelerometer* that feels pushes and acceleration. Because accelerometers
+always feel gravity pulling down, `OverPigeon` automatically subtracts gravity and rotates the
+reading into robot coordinates (`+X` forward, `+Y` left) so the estimator knows when wheels slip or
+another robot hits you.
+
+Whenever your Pigeon 2 is not mounted completely flat with `+X` forward and `+Z` up, calibrate its
+**MountPose** in Phoenix Tuner X (or pass it to `OverPigeon`). If you change `MountPose` in code
+after creating `OverPigeon`, call `pigeon.refreshMountPose()`.
+
+### Estimator telemetry
+
+| Path | Destination | Meaning |
+| ---- | ----------- | ------- |
+| `/Swerve/Chassis/PoseEstimator/Slipping` | `BOTH` | `true` when wheels are spinning or the robot was bumped |
+| `/Swerve/Chassis/PoseEstimator/PositionStdDev` | `BOTH` | Estimated X/Y position error bar (1-sigma, in meters) |
+| `/Swerve/Chassis/PoseEstimator/HeadingStdDev` | `BOTH` | Estimated heading error bar (1-sigma, in radians) |
+| `/Swerve/Chassis/PoseEstimator/SlipMagnitude` | `LOG_ONLY` | How much the accelerometer disagrees with the wheels (`m/s^2`) |
+| `/Swerve/Chassis/PoseEstimator/AcceptedVisionFrames` | `LOG_ONLY` | Total camera frames used to update position |
+| `/Swerve/Chassis/PoseEstimator/RejectedVisionFrames` | `LOG_ONLY` | Total bad or outdated camera frames ignored |
 
 ## The examples
 
@@ -38,8 +82,6 @@ reaching the modules.
 The chassis is the same for both followers. Each follower lives in one small class beside
 it, in `frc.robot.Subsystems.Chassis`, and switching is a matter of which one
 `RobotContainer` uses.
-
-They were compiled against PathPlannerLib 2026.1.2 and BLine-Lib v0.9.2.
 
 ## PathPlanner
 
@@ -55,27 +97,32 @@ They were compiled against PathPlannerLib 2026.1.2 and BLine-Lib v0.9.2.
    `RobotConfig.fromGUISettings()` reads. Nothing checks it against the chassis, so the
    numbers have to be kept in step by hand. For Shelby:
 
-    | `settings.json` | Value | Same number in `Chassis.java` |
-    | --------------- | ----- | ----------------------------- |
-    | `robotMass` | 61.235 | None: the chassis does not need the mass. Weigh the robot |
-    | `driveGearing` | 7.03 | `kDriveGearRatio` |
-    | `driveWheelRadius` | 0.0508 | `kWheelRadiusInches` (2 in) |
-    | `maxDriveSpeed` | 4.541 | `getMaxModuleSpeed()` |
-    | `flModuleX`, `flModuleY` | 0.282575, 0.276225 | `kTrackXInches`, `kTrackYInches` (11.125 in, 10.875 in) |
-    | `driveCurrentLimit` | 60.0 | `SupplyCurrentLimit` |
+    | `settings.json` | Value | Matching `SwerveChassisConfig.Builder` call |
+    | --------------- | ----- | ------------------------------------------- |
+    | `robotMass` | `68.04` | `.massKg(68.04)` |
+    | `driveGearing` | `7.03` | `.drivetrain(..., 7.03, ...)` |
+    | `driveWheelRadius` | `0.0508` | `.drivetrain(..., Units.inchesToMeters(4.0))` (diameter = `2 * radius`) |
+    | `maxDriveSpeed` | `4.541` | `chassis.getMaxModuleSpeed()` |
+    | `flModuleX`, `flModuleY` | `0.282575`, `0.276225` | `.moduleGeometryMeters(wheelbase, trackwidth)` (half of each) |
+    | `driveCurrentLimit` | `60.0` | `.currentLimitsAmps(120.0, 60.0)` (supply limit) |
 
-3. Copy [PathPlannerConfig.java](examples/PathPlannerConfig.java) next to the chassis and
-   call it from `RobotContainer`:
+3. Copy [PathPlannerConfig.java](examples/PathPlannerConfig.java) next to the chassis. It
+   provides both **`followPathHighRate(chassis, path, resetPose)`** (runs PathPlanner trajectory
+   sampling, holonomic PID, and per-wheel `ChassisForces` feedforward at **true 100 Hz** inside
+   `chassis.followHighRate(...)`) and **`configure(chassis)`** (wires `AutoBuilder` with per-wheel
+   `ChassisForces` for GUI-composed autos with `NamedCommands`):
 
     ```java
     public final Chassis chassis = new Chassis();
     private final SendableChooser<Command> autoChooser;
 
     public RobotContainer() {
-        // Before the chooser, which builds every auto in deploy/pathplanner/autos as it is
-        // created. NamedCommands.registerCommand(...) goes before it too, for the same reason.
-        PathPlannerConfig.configure(chassis);
+        // Option 1: True 100 Hz PathPlanner path via chassis.followHighRate:
+        PathPlannerPath leg1 = PathPlannerPath.fromPathFile("LeftToScore");
+        Command highRateLeg = PathPlannerConfig.followPathHighRate(chassis, leg1, true);
 
+        // Option 2: AutoBuilder (registers NamedCommands first, passes per-wheel ChassisForces):
+        PathPlannerConfig.configure(chassis);
         autoChooser = AutoBuilder.buildAutoChooser();
         SmartDashboard.putData("Auto Chooser", autoChooser);
     }
@@ -103,8 +150,9 @@ The path following gains are the two `PIDConstants` at the top of `PathPlannerCo
    from `src/main/deploy/autos/paths/<name>.json`, and the default constraints from
    `src/main/deploy/autos/config.json`.
 
-3. Copy [BLinePaths.java](examples/BLinePaths.java) next to the chassis and build the
-   autos from it in `RobotContainer`:
+3. Copy [BLinePaths.java](examples/BLinePaths.java) next to the chassis. Both `resetAndFollow`
+   and `follow` execute BLine's `FollowPathV2` inside `chassis.followHighRate(...)` at **100 Hz**
+   against fresh 250 Hz odometry:
 
     ```java
     public final Chassis chassis = new Chassis();
@@ -114,7 +162,7 @@ The path following gains are the two `PIDConstants` at the top of `PathPlannerCo
     public RobotContainer() {
         autoChooser.setDefaultOption("None", Commands.none());
         autoChooser.addOption(
-                "Left double pass",
+                "Left double pass (100 Hz)",
                 Commands.sequence(
                         paths.resetAndFollow("LeftDoublePass1"),
                         paths.follow("LeftDoublePass2")));
@@ -126,8 +174,12 @@ The path following gains are the two `PIDConstants` at the top of `PathPlannerCo
     }
     ```
 
-Two things about BLine that the example is built around:
+Three things about BLine that the example is built around:
 
+- **100 Hz by default via `followHighRate`.** `follow(...)` and `resetAndFollow(...)` step
+  `FollowPathV2` inside `ChassisControlLoop`'s 100 Hz `Notifier`. If a path contains BLine event
+  triggers that schedule WPILib commands (which must run on the main thread), use
+  `paths.followWithEvents(...)` for that segment instead.
 - **The pose reset belongs to the first path only.** BLine resets the pose every time a
   command built with a reset starts. `resetAndFollow` is for the first path of an auto and
   `follow` for the rest; a reset on a later path throws away what odometry and vision
@@ -136,82 +188,5 @@ Two things about BLine that the example is built around:
   the autos in the `RobotContainer` constructor, as above, makes that a crash at startup
   in the pits instead of at the start of a match.
 
-If a path has event triggers that schedule commands, BLine's README recommends composing
-the auto with its own `BLineCommands.sequence` instead of `Commands.sequence`.
-
 The path following gains are the three `PIDController`s in `BLinePaths`. They are BLine's
 suggested starting values and have not been tuned on a robot.
-
-## Updating a robot from 2026.4.0-beta-3 or earlier
-
-Up to 2026.4.0-beta-3, `SwerveBase.configureSwerveBase()` configured PathPlanner itself. A
-robot written against those versions needs three changes when it updates:
-
-1. **Delete `getTranslationPID()` and `getRotationPID()` from the chassis.** They no longer
-   override anything, so the `@Override` on them stops compiling. The gains move to
-   `PathPlannerConfig`.
-2. **Add `PathPlannerConfig` and call `PathPlannerConfig.configure(chassis)`.** Without it
-   `AutoBuilder` is never configured, and PathPlanner refuses to build autos.
-3. **Stop relying on `/PathPlanner/ResetPose`.** The library no longer publishes that
-   NetworkTables topic. It existed for the old external simulator.
-
-Robots that never ran an auto need only the first.
-
-## Updating a robot from 2026.4.0-beta-4
-
-2026.4.0-beta-4 simulated the drivetrain with maple-sim. That is gone: a simulator that
-drives the devices themselves, such as WPI Emulator, runs the unmodified robot code, and a
-second simulation inside the library fought it over the same motor and gyro states. A
-robot written against beta-4 needs these changes:
-
-1. **Delete `getSimulationConfig()` and `getSimulationPigeon()` from the chassis,** with
-   their `org.ironmaple` imports. They no longer override anything, so the `@Override` on
-   them stops compiling.
-2. **Stop calling `getSimulatedPose()` and `resetSimulatedPose()`.** They are gone with the
-   simulation. `resetPose` stays, and is still the reset to hand a path follower.
-3. **Remove the maple-sim vendordep,** unless the robot uses maple-sim on its own.
-
-Outside a simulator the drivetrain no longer moves in simulation, because nothing feeds
-the motors' simulated sensors.
-
-Nothing else changes for the robot, but the drivetrain reads its sensors differently. The
-chassis refreshes all four modules in one batched call per CAN bus at the start of its
-`periodic()`, and a module owned by a chassis no longer reads its sensors again in its own
-`periodic()`. A module's `getVoltageDrive()` returns the voltage as of that refresh. X mode
-brakes through the drive requests rather than by rewriting the neutral mode config.
-
-Telemetry moved, with no values lost. The per-module `/Swerve/Modules/<name>/State`,
-`/TargetState` and `/Distance` topics are gone; the same values are in the
-`/Swerve/Modules/States`, `/Swerve/Modules/TargetStates` and `/Swerve/Modules/Positions`
-arrays, indexed front left, front right, back left, back right. Point any dashboard or
-AdvantageScope layout that used the old names at the arrays. `RequestedVoltage` and
-`AppliedVoltage` stay per module.
-
-## Updating a robot from 2026.4.0-beta-5
-
-Up to 2026.4.0-beta-5 the module config carried a WPILib `SimpleMotorFeedforward`, in
-volts per meter per second, which the library computed every loop and handed to the Talon
-on top of its velocity request. The gains now live on the Talon itself, in
-`DriveMotorConfig.Slot0`, and the library sends only the speed and its acceleration. A
-robot written against beta-5 needs these changes:
-
-1. **Build the module config with ids only:** `new SwerveModuleConfig(driveId, turnId)`.
-   The feedforward argument is gone, and so is the `FeedForward` field.
-2. **Move the gains into `DriveMotorConfig.Slot0`, in wheel rotations per second.** The
-   Talon's units are the mechanism's, because the drive sensor is scaled by
-   `DriveGearRatio`. Multiply each meters-per-second gain by the wheel circumference,
-   `Math.PI * WheelDiameter`: for a 4 inch wheel that is 0.319, so a kV of 2.0879 V per m/s
-   becomes 0.666 V per rotation per second. Converted like this the robot drives exactly as
-   before.
-3. **Set a kP.** Without one the drive is open loop, as it always was. kP is in volts per
-   rotation per second of error; 0.3 is a sane start, and a log of
-   `/Swerve/Modules/States` against `/Swerve/Modules/TargetStates` tunes it from there.
-
-kA now does something. The library derives the acceleration of the request from one loop
-to the next and sends it with the speed, so the Talon applies kA to it. A request that
-steps shows up as a voltage spike for one loop, so leave kA at zero if the drive command
-does not limit its own acceleration.
-
-The per-module `/Swerve/Modules/<name>/RequestedVoltage` topic is replaced by
-`/FeedForwardVoltage`, the feedforward volts the Talon computed from its gains.
-`AppliedVoltage` stays, and the difference between the two is what kP contributed.

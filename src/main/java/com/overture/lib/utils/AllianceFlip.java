@@ -4,10 +4,10 @@
 
 package com.overture.lib.utils;
 
-import edu.wpi.first.math.geometry.Pose2d;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.geometry.Translation2d;
-import edu.wpi.first.math.kinematics.ChassisSpeeds;
+import org.wpilib.math.geometry.Pose2d;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.geometry.Translation2d;
+import org.wpilib.math.kinematics.ChassisVelocities;
 
 /**
  * Moves field coordinates from one alliance to the other, and from one side of the field to the
@@ -46,14 +46,13 @@ public final class AllianceFlip {
   private static double fieldLength = 16.54;
   private static double fieldWidth = 8.07;
 
+  /** Utility class; not instantiable. */
   private AllianceFlip() {}
 
   /**
-   * Describes a field other than this season's.
-   *
-   * <p>Only needed to run on an older field, at an off season event for example. Call it first
-   * thing in the Robot constructor: anything that has already read the field size, a constant
-   * computed from {@link #getFieldWidth()} say, keeps the number it read.
+   * Configures field symmetry and dimensions for a season other than the built-in default (2026
+   * rotational field, {@code 16.54 m x 8.07 m}). Call this once at the start of the {@code Robot}
+   * constructor when running at an off-season event on an older field layout.
    *
    * @param symmetry how the red half relates to the blue half
    * @param fieldLengthMeters the size of the field along x, from one alliance wall to the other
@@ -67,16 +66,18 @@ public final class AllianceFlip {
   }
 
   /**
-   * Returns how the red half of the field relates to the blue half.
+   * Returns how the red half of the field relates to the blue half. Use this when custom field math
+   * needs to adapt to the configured season symmetry.
    *
-   * @return the field symmetry
+   * @return the configured {@link FieldSymmetry}
    */
   public static FieldSymmetry getSymmetry() {
     return symmetry;
   }
 
   /**
-   * Returns the size of the field along x, from one alliance wall to the other.
+   * Returns the configured field length along X (blue alliance wall to red alliance wall), in
+   * meters. Use this when computing midline checks or bounding coordinates to the field.
    *
    * @return the field length, in meters
    */
@@ -85,7 +86,8 @@ public final class AllianceFlip {
   }
 
   /**
-   * Returns the size of the field along y.
+   * Returns the configured field width along Y (side wall to side wall), in meters. Use this when
+   * computing field-centerlines or lateral field bounds.
    *
    * @return the field width, in meters
    */
@@ -94,128 +96,128 @@ public final class AllianceFlip {
   }
 
   /**
-   * Flips a position to the other alliance.
+   * Unconditionally flips a field position from one alliance's half to the other. Use this when
+   * precomputing red-side landmarks from blue constants; for runtime code that should follow the
+   * current Driver Station alliance, prefer {@link #flipIfRed(Translation2d)}.
    *
-   * @param position the position, in blue alliance coordinates
-   * @return the matching position on the other alliance's side
+   * @param position the position, in blue alliance coordinates (meters)
+   * @return the matching position on the opposite alliance's side (meters)
    */
   public static Translation2d flip(Translation2d position) {
     return switch (symmetry) {
-      case ROTATIONAL -> new Translation2d(
-          fieldLength - position.getX(), fieldWidth - position.getY());
+      case ROTATIONAL ->
+          new Translation2d(fieldLength - position.getX(), fieldWidth - position.getY());
       case MIRRORED -> new Translation2d(fieldLength - position.getX(), position.getY());
     };
   }
 
   /**
-   * Flips a heading to the other alliance.
+   * Unconditionally flips a field heading to the opposite alliance. Use this when deriving red
+   * headings directly; for runtime commands that should adapt automatically, prefer {@link
+   * #flipIfRed(Rotation2d)}.
    *
    * @param rotation the heading, in blue alliance coordinates
-   * @return the matching heading for the other alliance
+   * @return the matching heading for the opposite alliance
    */
   public static Rotation2d flip(Rotation2d rotation) {
     return switch (symmetry) {
-      case ROTATIONAL -> rotation.minus(Rotation2d.kPi);
-      case MIRRORED -> Rotation2d.kPi.minus(rotation);
+      case ROTATIONAL -> rotation.minus(Rotation2d.PI);
+      case MIRRORED -> Rotation2d.PI.minus(rotation);
     };
   }
 
   /**
-   * Flips a pose to the other alliance.
+   * Unconditionally flips a field pose (both position and heading) to the opposite alliance. Use
+   * this when building red-side reference poses; prefer {@link #flipIfRed(Pose2d)} in commands that
+   * run for whichever alliance the robot is assigned.
    *
    * @param pose the pose, in blue alliance coordinates
-   * @return the matching pose on the other alliance's side
+   * @return the matching pose on the opposite alliance's side
    */
   public static Pose2d flip(Pose2d pose) {
     return new Pose2d(flip(pose.getTranslation()), flip(pose.getRotation()));
   }
 
   /**
-   * Flips field relative speeds to the other alliance.
+   * Unconditionally flips field-relative chassis velocities to the opposite alliance. Field
+   * relative only (robot-relative speeds mean the same thing on both alliances and must not be
+   * flipped). Use this when converting blue-authored field velocity vectors for red.
    *
-   * <p>Field relative only. Robot relative speeds mean the same thing on both alliances and must
-   * not be flipped.
-   *
-   * @param fieldSpeeds the field relative speeds, in blue alliance coordinates
-   * @return the matching speeds for the other alliance
+   * @param fieldSpeeds the field-relative speeds, in blue alliance coordinates
+   * @return the matching field-relative speeds for the opposite alliance
    */
-  public static ChassisSpeeds flip(ChassisSpeeds fieldSpeeds) {
+  public static ChassisVelocities flip(ChassisVelocities fieldSpeeds) {
     return switch (symmetry) {
-      case ROTATIONAL -> new ChassisSpeeds(
-          -fieldSpeeds.vxMetersPerSecond,
-          -fieldSpeeds.vyMetersPerSecond,
-          fieldSpeeds.omegaRadiansPerSecond);
-      case MIRRORED -> new ChassisSpeeds(
-          -fieldSpeeds.vxMetersPerSecond,
-          fieldSpeeds.vyMetersPerSecond,
-          -fieldSpeeds.omegaRadiansPerSecond);
+      case ROTATIONAL -> new ChassisVelocities(-fieldSpeeds.vx, -fieldSpeeds.vy, fieldSpeeds.omega);
+      case MIRRORED -> new ChassisVelocities(-fieldSpeeds.vx, fieldSpeeds.vy, -fieldSpeeds.omega);
     };
   }
 
   /**
-   * Returns a blue alliance position as the alliance we are on needs it: flipped if we are red,
-   * untouched if we are blue.
+   * Returns a blue-alliance position flipped for Red when on the Red alliance, or unchanged when on
+   * Blue. Call this at runtime (inside commands or suppliers, not in static constants) whenever
+   * aiming at a scoring target or passing spot defined in blue coordinates.
    *
-   * <p>Call this where the value is used, not once while the robot is starting. The alliance is not
-   * known until the driver station connects, and until then this answers for blue.
-   *
-   * @param bluePosition the position, in blue alliance coordinates
-   * @return the position for our alliance
+   * @param bluePosition the position, in blue alliance coordinates (meters)
+   * @return the position for the current alliance (meters)
    */
   public static Translation2d flipIfRed(Translation2d bluePosition) {
     return UtilityFunctions.isRedAlliance() ? flip(bluePosition) : bluePosition;
   }
 
   /**
-   * Returns a blue alliance heading as the alliance we are on needs it. See {@link
-   * #flipIfRed(Translation2d)} for when to call it.
+   * Returns a blue-alliance heading flipped for Red when on the Red alliance, or unchanged when on
+   * Blue. Call this at runtime when snapping the chassis to a field angle (such as facing a scoring
+   * wall or feeder station) using {@code SwerveChassis.aimAt(...)}.
    *
    * @param blueRotation the heading, in blue alliance coordinates
-   * @return the heading for our alliance
+   * @return the heading for the current alliance
    */
   public static Rotation2d flipIfRed(Rotation2d blueRotation) {
     return UtilityFunctions.isRedAlliance() ? flip(blueRotation) : blueRotation;
   }
 
   /**
-   * Returns a blue alliance pose as the alliance we are on needs it. See {@link
-   * #flipIfRed(Translation2d)} for when to call it.
+   * Returns a blue-alliance pose flipped for Red when on the Red alliance, or unchanged when on
+   * Blue. Call this at runtime for auto-alignment targets, starting poses, or scoring waypoints
+   * defined once in blue coordinates.
    *
    * @param bluePose the pose, in blue alliance coordinates
-   * @return the pose for our alliance
+   * @return the pose for the current alliance
    */
   public static Pose2d flipIfRed(Pose2d bluePose) {
     return UtilityFunctions.isRedAlliance() ? flip(bluePose) : bluePose;
   }
 
   /**
-   * Returns blue alliance field relative speeds as the alliance we are on needs them. See {@link
-   * #flipIfRed(Translation2d)} for when to call it.
+   * Returns blue-alliance field-relative speeds flipped for Red when on the Red alliance, or
+   * unchanged when on Blue. Call this at runtime when commanding fixed field-relative motion in
+   * autonomous or assisted maneuvers.
    *
-   * @param blueFieldSpeeds the field relative speeds, in blue alliance coordinates
-   * @return the speeds for our alliance
+   * @param blueFieldSpeeds the field-relative speeds, in blue alliance coordinates
+   * @return the field-relative speeds for the current alliance
    */
-  public static ChassisSpeeds flipIfRed(ChassisSpeeds blueFieldSpeeds) {
+  public static ChassisVelocities flipIfRed(ChassisVelocities blueFieldSpeeds) {
     return UtilityFunctions.isRedAlliance() ? flip(blueFieldSpeeds) : blueFieldSpeeds;
   }
 
   /**
-   * Moves a position to the other side of the field, left to right, staying on the same alliance.
+   * Mirrors a position across the left-right centerline while staying on the same alliance half.
+   * Use this to derive a right-side scoring or passing point from a left-side point before calling
+   * {@link #flipIfRed(Translation2d)}.
    *
-   * <p>Not an alliance flip, and not related to {@link FieldSymmetry#MIRRORED}. It is for writing
-   * one of two matching things, a left and a right pass target say, in terms of the other.
-   *
-   * @param position the position
-   * @return the position the same distance from the opposite side wall
+   * @param position the position on one side of the field (meters)
+   * @return the mirrored position on the opposite side wall of the same alliance half (meters)
    */
   public static Translation2d mirrorLeftRight(Translation2d position) {
     return new Translation2d(position.getX(), fieldWidth - position.getY());
   }
 
   /**
-   * Turns a heading into the one that matches it on the other side of the field, left to right.
+   * Mirrors a heading across the left-right centerline while staying on the same alliance half. Use
+   * this when deriving symmetric left/right intake or scoring headings on the same alliance.
    *
-   * @param rotation the heading
+   * @param rotation the heading on one side of the field
    * @return the mirrored heading
    */
   public static Rotation2d mirrorLeftRight(Rotation2d rotation) {
@@ -223,10 +225,11 @@ public final class AllianceFlip {
   }
 
   /**
-   * Moves a pose to the other side of the field, left to right, staying on the same alliance.
+   * Mirrors a pose across the left-right centerline while staying on the same alliance half. Use
+   * this to create a symmetric right-side waypoint or auto-align pose from a left-side definition.
    *
-   * @param pose the pose
-   * @return the mirrored pose
+   * @param pose the pose on one side of the field
+   * @return the mirrored pose on the same alliance half
    */
   public static Pose2d mirrorLeftRight(Pose2d pose) {
     return new Pose2d(mirrorLeftRight(pose.getTranslation()), mirrorLeftRight(pose.getRotation()));

@@ -4,345 +4,363 @@
 
 package com.overture.lib.subsystems.swerve;
 
-import com.ctre.phoenix6.BaseStatusSignal;
-import com.ctre.phoenix6.CANBus;
-import com.ctre.phoenix6.StatusSignal;
-import com.ctre.phoenix6.controls.PositionVoltage;
-import com.ctre.phoenix6.controls.VelocityVoltage;
-import com.ctre.phoenix6.controls.VoltageOut;
-import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
-import com.ctre.phoenix6.signals.NeutralModeValue;
-import com.overture.lib.motorcontrollers.OverTalonFX;
-import com.overture.lib.sensors.OverCANCoder;
-import com.overture.lib.utils.Logging;
-import edu.wpi.first.math.geometry.Rotation2d;
-import edu.wpi.first.math.kinematics.SwerveModulePosition;
-import edu.wpi.first.math.kinematics.SwerveModuleState;
-import edu.wpi.first.units.measure.Angle;
-import edu.wpi.first.units.measure.AngularVelocity;
-import edu.wpi.first.units.measure.Voltage;
-import edu.wpi.first.wpilibj.Timer;
-import edu.wpi.first.wpilibj2.command.SubsystemBase;
+import com.overture.lib.subsystems.swerve.DrivetrainCommand.WheelTarget;
+import com.overture.lib.subsystems.swerve.SwerveChassisConfig.ResolvedModuleConfig;
+import com.overture.lib.subsystems.swerve.SwerveModuleIO.DriveCommand;
+import com.overture.lib.subsystems.swerve.SwerveModuleIO.ModuleActuatorCommand;
+import com.overture.lib.subsystems.swerve.SwerveModuleIO.TurnCommand;
+import java.util.Objects;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.SwerveModulePosition;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
 
-/** A single swerve module: one drive motor, one turn motor and one absolute encoder. */
-public class SwerveModule extends SubsystemBase {
-  private final SwerveModuleConfig config;
+/**
+ * A single swerve module translating between physical robot/wheel units and {@link SwerveModuleIO},
+ * applying azimuth optimization, cubic cosine scaling, turn deadband, standstill 0 V brake, and
+ * FOC/voltage mode selection.
+ *
+ * <p>Owned by {@link PhoenixDrivetrainIO} behind the {@link DrivetrainIO} seam. All device configs
+ * are resolved once in {@link SwerveChassisConfig} and hardware calls go through {@link
+ * SwerveModuleIO}.
+ */
+final class SwerveModule {
+  private static final double kIdleDriveSpeedMps = 0.03;
+  private static final double kAntiCommutatorVelocityRps = 2.0;
+  private static final double kAntiCommutatorMinErrorRad = Math.toRadians(60.0);
+  private static final TurnCommand kTurnZeroVolts = new TurnCommand.ZeroVolts();
+  private static final DriveCommand kDriveIdleBrake = new DriveCommand.IdleBrake();
 
-  // Declaration of motor controllers
-  private final OverTalonFX driveMotor;
-  private final OverTalonFX turnMotor;
+  /** Pure-Java conditioned actuator outputs testable without Phoenix hardware natives. */
+  record ConditionedCommand(
+      SwerveModuleVelocity targetState,
+      double azimuthVelocityRps,
+      boolean holdTurnZeroVolts,
+      boolean idleDriveAtRest,
+      double signedScale,
+      double effectiveFeedforwardAmps,
+      double effectiveFeedforwardVolts,
+      double effectiveFeedforwardAccelMps2) {}
 
-  // Declaration of sensors
-  private final OverCANCoder canCoder;
+  private final ResolvedModuleConfig config;
+  private final SwerveModuleIO io;
+  private final SwerveModuleIO.Inputs inputs = new SwerveModuleIO.Inputs();
+  private final double wheelCircumferenceMeters;
+  private final boolean useTorqueCurrentControl;
+  private final boolean hasDriveSlot0KA;
 
-  // Sensor signals, looked up once. A device getter such as getPosition() looks its signal up again
-  // and refreshes it with a native call every time it is called; these are refreshed in one batch
-  // instead, by the chassis or by updateInputs().
-  private final StatusSignal<Angle> drivePositionSignal;
-  private final StatusSignal<AngularVelocity> driveVelocitySignal;
-  private final StatusSignal<Voltage> driveVoltageSignal;
-  private final StatusSignal<Double> driveFeedForwardSignal;
-  private final StatusSignal<Angle> turnAngleSignal;
-
-  // The five above, for BaseStatusSignal.refreshAll. All on config.CanBus, as refreshAll requires.
-  private final BaseStatusSignal[] inputSignals;
-
-  // Set once a chassis has taken over refreshing this module's sensors.
-  private boolean updatedByChassis = false;
-
-  // State
-  private SwerveModuleState targetState = new SwerveModuleState();
-
-  private final SwerveModuleState latestState = new SwerveModuleState();
+  private final SwerveModuleVelocity latestState = new SwerveModuleVelocity();
   private final SwerveModulePosition latestPosition = new SwerveModulePosition();
+  private volatile SwerveModuleVelocity latestStateSnapshot = new SwerveModuleVelocity();
+  private volatile double latestTurnVelocityRps;
 
-  private final PositionVoltage turnVoltage = new PositionVoltage(0);
-  private final VelocityVoltage driveVelocity = new VelocityVoltage(0);
+  /** Constructs a swerve module backed by an injected {@link SwerveModuleIO} seam. */
+  SwerveModule(ResolvedModuleConfig config, SwerveModuleIO io) {
+    this.config = Objects.requireNonNull(config, "config");
+    this.io = Objects.requireNonNull(io, "io");
+    this.wheelCircumferenceMeters = Math.PI * config.wheelDiameterMeters();
+    this.useTorqueCurrentControl = config.useTorqueCurrentControl();
+    this.hasDriveSlot0KA = config.driveSlot0KA() > 0.0;
 
-  // Both still used: driveVoltage by setVoltageDrive, which SysId drives directly, and
-  // turnVoltageOut to park the azimuth inside the deadband.
-  private final VoltageOut driveVoltage = new VoltageOut(0);
-  private final VoltageOut turnVoltageOut = new VoltageOut(0);
-
-  // Static-brakes the drive motor while its output is neutral, whatever its neutral mode config.
-  private boolean driveBrakeOverride = false;
-
-  // The wheel speed of the last setState and when it was asked for, so the next one can derive the
-  // acceleration the Talon's kA acts on.
-  private double lastWheelRotationsPerSecond = 0.0;
-  private double lastSetStateTimestamp = 0.0;
-
-  // Telemetry paths, built once instead of concatenated every loop.
-  private final String feedForwardVoltagePath;
-  private final String appliedVoltagePath;
-
-  /**
-   * Constructs a SwerveModule.
-   *
-   * @param config the configuration of the module
-   */
-  public SwerveModule(SwerveModuleConfig config) {
-
-    this.config = new SwerveModuleConfig(config);
-
-    this.config.TurnMotorConfig.ClosedLoopGeneral.withContinuousWrap(true);
-    this.config.TurnMotorConfig.Feedback.withFeedbackRemoteSensorID(
-            this.config.EncoderConfig.CanCoderId)
-        .withFeedbackSensorSource(FeedbackSensorSourceValue.FusedCANcoder)
-        .withRotorToSensorRatio(this.config.TurnGearRatio);
-    this.config.DriveMotorConfig.Feedback.withSensorToMechanismRatio(this.config.DriveGearRatio);
-
-    this.driveMotor =
-        new OverTalonFX(this.config.DriveMotorConfig, this.config.driveMotorId, this.config.CanBus);
-    this.turnMotor =
-        new OverTalonFX(this.config.TurnMotorConfig, this.config.turnMotorId, this.config.CanBus);
-    this.canCoder = new OverCANCoder(this.config.EncoderConfig, this.config.CanBus);
-
-    turnMotor.setControl(turnVoltage.withPosition(0).withEnableFOC(this.config.useFOCTurn));
-
-    driveMotor.setPosition(0);
-
-    turnMotor.setPositionUpdateFrequency(200);
-    canCoder.getPosition().setUpdateFrequency(200);
-    driveMotor.setVelocityUpdateFrequency(200);
-
-    drivePositionSignal = driveMotor.getPosition(false);
-    driveVelocitySignal = driveMotor.getVelocity(false);
-    driveVoltageSignal = driveMotor.getMotorVoltage(false);
-    driveFeedForwardSignal = driveMotor.getClosedLoopFeedForward(false);
-    turnAngleSignal = canCoder.getAbsolutePosition(false);
-    inputSignals =
-        new BaseStatusSignal[] {
-          drivePositionSignal,
-          driveVelocitySignal,
-          driveVoltageSignal,
-          driveFeedForwardSignal,
-          turnAngleSignal
-        };
-
-    // Only logged, so the loop rate is plenty; the closed loop frames default to much slower.
-    driveFeedForwardSignal.setUpdateFrequency(50);
-
-    String base = "/Swerve/Modules/" + this.config.ModuleName;
-    feedForwardVoltagePath = base + "/FeedForwardVoltage";
-    appliedVoltagePath = base + "/AppliedVoltage";
-  }
-
-  /**
-   * Gets the state of the module.
-   *
-   * @return the state of the module
-   */
-  public SwerveModuleState getState() {
-    return latestState;
-  }
-
-  /**
-   * Sets the state of the module.
-   *
-   * <p>The drive motor runs the Talon's own velocity loop: kS, kV and kA feed forward and kP
-   * corrects the error, all from {@code DriveMotorConfig.Slot0} and all in wheel rotations per
-   * second. Open loop meant carpet, a sagging battery and the robot's own weight all came out as
-   * speed error that nothing corrected, and the four modules erred by different amounts, so the
-   * chassis translated slower than asked and pulled off heading. A kP of zero is that behaviour
-   * again.
-   *
-   * <p>The acceleration kA acts on is the change in the requested wheel speed since the last call,
-   * so a request that steps shows up as a voltage spike for one loop; a drive command that limits
-   * its own acceleration keeps it honest. It is skipped on the loop the request changes sign, where
-   * {@code optimize} may have flipped the wheel rather than the robot.
-   *
-   * @param state the desired state of the module
-   */
-  public void setState(SwerveModuleState state) {
-    state.optimize(latestState.angle);
-    state.cosineScale(latestState.angle);
-
-    targetState = state;
-
-    // Close enough is left alone. Holding a position loop against the last fraction of a degree
-    // only feeds encoder noise back into the azimuth, which is what is heard as the modules
-    // buzzing while the robot stands still.
-    double azimuthErrorDegrees = Math.abs(targetState.angle.minus(latestState.angle).getDegrees());
-
-    if (azimuthErrorDegrees <= config.TurnDeadbandDegrees) {
-      turnMotor.setControl(turnVoltageOut.withOutput(0.0));
-    } else {
-      turnMotor.setControl(
-          turnVoltage
-              .withPosition(targetState.angle.getRotations())
-              .withEnableFOC(config.useFOCTurn)
-              .withSlot(0));
-    }
-
-    // The drive motor's sensor is scaled to the mechanism, so its velocity is wheel rotations per
-    // second, not rotor.
-    double wheelRotationsPerSecond =
-        targetState.speedMetersPerSecond / (Math.PI * config.WheelDiameter);
-
-    double now = Timer.getFPGATimestamp();
-    double dt = now - lastSetStateTimestamp;
-    double wheelAcceleration = 0.0;
-    if (dt > 0.0 && dt < 0.5 && wheelRotationsPerSecond * lastWheelRotationsPerSecond >= 0.0) {
-      wheelAcceleration = (wheelRotationsPerSecond - lastWheelRotationsPerSecond) / dt;
-    }
-    lastSetStateTimestamp = now;
-    lastWheelRotationsPerSecond = wheelRotationsPerSecond;
-
-    driveMotor.setControl(
-        driveVelocity
-            .withVelocity(wheelRotationsPerSecond)
-            .withAcceleration(wheelAcceleration)
-            .withEnableFOC(config.useFOCDrive)
-            .withOverrideBrakeDurNeutral(driveBrakeOverride)
-            .withSlot(0));
-  }
-
-  /**
-   * Gets the module position.
-   *
-   * @return the module position
-   */
-  public SwerveModulePosition getPosition() {
-    return latestPosition;
-  }
-
-  /**
-   * Sets the raw drive voltage.
-   *
-   * @param volts the voltage to apply
-   */
-  public void setVoltageDrive(double volts) {
-    driveMotor.setControl(driveVoltage.withOutput(volts).withEnableFOC(config.useFOCDrive));
-  }
-
-  /**
-   * Returns the voltage applied to the drive motor as of the last sensor refresh, which a chassis
-   * does at the start of every loop.
-   *
-   * @return the drive voltage, in volts
-   */
-  public double getVoltageDrive() {
-    return driveVoltageSignal.getValueAsDouble();
-  }
-
-  /**
-   * Sets the neutral mode of the drive motor.
-   *
-   * <p>This writes the motor's configuration, which blocks until the motor acknowledges it. Keep it
-   * out of anything that runs every loop.
-   *
-   * @param mode the neutral mode to apply
-   */
-  public void setDriveNeutralMode(NeutralModeValue mode) {
-    driveMotor.configureNeutralMode(mode);
-  }
-
-  /**
-   * Restores the drive motor to the neutral mode it was configured with. Blocks like {@link
-   * #setDriveNeutralMode(NeutralModeValue)}.
-   */
-  public void restoreDriveNeutralMode() {
-    driveMotor.configureNeutralMode(config.DriveMotorConfig.MotorOutput.NeutralMode);
-  }
-
-  /**
-   * Static-brakes the drive motor whenever its output is neutral, whatever its neutral mode is
-   * configured to.
-   *
-   * <p>This is how X mode holds the robot. It used to switch the neutral mode config on all four
-   * drive motors, and a config write blocks the loop until the motor acknowledges it, so every
-   * toggle cost four of those. This rides on the drive request instead and takes effect with the
-   * next {@link #setState(SwerveModuleState)}.
-   *
-   * @param brake whether to brake while the output is neutral
-   */
-  void setDriveBrakeOverride(boolean brake) {
-    driveBrakeOverride = brake;
-  }
-
-  /**
-   * Returns the state the module was last asked for, after optimizing and cosine scaling.
-   *
-   * @return the target state
-   */
-  public SwerveModuleState getTargetState() {
-    return targetState;
-  }
-
-  /**
-   * Publishes what only this module knows: the feedforward volts the Talon computed from its gains
-   * and the voltage it applied. The difference between the two is what kP contributed.
-   *
-   * <p>Its measured and target states and its distance are logged by the chassis, as the
-   * /Swerve/Modules/States, TargetStates and Positions arrays (front left, front right, back left,
-   * back right). Logging them here as well wrote every value twice.
-   */
-  public void shuffleboardPeriodic() {
-    Logging.logDouble(
-        feedForwardVoltagePath,
-        driveFeedForwardSignal.getValueAsDouble(),
-        "V",
-        Logging.Destination.LOG_ONLY);
-    Logging.logDouble(appliedVoltagePath, getVoltageDrive(), "V", Logging.Destination.LOG_ONLY);
-  }
-
-  /**
-   * Refreshes this module's sensors and reads them into the cached state that {@link #getState()}
-   * and {@link #getPosition()} serve.
-   *
-   * <p>A chassis does not call this. It refreshes all four modules in one batch and then reads each
-   * one, which is the same work in one native call instead of one per signal.
-   */
-  public void updateInputs() {
-    BaseStatusSignal.refreshAll(inputSignals);
     readInputs();
   }
 
   /**
-   * Hands this module's sensors to a chassis, which refreshes them along with every other module's
-   * and then calls {@link #readInputs()}. From then on {@link #periodic()} leaves them alone.
-   *
-   * @return the signals to refresh, all on {@link #getCanBus()}
+   * Optimizes azimuth angle, applies cubic cosine velocity scaling, detects idle turn deadband and
+   * standstill 0 V drive brake, and scales feedforward signs when azimuth flips by 180 degrees.
    */
-  BaseStatusSignal[] handInputsToChassis() {
-    updatedByChassis = true;
-    return inputSignals;
+  static ConditionedCommand conditionCommand(
+      WheelTarget command,
+      SwerveModuleVelocity measuredState,
+      double turnDeadbandDegrees,
+      boolean forceAngle) {
+    return conditionCommand(command, measuredState, 0.0, turnDeadbandDegrees, forceAngle);
   }
 
   /**
-   * Returns the CAN bus all of this module's devices are on.
-   *
-   * @return the module's CAN bus
+   * Optimizes azimuth angle with spin-opposing anti-commutator lead (preventing high-speed steer
+   * overshoot past +/-90 deg from latching into a runaway 180-deg flip cycle), applies cubic cosine
+   * velocity scaling against true wheel alignment, and resolves idle deadband and feedforward sign.
    */
-  CANBus getCanBus() {
-    return config.CanBus;
+  static ConditionedCommand conditionCommand(
+      WheelTarget command,
+      SwerveModuleVelocity measuredState,
+      double measuredTurnVelocityRps,
+      double turnDeadbandDegrees,
+      boolean forceAngle) {
+    SwerveModuleVelocity cmd =
+        new SwerveModuleVelocity(command.targetState().velocity, command.targetState().angle);
+    cmd = cmd.optimize(measuredState.angle);
+    cmd = guardAgainstCommutatorSpin(cmd, measuredState.angle, measuredTurnVelocityRps);
+    double cosErr = Math.max(0.0, cmd.angle.minus(measuredState.angle).getCos());
+    double cosScale = cosErr * cosErr * cosErr;
+    cmd.velocity *= cosScale;
+
+    boolean flipped = wasAngleFlipped(command.targetState().angle, cmd.angle);
+    double signedScale = (flipped ? -1.0 : 1.0) * cosScale;
+
+    double azimuthVelRps = command.azimuthVelocityRadPerSec() / (2.0 * Math.PI);
+    double azimuthErrorDeg = Math.abs(cmd.angle.minus(measuredState.angle).getDegrees());
+    boolean holdTurnZeroVolts =
+        !forceAngle
+            && azimuthErrorDeg <= turnDeadbandDegrees
+            && Math.abs(cmd.velocity) < 0.05
+            && Math.abs(azimuthVelRps) < 0.02;
+
+    double effFfAmps = signedScale * command.feedforwardStatorAmps();
+    boolean idleDriveAtRest =
+        Math.abs(cmd.velocity) < kIdleDriveSpeedMps
+            && Math.abs(measuredState.velocity) < 0.06
+            && Math.abs(effFfAmps) < 2.0;
+
+    return new ConditionedCommand(
+        cmd,
+        azimuthVelRps,
+        holdTurnZeroVolts,
+        idleDriveAtRest,
+        signedScale,
+        effFfAmps,
+        signedScale * command.feedforwardVolts(),
+        signedScale * command.wheelAccelMps2());
   }
 
   /**
-   * Reads the already refreshed sensors into the cached state and position. No native calls: a
-   * signal's value is a plain field once it has been refreshed.
+   * Prevents a rapidly spinning wheel that overshoots +/-90 deg from flipping into the pole ahead
+   * in its spin direction (which would commutate the steer motor into a sustained runaway spin).
+   */
+  private static SwerveModuleVelocity guardAgainstCommutatorSpin(
+      SwerveModuleVelocity optimized, Rotation2d measuredAngle, double measuredTurnVelocityRps) {
+    if (!Double.isFinite(measuredTurnVelocityRps)
+        || Math.abs(measuredTurnVelocityRps) < kAntiCommutatorVelocityRps) {
+      return optimized;
+    }
+    double errRad = optimized.angle.minus(measuredAngle).getRadians();
+    if (Math.abs(errRad) > kAntiCommutatorMinErrorRad && errRad * measuredTurnVelocityRps > 0.0) {
+      return new SwerveModuleVelocity(
+          -optimized.velocity, optimized.angle.rotateBy(Rotation2d.k180deg));
+    }
+    return optimized;
+  }
+
+  /** Returns whether azimuth optimization reversed the wheel direction by more than 90 degrees. */
+  static boolean wasAngleFlipped(Rotation2d originalAngle, Rotation2d optimizedAngle) {
+    return Math.abs(optimizedAngle.minus(originalAngle).getRadians()) > Math.PI / 2.0;
+  }
+
+  /**
+   * Conditions and dispatches one closed-loop {@link WheelTarget} across {@link SwerveModuleIO}.
+   */
+  void setCommand(WheelTarget command, boolean forceAngleAndBrake) {
+    ConditionedCommand cond =
+        conditionCommand(
+            command,
+            latestStateSnapshot,
+            latestTurnVelocityRps,
+            config.turnDeadbandDegrees(),
+            forceAngleAndBrake);
+    TurnCommand turn =
+        cond.holdTurnZeroVolts()
+            ? kTurnZeroVolts
+            : new TurnCommand.Position(
+                cond.targetState().angle.getRotations(),
+                cond.azimuthVelocityRps(),
+                config.useFOCTurn());
+    DriveCommand drive = resolveDriveCommand(cond, forceAngleAndBrake);
+    io.applyCommand(new ModuleActuatorCommand(turn, drive));
+  }
+
+  /** Selects standstill brake, TorqueCurrentFOC, or VoltageVelocity drive actuator command. */
+  private DriveCommand resolveDriveCommand(ConditionedCommand cond, boolean forceAngleAndBrake) {
+    double targetWheelRps = cond.targetState().velocity / wheelCircumferenceMeters;
+    double coupledWheelRps =
+        DriveSteerCouplingMath.coupledWheelRps(
+            targetWheelRps,
+            latestTurnVelocityRps,
+            config.couplingGearRatio(),
+            config.driveGearRatio());
+    if (cond.idleDriveAtRest()
+        && Math.abs(coupledWheelRps * wheelCircumferenceMeters) < kIdleDriveSpeedMps) {
+      return kDriveIdleBrake;
+    }
+    if (useTorqueCurrentControl) {
+      return new DriveCommand.VelocityTorqueCurrent(
+          coupledWheelRps, cond.effectiveFeedforwardAmps());
+    }
+    double wheelAccelRps2 =
+        hasDriveSlot0KA ? cond.effectiveFeedforwardAccelMps2() / wheelCircumferenceMeters : 0.0;
+    return new DriveCommand.VelocityVoltage(
+        coupledWheelRps,
+        wheelAccelRps2,
+        cond.effectiveFeedforwardVolts(),
+        config.useFOCDrive(),
+        forceAngleAndBrake);
+  }
+
+  /** Locks this module straight forward (0 deg) and commands open-loop drive {@code volts}. */
+  void setVoltageDriveStraight(double volts) {
+    io.applyCommand(
+        new ModuleActuatorCommand(
+            new TurnCommand.Position(0.0, 0.0, config.useFOCTurn()),
+            new DriveCommand.OpenLoopVoltage(volts, config.useFOCDrive())));
+  }
+
+  /** Commands open-loop steer {@code volts} with the drive motor held at zero volts. */
+  void setVoltageTurn(double volts) {
+    io.applyCommand(
+        new ModuleActuatorCommand(
+            new TurnCommand.OpenLoopVoltage(volts, config.useFOCTurn()),
+            new DriveCommand.OpenLoopVoltage(0.0, false)));
+  }
+
+  /**
+   * Builds a fresh coupling-compensated {@link SwerveModulePosition} from raw encoder rotations
+   * already populated into {@code scratch}.
+   *
+   * @param scratch buffer containing {@code [driveRotations, turnRotations, ...]}
+   * @return freshly allocated wheel position (meters, radians)
+   */
+  SwerveModulePosition uncoupledPositionFromRaw(double[] scratch) {
+    double wheelRot =
+        DriveSteerCouplingMath.uncoupledWheelRotations(
+            scratch[0], scratch[1], config.couplingGearRatio(), config.driveGearRatio());
+    return new SwerveModulePosition(
+        wheelRot * wheelCircumferenceMeters, Rotation2d.fromRotations(scratch[1]));
+  }
+
+  /**
+   * Builds a fresh coupling-compensated {@link SwerveModuleVelocity} from raw encoder velocities
+   * already populated into {@code scratch}.
+   *
+   * @param scratch 4-element buffer containing {@code [driveRot, turnRot, driveRps, turnRps]}
+   * @return freshly allocated wheel velocity (m/s, radians)
+   */
+  SwerveModuleVelocity uncoupledStateFromRaw(double[] scratch) {
+    double wheelRps =
+        DriveSteerCouplingMath.uncoupledWheelRps(
+            scratch[2], scratch[3], config.couplingGearRatio(), config.driveGearRatio());
+    return new SwerveModuleVelocity(
+        wheelRps * wheelCircumferenceMeters, Rotation2d.fromRotations(scratch[1]));
+  }
+
+  /** Returns the human-readable corner display name. */
+  String getName() {
+    return config.moduleName();
+  }
+
+  /** Returns {@code true} when closed-loop drive control uses 1 kHz TorqueCurrentFOC. */
+  boolean usesTorqueCurrentControl() {
+    return useTorqueCurrentControl;
+  }
+
+  /**
+   * Updates the cached measured module velocity, azimuth angle, and steer angular velocity from the
+   * high-rate odometry thread so 100 Hz mid-tick drive and azimuth commands always optimize against
+   * fresh 250 Hz measurements even if the 50 Hz main loop stalls.
+   *
+   * @param measuredState fresh uncoupled module velocity and steer angle
+   * @param turnVelocityRps measured steer azimuth angular velocity, in rotations per second
+   */
+  void updateMeasuredState(SwerveModuleVelocity measuredState, double turnVelocityRps) {
+    if (measuredState != null && measuredState.angle != null) {
+      latestStateSnapshot = measuredState;
+    }
+    if (Double.isFinite(turnVelocityRps)) {
+      latestTurnVelocityRps = turnVelocityRps;
+    }
+  }
+
+  /**
+   * Reads raw motor/encoder rotations from {@link SwerveModuleIO} and converts to meters and m/s.
    */
   void readInputs() {
-    Rotation2d angle = Rotation2d.fromRotations(turnAngleSignal.getValueAsDouble());
-
-    latestState.speedMetersPerSecond =
-        driveVelocitySignal.getValueAsDouble() * config.WheelDiameter * Math.PI;
+    io.readInputs(inputs);
+    if (Double.isFinite(inputs.turnVelocityRps)) {
+      latestTurnVelocityRps = inputs.turnVelocityRps;
+    }
+    Rotation2d angle = Rotation2d.fromRotations(inputs.turnAngleRotations);
+    double wheelPosRot =
+        DriveSteerCouplingMath.uncoupledWheelRotations(
+            inputs.drivePositionRotations,
+            inputs.turnAngleRotations,
+            config.couplingGearRatio(),
+            config.driveGearRatio());
+    double wheelVelRps =
+        DriveSteerCouplingMath.uncoupledWheelRps(
+            inputs.driveVelocityRps,
+            inputs.turnVelocityRps,
+            config.couplingGearRatio(),
+            config.driveGearRatio());
+    double wheelVelMps = wheelVelRps * wheelCircumferenceMeters;
+    latestState.velocity = wheelVelMps;
     latestState.angle = angle;
-
-    latestPosition.distanceMeters =
-        drivePositionSignal.getValueAsDouble() * config.WheelDiameter * Math.PI;
+    latestStateSnapshot = new SwerveModuleVelocity(wheelVelMps, angle);
+    latestPosition.distance = wheelPosRot * wheelCircumferenceMeters;
     latestPosition.angle = angle;
   }
 
-  @Override
-  public void periodic() {
-    // A chassis has already refreshed and read this module by the time this runs, as its first
-    // step every loop. Reading again here used to cost three more native calls per module per loop
-    // for the values the chassis had just read. A module built outside a chassis still updates
-    // itself.
-    if (!updatedByChassis) {
-      updateInputs();
-    }
+  /** Copies this module's latest linear wheel distance (m) and steer angle into {@code out}. */
+  void copyPositionInto(SwerveModulePosition out) {
+    out.distance = latestPosition.distance;
+    out.angle = latestPosition.angle;
+  }
+
+  /** Copies this module's latest linear wheel speed (m/s) and steer angle into {@code out}. */
+  void copyStateInto(SwerveModuleVelocity out) {
+    out.velocity = latestState.velocity;
+    out.angle = latestState.angle;
+  }
+
+  /** Returns the latest measured drive motor voltage, in volts. */
+  double getVoltageDrive() {
+    return inputs.driveVoltageV;
+  }
+
+  /** Returns the latest measured turn motor voltage, in volts. */
+  double getVoltageTurn() {
+    return inputs.turnVoltageV;
+  }
+
+  /** Returns the latest measured steer angular velocity, in rad/s. */
+  double getTurnVelocityRadPerSec() {
+    return inputs.turnVelocityRps * 2.0 * Math.PI;
+  }
+
+  /** Returns the latest closed-loop drive feedforward (amps in FOC, volts in voltage mode). */
+  double getClosedLoopFeedForward() {
+    return inputs.driveFeedForward;
+  }
+
+  /** Returns the latest measured drive motor stator current, in amps. */
+  double getDriveStatorCurrentAmps() {
+    return inputs.driveStatorCurrentA;
+  }
+
+  /** Returns the latest measured drive motor supply current, in amps. */
+  double getDriveSupplyCurrentAmps() {
+    return inputs.driveSupplyCurrentA;
+  }
+
+  /** Returns the latest measured drive motor temperature in degrees Celsius, or {@code NaN}. */
+  double getDriveTempCelsius() {
+    return inputs.driveTempC;
+  }
+
+  /** Returns the latest measured turn motor temperature in degrees Celsius, or {@code NaN}. */
+  double getTurnTempCelsius() {
+    return inputs.turnTempC;
+  }
+
+  /** Applies Coast ({@code true}) or Brake ({@code false}) neutral mode to this module's motors. */
+  void setNeutralCoast(boolean coast) {
+    io.setNeutralCoast(coast);
+  }
+
+  /** Dynamically applies a new hardware supply-current limit to this module's drive motor. */
+  void setDriveSupplyCurrentLimit(double amps) {
+    io.setDriveSupplyCurrentLimit(amps);
+  }
+
+  /** Updates Driver Station disconnection alerts for this module's motors and encoder. */
+  void updateConnectionAlerts() {
+    io.updateConnectionAlerts();
   }
 }

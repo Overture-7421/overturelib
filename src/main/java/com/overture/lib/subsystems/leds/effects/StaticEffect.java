@@ -5,9 +5,9 @@
 package com.overture.lib.subsystems.leds.effects;
 
 import com.overture.lib.subsystems.leds.LedsManager;
-import edu.wpi.first.wpilibj.AddressableLEDBufferView;
-import edu.wpi.first.wpilibj.util.Color8Bit;
-import edu.wpi.first.wpilibj2.command.Command;
+import org.wpilib.command2.Command;
+import org.wpilib.hardware.led.AddressableLEDBufferView;
+import org.wpilib.util.Color8Bit;
 
 /** Holds a strip at a single solid color. */
 public class StaticEffect extends Command {
@@ -15,23 +15,27 @@ public class StaticEffect extends Command {
   private final Color8Bit color;
 
   /**
-   * Constructs a StaticEffect that requires the LED subsystem.
+   * Constructs a {@code StaticEffect} that requires {@code leds}. Use this as the LED subsystem's
+   * default idle color or as a steady state indicator (for example, solid green when ready to
+   * shoot).
    *
    * @param leds the LED manager owning the strip
    * @param name the name of the strip slice to drive
-   * @param color the color to hold
+   * @param color the solid color to display
    */
   public StaticEffect(LedsManager leds, String name, Color8Bit color) {
     this(leds, name, color, true);
   }
 
   /**
-   * Constructs a StaticEffect.
+   * Constructs a {@code StaticEffect} with optional subsystem requirement. Pass {@code
+   * addRequirement = false} when lighting independent slices simultaneously in parallel commands.
    *
    * @param leds the LED manager owning the strip
    * @param name the name of the strip slice to drive
-   * @param color the color to hold
-   * @param addRequirement whether this command requires the LED subsystem
+   * @param color the solid color to display
+   * @param addRequirement {@code true} to require {@code leds}, {@code false} to avoid interrupting
+   *     commands on other slices
    */
   public StaticEffect(LedsManager leds, String name, Color8Bit color, boolean addRequirement) {
     this.ledStrip = leds.getLedStrip(name);
@@ -41,6 +45,7 @@ public class StaticEffect extends Command {
     }
   }
 
+  /** Fills every LED in the target slice with the configured solid RGB color. */
   @Override
   public void initialize() {
     for (int i = 0; i < ledStrip.getLength(); i++) {
@@ -48,12 +53,19 @@ public class StaticEffect extends Command {
     }
   }
 
+  /** No-op because the solid color is written once in {@link #initialize()}. */
   @Override
   public void execute() {}
 
+  /** Leaves the strip unchanged when interrupted or replaced by another effect. */
   @Override
   public void end(boolean interrupted) {}
 
+  /**
+   * Always returns {@code false} so the solid color remains active until replaced or interrupted.
+   *
+   * @return {@code false}
+   */
   @Override
   public boolean isFinished() {
     return false;
