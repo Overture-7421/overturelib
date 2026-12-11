@@ -6,6 +6,7 @@ package com.overture.lib.robots;
 
 import com.overture.lib.tunables.Tunables;
 import com.overture.lib.utils.LoopTimer;
+import com.overture.lib.utils.OvertureLibVersion;
 import edu.wpi.first.wpilibj2.command.CommandScheduler;
 import java.util.List;
 import java.util.Objects;
@@ -70,10 +71,11 @@ public final class OvertureLoop implements AutoCloseable {
     return kDefault;
   }
 
-  /** Lazily initializes this loop's timer when configured with a prefix. */
+  /** Lazily initializes this loop's timer and publishes library build metadata once on startup. */
   private LoopTimer timer() {
     if (loopTimer == null && lazyTimerPrefix != null) {
       loopTimer = new LoopTimer(lazyTimerPrefix);
+      OvertureLibVersion.logTelemetry();
     }
     return loopTimer;
   }
