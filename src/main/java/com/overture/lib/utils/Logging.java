@@ -225,6 +225,8 @@ public final class Logging {
       DataLogManager.start();
       DriverStation.startDataLog(DataLogManager.getLog());
     }
+
+    OvertureLibVersion.logTelemetry();
   }
 
   /**
