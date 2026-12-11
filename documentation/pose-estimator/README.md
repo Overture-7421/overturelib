@@ -111,49 +111,49 @@ along with how to read its logs and tune it on a real robot.
 | `Odometry/DistanceNoise` *(Core)* | fraction | `0.022` | `0 - 0.2` | Extra wheel position uncertainty per meter driven |
 | `Advanced/Odometry/HeadingNoise` | `rad` / loop | `0.0004` | `0 - 0.02` | Baseline gyro drift per loop |
 | `Advanced/Odometry/TurnNoise` | fraction | `0.004` | `0 - 0.1` | Extra gyro uncertainty per radian turned |
-| `Advanced/Odometry/TiltStartDeg` | `deg` | `4.0` | `0.5 - 20` | Combined pitch/roll where planar odometry de-weighting starts |
-| `Advanced/Odometry/TiltMaxDeg` | `deg` | `25.0` | `start+1 - 60` | Combined tilt where planar translation zeros out |
-| `Advanced/Odometry/TiltNoiseMultiplier` | multiplier | `4.0` | `1 - 20` | Max 1-sigma odometry noise multiplier at full tilt |
-| `Advanced/Odometry/DisabledNoiseMultiplier` | multiplier | `5.0` | `1 - 25` | 1-sigma odometry noise multiplier while disabled |
-| `Slip/ReactionThreshold` *(Core)* | `m/s^2` | `5.5` | `0.5 - 15` | IMU-vs-wheel disagreement where slip reaction turns on. Raise if field bumps trigger `Slipping` falsely |
-| `Slip/AlongSlipGain` *(Core)* | multiplier | `1.4` | `0 - 5` | How strongly uncertainty stretches along the slip direction |
-| `Advanced/Slip/KinematicThreshold` | `m/s` | `0.45` | `0.05 - 5` | 4-wheel rigid-body mismatch threshold for encoder-only wheelspin |
-| `Advanced/Slip/GyroOmegaThreshold` | `rad/s` | `0.75` | `0.1 - 10` | Wheel-vs-gyro angular velocity mismatch threshold |
-| `Advanced/Slip/FilterSmoothing` | `0 - 0.95` | `0.72` | `0 - 0.95` | Low-pass smoothing on accelerometer-vs-wheel disagreement |
-| `Advanced/Slip/IsotropicNoise` | `m / (m/s^2)` | `0.012` | `0 - 0.2` | All-direction position uncertainty added during slip |
-| `Advanced/Slip/HeadingNoise` | `rad / (m/s^2)` | `0.0015` | `0 - 0.05` | Extra heading uncertainty added during hard hits |
-| `ImuBlend/Enabled` *(Core)* | boolean | `false` | - | Blends integrated accelerometer velocity into odometry during slip. Keep `false` on bumpy fields unless tested |
-| `Advanced/ImuBlend/Threshold` | `m/s^2` | `3.0` | `0.5 - 10` | Disagreement threshold where IMU velocity blend starts |
-| `Advanced/ImuBlend/WheelTrustFalloff` | multiplier | `0.85` | `0 - 5` | How quickly wheel velocity weight drops above threshold |
-| `Advanced/ImuBlend/MinWheelTrust` | `0 - 1` | `0.12` | `0 - 1` | Minimum weight kept on wheel velocity during severe slip |
-| `Advanced/ImuBlend/MaxWheelTrust` | `0 - 1` | `0.90` | `0 - 1` | Maximum wheel weight once IMU blend activates |
-| `Vision/TrustScale` *(Core)* | multiplier | `1.0` | `0.1 - 10` | Global camera trust (`> 1` trusts all cameras more; `< 1` less) |
-| `Vision/MaxSingleTagDistance` *(Core)* | `m` (`0`=off) | `0.0` | `0 - 20` | Optional hard range cutoff for 1-tag frames (`0` lets noise and gates decide) |
-| `Advanced/Vision/RangeNoiseBase` | `m` | `0.025` | `0 - 1` | Close-range error along camera line of sight |
-| `Advanced/Vision/RangeNoisePerM2` | `m / m^2` | `0.015` | `0 - 1` | Distance-squared growth of line-of-sight error |
-| `Advanced/Vision/CrossNoiseBase` | `m` | `0.018` | `0 - 1` | Close-range error perpendicular to line of sight |
-| `Advanced/Vision/CrossNoisePerM2` | `m / m^2` | `0.009` | `0 - 1` | Distance-squared growth of cross-range error |
-| `Advanced/Vision/HeadingNoiseBase` | `rad` | `0.08` | `0 - 1` | Close-range heading noise on 2+ tag frames |
-| `Advanced/Vision/HeadingNoisePerM2` | `rad / m^2` | `0.025` | `0 - 1` | Distance-squared growth of 2+ tag heading noise |
-| `Advanced/Vision/MinDistance` | `m` | `0.4` | `0.1 - 2` | Floor on tag distance used in noise formulas |
-| `Gates/MaxMahalanobisSq` *(Core)* | chi-square | `22.0` | `5 - 100` | Hard statistical outlier cutoff |
-| `Gates/PositionGateMin` *(Core)* | `m` | `0.70` | `0.1 - 5` | Minimum jump distance allowed before the position gate triggers |
-| `Advanced/Gates/SoftMahalanobisSq` | chi-square | `3.24` | `1 - 22` | Threshold where suspicious frames begin getting down-weighted |
-| `Advanced/Gates/SoftInflation` | multiplier | `0.85` | `0 - 5` | Strength of soft down-weighting on suspicious frames |
-| `Advanced/Gates/PositionGateSigmas` | sigma | `4.5` | `1 - 10` | How many current position error bars the jump gate allows |
-| `Advanced/Gates/PositionGateMargin` | `m` | `0.35` | `0 - 2` | Extra meter margin added to the jump gate |
-| `Advanced/Gates/RecoveryRejects` | frames | `3` | `1 - 10` | Consecutive clean rejected frames before post-crash recovery |
-| `Advanced/Gates/RecoveryMaxAmbiguity` | `0 - 1` | `0.25` | `0 - 1` | Maximum PnP ambiguity allowed to count toward crash recovery |
+| `Advanced/Odometry/TiltStartDeg` | `deg` | `4.0` | `0.5 - 20` | Robot tilt (climbing a ramp or bump) where wheel distance starts being trusted less |
+| `Advanced/Odometry/TiltMaxDeg` | `deg` | `25.0` | `start+1 - 60` | Steep tilt where wheel distance is ignored because wheels are off-flat or airborne |
+| `Advanced/Odometry/TiltNoiseMultiplier` | multiplier | `4.0` | `1 - 20` | How much wider the wheel error bar gets at maximum tilt |
+| `Advanced/Odometry/DisabledNoiseMultiplier` | multiplier | `5.0` | `1 - 25` | How much wider the wheel error bar gets while disabled (so cameras snap pose quickly before auto) |
+| `Slip/ReactionThreshold` *(Core)* | `m/s^2` | `5.5` | `0.5 - 15` | How much the accelerometer and wheels must disagree before `Slipping` turns on. Raise this if carpet bumps trigger false slip |
+| `Slip/AlongSlipGain` *(Core)* | multiplier | `1.4` | `0 - 5` | How much wider the error bar stretches in the direction the robot slid |
+| `Advanced/Slip/KinematicThreshold` | `m/s` | `0.45` | `0.05 - 5` | Speed disagreement among the 4 wheels that flags one or more tires spinning out |
+| `Advanced/Slip/GyroOmegaThreshold` | `rad/s` | `0.75` | `0.1 - 10` | Turn-rate disagreement between wheels and gyro that flags rotational slip |
+| `Advanced/Slip/FilterSmoothing` | `0 - 0.95` | `0.72` | `0 - 0.95` | Smoothing on the slip signal (higher = smoother, slower to react to brief bumps) |
+| `Advanced/Slip/IsotropicNoise` | `m / (m/s^2)` | `0.012` | `0 - 0.2` | Extra all-direction position error bar added during slip |
+| `Advanced/Slip/HeadingNoise` | `rad / (m/s^2)` | `0.0015` | `0 - 0.05` | Extra heading error bar added during hard collisions |
+| `ImuBlend/Enabled` *(Core)* | boolean | `false` | - | Uses accelerometer speed to help bridge wheelspin. Keep `false` on bumpy fields unless tested |
+| `Advanced/ImuBlend/Threshold` | `m/s^2` | `3.0` | `0.5 - 10` | Disagreement level where accelerometer speed blending begins |
+| `Advanced/ImuBlend/WheelTrustFalloff` | multiplier | `0.85` | `0 - 5` | How fast wheel trust drops once slip passes the threshold |
+| `Advanced/ImuBlend/MinWheelTrust` | `0 - 1` | `0.12` | `0 - 1` | Minimum weight kept on wheel speed during heavy wheelspin |
+| `Advanced/ImuBlend/MaxWheelTrust` | `0 - 1` | `0.90` | `0 - 1` | Maximum weight kept on wheel speed once blending activates |
+| `Vision/TrustScale` *(Core)* | multiplier | `1.0` | `0.1 - 10` | Global camera trust (`> 1` trusts all cameras more; `< 1` trusts them less) |
+| `Vision/MaxSingleTagDistance` *(Core)* | `m` (`0`=off) | `0.0` | `0 - 20` | Optional max distance to accept 1-tag frames (`0` lets error bars and outlier gates decide) |
+| `Advanced/Vision/RangeNoiseBase` | `m` | `0.025` | `0 - 1` | Close-up depth error bar (along the camera's line of sight) |
+| `Advanced/Vision/RangeNoisePerM2` | `m / m^2` | `0.015` | `0 - 1` | How fast depth error grows as tags get farther away |
+| `Advanced/Vision/CrossNoiseBase` | `m` | `0.018` | `0 - 1` | Close-up side-to-side error bar (left/right across the camera view) |
+| `Advanced/Vision/CrossNoisePerM2` | `m / m^2` | `0.009` | `0 - 1` | How fast side-to-side error grows as tags get farther away |
+| `Advanced/Vision/HeadingNoiseBase` | `rad` | `0.08` | `0 - 1` | Close-up heading error bar on 2+ tag frames |
+| `Advanced/Vision/HeadingNoisePerM2` | `rad / m^2` | `0.025` | `0 - 1` | How fast 2+ tag heading error grows with distance |
+| `Advanced/Vision/MinDistance` | `m` | `0.4` | `0.1 - 2` | Minimum tag distance used in error formulas (prevents over-trusting super-close tags) |
+| `Gates/MaxMahalanobisSq` *(Core)* | score | `22.0` | `5 - 100` | Statistical outlier cutoff (*Mahalanobis distance squared*): ignores frames that are wildly impossible given our current error bar |
+| `Gates/PositionGateMin` *(Core)* | `m` | `0.70` | `0.1 - 5` | Minimum jump distance allowed before a frame is blocked as a sudden teleport |
+| `Advanced/Gates/SoftMahalanobisSq` | score | `3.24` | `1 - 22` | Score where suspicious frames start being trusted less instead of rejected outright |
+| `Advanced/Gates/SoftInflation` | multiplier | `0.85` | `0 - 5` | How strongly suspicious frames are down-weighted |
+| `Advanced/Gates/PositionGateSigmas` | sigmas | `4.5` | `1 - 10` | How many error bars away a camera pose can jump before being rejected |
+| `Advanced/Gates/PositionGateMargin` | `m` | `0.35` | `0 - 2` | Extra meter buffer added to the jump cutoff |
+| `Advanced/Gates/RecoveryRejects` | frames | `3` | `1 - 10` | Clean frames in a row needed to snap to a new position after a big shove |
+| `Advanced/Gates/RecoveryMaxAmbiguity` | `0 - 1` | `0.25` | `0 - 1` | Maximum tag ambiguity allowed to count toward crash recovery (lower = cleaner image) |
 | `CameraOffsets/Learn` *(Core)* | boolean | `true` | - | Turn `false` to freeze all learned camera mounting offsets |
 | `CameraOffsets/Apply` *(Core)* | boolean | `true` | - | Turn `false` to stop subtracting learned camera offsets |
 | `CameraOffsets/Reset` *(Core)* | button | `false` | - | Toggle `true` to zero all learned camera offsets immediately |
-| `Advanced/CameraOffsets/LearningGain` | `0 - 1` | `0.25` | `0 - 1` | How fast camera offsets adapt |
-| `Advanced/CameraOffsets/MaxOffset` | `m` | `0.09` | `0 - 0.3` | Clamp on learned X and Y camera offsets (`+/-9 cm` default) |
-| `Advanced/CameraOffsets/MaxYawOffset` | `rad` | `0.08` | `0 - 0.3` | Clamp on learned camera yaw offset (`+/-4.6 deg` default) |
-| `Advanced/CameraOffsets/MaxPositionVariance` | `m^2` | `0.012` | `0.001 - 0.1` | Robot pose must be tighter than this to learn camera offsets |
-| `Advanced/CameraOffsets/MaxMahalanobisSq` | chi-square | `4.5` | `0.5 - 22` | Frame agreement required to update camera offsets |
-| `Advanced/CameraOffsets/MaxAmbiguity` | `0 - 1` | `0.22` | `0 - 1` | Maximum tag ambiguity allowed when learning offsets |
-| `Advanced/CameraOffsets/MaxTurnRate` | `rad/s` | `1.5` | `0.1 - 10` | Maximum turn rate allowed when learning offsets |
+| `Advanced/CameraOffsets/LearningGain` | `0 - 1` | `0.25` | `0 - 1` | How fast camera mounting offsets adapt |
+| `Advanced/CameraOffsets/MaxOffset` | `m` | `0.09` | `0 - 0.3` | Maximum X/Y bracket error the estimator will auto-correct (`+/-9 cm` default) |
+| `Advanced/CameraOffsets/MaxYawOffset` | `rad` | `0.08` | `0 - 0.3` | Maximum angle bracket error the estimator will auto-correct (`+/-4.6 deg` default) |
+| `Advanced/CameraOffsets/MaxPositionVariance` | `m^2` | `0.012` | `0.001 - 0.1` | Robot pose must be at least this confident before learning camera bracket offsets |
+| `Advanced/CameraOffsets/MaxMahalanobisSq` | score | `4.5` | `0.5 - 22` | How closely a frame must agree with the robot pose to count toward learning camera offsets |
+| `Advanced/CameraOffsets/MaxAmbiguity` | `0 - 1` | `0.22` | `0 - 1` | Maximum tag ambiguity allowed when learning camera offsets (lower = cleaner image) |
+| `Advanced/CameraOffsets/MaxTurnRate` | `rad/s` | `1.5` | `0.1 - 10` | Fastest spin rate allowed when learning camera offsets (avoids motion blur) |
 
 ### Read-only estimator state (`/Tunables/Swerve/Chassis/PoseEstimator/State/...`)
 

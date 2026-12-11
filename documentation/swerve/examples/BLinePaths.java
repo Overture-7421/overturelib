@@ -4,20 +4,34 @@
 
 package frc.robot.Subsystems.Chassis;
 
+import bline.commands.FollowPathV2;
+import bline.following.DriveType;
+import bline.path.Path;
+import com.overture.lib.subsystems.swerve.ChassisState;
+import com.overture.lib.subsystems.swerve.HighRateChassisController;
 import edu.wpi.first.math.controller.PIDController;
+import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.wpilibj2.command.Command;
-import frc.robot.lib.BLine.FollowPath;
-import frc.robot.lib.BLine.Path;
+import edu.wpi.first.wpilibj2.command.Commands;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Hands the chassis to BLine and builds the commands that follow its paths.
+ * Hands the chassis to BLine and runs {@link FollowPathV2} at 100 Hz inside {@link
+ * com.overture.lib.subsystems.swerve.SwerveChassis#followHighRate}.
  *
  * <p>This is robot code. OvertureLib does not know BLine exists, so this class is the only place
- * the two meet. Build one of these in RobotContainer and ask it for every path command.
+ * the two meet. Build one of these in {@code RobotContainer} and ask it for every path command.
+ *
+ * <p>Note: paths with BLine event triggers that schedule WPILib commands must run on the main 50 Hz
+ * {@code CommandScheduler} thread instead of inside {@code followHighRate} (use {@link
+ * #followWithEvents(String)} for those).
  */
 public final class BLinePaths {
+  private static final double kHighRatePeriodSec = 0.01;
+
   private final Chassis chassis;
-  private final FollowPath.Builder builder;
 
   /**
    * Wires BLine to the chassis.
@@ -26,49 +40,107 @@ public final class BLinePaths {
    */
   public BLinePaths(Chassis chassis) {
     this.chassis = chassis;
-
-    // The gains are BLine's own starting values, not ones tuned on Shelby.
-    builder =
-        new FollowPath.Builder(
-                chassis,
-                chassis::getEstimatedPose,
-                // Robot relative, both the speeds read and the speeds commanded.
-                chassis::getCurrentSpeeds,
-                chassis::setTargetSpeeds,
-                // Translation: how hard to drive at what is left of the path.
-                new PIDController(5.0, 0.0, 0.0),
-                // Rotation: how hard to turn towards the heading the path asks for.
-                new PIDController(3.0, 0.0, 0.0),
-                // Cross track: how hard to pull back onto the line between two points.
-                new PIDController(2.0, 0.0, 0.0))
-            // Paths are drawn on the blue side and flipped when we are red.
-            .withDefaultShouldFlip();
   }
 
   /**
-   * Follows a path from wherever the robot believes it is.
+   * Follows a path at 100 Hz via {@link Chassis#followHighRate} from wherever the robot currently
+   * is. Use for every path after the first path of an auto.
    *
-   * @param pathName the path file in deploy/autos/paths, without the .json
-   * @return the command
+   * @param pathName the path file in {@code deploy/autos/paths}, without {@code .json}
+   * @return 100 Hz path-following command requiring {@code chassis}
    */
   public Command follow(String pathName) {
-    // The builder remembers its pose reset between builds, so it is set on every build rather
-    // than left to whichever method happened to run last.
-    return builder.withPoseReset(pose -> {}).build(new Path(pathName));
+    return buildHighRate(new Path(pathName), false);
   }
 
   /**
-   * Places the robot at the start of a path, then follows it. For the first path of an auto.
+   * Resets pose to the start of a path, then follows it at 100 Hz via {@link
+   * Chassis#followHighRate}. Use for the first path of an auto only.
    *
-   * <p>Only the first. BLine resets the pose every time a command built with a reset starts, so
-   * using this for a later path throws away whatever odometry and vision worked out on the way
-   * there.
-   *
-   * @param pathName the path file in deploy/autos/paths, without the .json
-   * @return the command
+   * @param pathName the path file in {@code deploy/autos/paths}, without {@code .json}
+   * @return 100 Hz path-following command with initial pose reset
    */
   public Command resetAndFollow(String pathName) {
-    // resetPose rather than resetOdometry: placing the robot is a reset, not a correction.
-    return builder.withPoseReset(chassis::resetPose).build(new Path(pathName));
+    return buildHighRate(new Path(pathName), true);
+  }
+
+  /**
+   * Follows a path containing BLine event triggers on the main 50 Hz {@code CommandScheduler}
+   * thread (so event triggers can safely schedule WPILib commands while inner drivetrain dynamics
+   * still run at 100 Hz).
+   *
+   * @param pathName the path file in {@code deploy/autos/paths}, without {@code .json}
+   * @return standard scheduler-driven BLine command requiring {@code chassis}
+   */
+  public Command followWithEvents(String pathName) {
+    Path path = new Path(pathName);
+    FollowPathV2.Builder builder =
+        new FollowPathV2.Builder(
+                DriveType.SWERVE,
+                chassis,
+                chassis::getEstimatedPose,
+                chassis::resetPose,
+                chassis::getCurrentSpeeds,
+                chassis::setTargetSpeeds,
+                new PIDController(3.5, 0.0, 0.15),
+                new PIDController(6.0, 0.0, 0.3),
+                new PIDController(4.0, 0.0, 0.0))
+            .withDefaultShouldFlip();
+    return Commands.defer(() -> builder.build(path), Set.of(chassis));
+  }
+
+  /** Wraps one {@link FollowPathV2} instance inside {@link Chassis#followHighRate} at 100 Hz. */
+  private Command buildHighRate(Path path, boolean resetPose) {
+    return Commands.defer(
+        () -> {
+          AtomicReference<ChassisState> latestState = new AtomicReference<>();
+          AtomicReference<ChassisSpeeds> latestOutput = new AtomicReference<>(new ChassisSpeeds());
+          AtomicBoolean initialized = new AtomicBoolean(false);
+          AtomicBoolean finished = new AtomicBoolean(false);
+
+          FollowPathV2.Builder builder =
+              new FollowPathV2.Builder(
+                      DriveType.SWERVE,
+                      chassis,
+                      () -> {
+                        ChassisState s = latestState.get();
+                        return s != null ? s.pose() : chassis.getEstimatedPose();
+                      },
+                      chassis::resetPose,
+                      () -> {
+                        ChassisState s = latestState.get();
+                        return s != null ? s.measuredSpeeds() : chassis.getCurrentSpeeds();
+                      },
+                      latestOutput::set,
+                      new PIDController(3.5, 0.0, 0.15, kHighRatePeriodSec),
+                      new PIDController(6.0, 0.0, 0.3, kHighRatePeriodSec),
+                      new PIDController(4.0, 0.0, 0.0, kHighRatePeriodSec))
+                  .withDefaultShouldFlip();
+
+          FollowPathV2 cmd = resetPose ? builder.build(path).withPoseReset() : builder.build(path);
+
+          return chassis
+              .followHighRate(
+                  state -> {
+                    latestState.set(state);
+                    if (initialized.compareAndSet(false, true)) {
+                      cmd.initialize();
+                    }
+                    cmd.execute();
+                    if (cmd.isFinished()) {
+                      finished.set(true);
+                      return HighRateChassisController.ControlOutput.of(new ChassisSpeeds());
+                    }
+                    return HighRateChassisController.ControlOutput.of(latestOutput.get());
+                  })
+              .until(finished::get)
+              .finallyDo(
+                  interrupted -> {
+                    if (initialized.get()) {
+                      cmd.end(interrupted);
+                    }
+                  });
+        },
+        Set.of(chassis));
   }
 }

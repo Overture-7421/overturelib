@@ -283,6 +283,7 @@ public final class Tunables {
 
   /* -------------------- Internal entry bindings and default NT backend -------------------- */
 
+  /** Base class for typed live-tunable entries managed by {@link Tunables}. */
   private abstract static class BoundEntry {
     final String path;
     final Object owner;
@@ -303,6 +304,7 @@ public final class Tunables {
     abstract void close();
   }
 
+  /** Double-valued bound tunable entry backed by {@link TunableBackend.DoubleHandle}. */
   private static final class DoubleBoundEntry extends BoundEntry {
     final DoubleSupplier getter;
     final DoubleConsumer setter;
@@ -345,6 +347,7 @@ public final class Tunables {
     }
   }
 
+  /** Boolean-valued bound tunable entry backed by {@link TunableBackend.BooleanHandle}. */
   private static final class BooleanBoundEntry extends BoundEntry {
     final BooleanSupplier getter;
     final BooleanConsumer setter;
@@ -387,6 +390,7 @@ public final class Tunables {
     }
   }
 
+  /** Integer-valued bound tunable entry backed by {@link TunableBackend.IntHandle}. */
   private static final class IntBoundEntry extends BoundEntry {
     final IntSupplier getter;
     final IntConsumer setter;
@@ -429,6 +433,7 @@ public final class Tunables {
     }
   }
 
+  /** Default NetworkTables 4 {@link TunableBackend} publishing under {@code /Tunables}. */
   private static final class NtBackend implements TunableBackend {
     private final NetworkTable rootTable = NetworkTableInstance.getDefault().getTable("Tunables");
 

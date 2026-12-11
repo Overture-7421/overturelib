@@ -25,8 +25,10 @@ final class LimelightVisionCamera implements VisionCamera {
   private static final Pose3d[] kEmptyPoses3d = new Pose3d[0];
   private static final RawTagObservation[] kEmptyFiducials = new RawTagObservation[0];
 
+  /** Raw fiducial detection extracted from a Limelight frame. */
   record RawTagObservation(int id, double distToCameraMeters, double ambiguity) {}
 
+  /** Parsed MegaTag1 or MegaTag2 pose estimate with per-tag observations. */
   record LimelightFrame(
       Pose2d pose,
       double timestampSeconds,
@@ -34,6 +36,7 @@ final class LimelightVisionCamera implements VisionCamera {
       double avgTagDistMeters,
       RawTagObservation[] fiducials) {}
 
+  /** Thresholds governing the MegaTag1 yaw-disagreement watchdog. */
   record WatchdogConfig(
       double thresholdDegrees, int minTags, int minStreak, double maxSpeedMetersPerSecond) {}
 
@@ -367,6 +370,7 @@ final class LimelightVisionCamera implements VisionCamera {
     lastPushedTransform = robotToCamera;
   }
 
+  /** Production {@link Source} backed by {@link LimelightHelpers} over NetworkTables. */
   private static final class HardwareLimelightSource implements Source {
     private final String cameraName;
 

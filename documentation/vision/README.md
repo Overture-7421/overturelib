@@ -37,14 +37,14 @@ Notes on `CameraConfig`:
 - **Moving cameras (turrets, elevators)** pass a `Supplier<Transform3d>` instead of a fixed
   `Transform3d`. `OverVision` updates PhotonVision every loop and re-pushes the Limelight
   pose whenever the transform changes.
-- **No manual standard-deviation arrays.** `SlipAwarePoseEstimator` computes directional
-  range, cross-range, and heading uncertainty automatically from tag count, distance,
-  ambiguity, and Limelight yaw latency. Use `.withTrustScale(...)` (or the live tunable at
-  `/Tunables/Vision/<camera>/TrustScale`) if you want to trust one camera more (`> 1.0`) or
-  less (`< 1.0`).
-- **Heading trust.** Only frames solved from 2 or more AprilTags with independent 3D
-  geometry (PhotonVision multi-tag or Limelight MegaTag1) can adjust heading. Single-tag
-  frames and MegaTag2 frames adjust position only.
+- **No hand-tuned standard-deviation arrays.** Cameras are naturally better at judging left/right
+  angle to an AprilTag than depth (distance away). `SlipAwarePoseEstimator` computes that
+  directional error bar automatically from tag count, distance, image ambiguity, and camera delay.
+  If one camera is shakier or less accurate than another, just adjust `.withTrustScale(...)` (or
+  `/Tunables/Vision/<camera>/TrustScale` — `> 1.0` trusts it more, `< 1.0` trusts it less).
+- **Heading trust.** Only frames seeing **2 or more AprilTags** (PhotonVision multi-tag or
+  Limelight MegaTag1) can correct robot heading. Single-tag frames and MegaTag2 frames correct X/Y
+  position only, so a noisy single tag can never spin your heading.
 - **Enabling and disabling.** Call `vision.setEnabled(false)` to mute all cameras, or
   `vision.setCameraEnabled("limelight-left", false)` (also live at
   `/Tunables/Vision/<camera>/Enabled`) to mute one camera.
@@ -69,6 +69,39 @@ One switch covers every Limelight on the robot.
 
 The switch stays where you leave it until the robot code restarts, so turn it back on
 when you are done: an unthrottled camera runs hot while the robot waits in the queue.
+
+## Configuration Options Reference
+
+### `OverVision.Defaults` (shared defaults for all cameras)
+
+| Field | Default | What it controls |
+| ----- | ------- | ---------------- |
+| `limelightMode` | `MEGA_TAG_2` | Default Limelight mode: `MEGA_TAG_2` uses your gyro heading for steadier single-tag position; `MEGA_TAG_1` solves position and heading from tag corners alone. |
+| `limelightModel` | `LL3` | Your Limelight hardware (`LL3`, `LL3A`, `LL3G`, `LL4`). Tells the estimator how much heading delay the camera has while the robot spins fast. |
+| `imuAssistAlpha` | `0.005` | On Limelight 4 (Mode 4), controls how fast the camera's built-in gyro blends toward your robot's Pigeon 2 heading. |
+| `yawCorrectionThresholdDegrees` | `10.0` | **Yaw watchdog:** if a multi-tag camera disagrees with your gyro by more than this many degrees while driving slowly, it resets your gyro heading to match the field. |
+| `yawCorrectionMinTags` | `2` | Minimum tags visible before the yaw watchdog is allowed to reset gyro heading (keep `>= 2` so a single-tag glitch never resets your gyro). |
+| `yawCorrectionMinStreak` | `5` | How many frames in a row must disagree before resetting the gyro (ignores one-frame blips). |
+| `yawCorrectionMaxSpeedMetersPerSecond` | `1.5` | Maximum robot driving speed allowed during a gyro reset (keeps motion blur from causing bad resets). |
+| `singleTagStrategy` | `LOWEST_AMBIGUITY` | How PhotonVision handles seeing only 1 tag: `LOWEST_AMBIGUITY` picks the best camera-only guess; `TRIG_SOLVE` uses your gyro angle + trigonometry for a steadier distance. |
+| `trustScale` | `1.0` | Starting trust multiplier for all cameras (`> 1.0` = trust more, `< 1.0` = trust less). |
+
+### `CameraConfig.Limelight` Overrides
+
+- `.withModel(LimelightModel)` — set `LL3`, `LL3A`, `LL3G`, or `LL4` so spin uncertainty matches
+  your hardware's real yaw latency.
+- `.withMode(LimelightMode)` — override `MEGA_TAG_1` vs. `MEGA_TAG_2` on one camera.
+- `.withAlliancePipelines(blueIndex, redIndex)` — switches Limelight pipelines automatically when
+  Driver Station alliance changes (no `LimelightHelpers` calls needed).
+- `.withImuAssistAlpha(alpha)`, `.withYawCorrectionThresholdDegrees(deg)`,
+  `.withYawCorrectionMinTags(n)`, `.withYawCorrectionMinStreak(n)`,
+  `.withYawCorrectionMaxSpeedMetersPerSecond(mps)` — per-camera watchdog/IMU overrides.
+- `.withTrustScale(scale)` and `.withEnabled(boolean)` — initial camera weight and mute state.
+
+### `CameraConfig.Photon` Overrides
+
+- `.withSingleTagStrategy(SingleTagStrategy)` — `LOWEST_AMBIGUITY` or gyro-assisted `TRIG_SOLVE`.
+- `.withTrustScale(scale)` and `.withEnabled(boolean)` — initial camera weight and mute state.
 
 ## Telemetry and tunables
 

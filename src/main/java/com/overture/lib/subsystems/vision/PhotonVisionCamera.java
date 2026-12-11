@@ -26,8 +26,10 @@ final class PhotonVisionCamera implements VisionCamera {
   private static final double kTrigSolveYawLatencySeconds = 0.025;
   private static final Pose3d[] kEmptyPoses3d = new Pose3d[0];
 
+  /** Single AprilTag observation extracted from a PhotonVision pipeline result. */
   record TargetObservation(int fiducialId, Transform3d bestCameraToTarget, double poseAmbiguity) {}
 
+  /** Solved PhotonVision robot pose frame with solve mode and raw target list. */
   record SolvedFrame(
       Pose3d estimatedPose,
       double timestampSeconds,
@@ -184,6 +186,7 @@ final class PhotonVisionCamera implements VisionCamera {
     source.resetHeadingData(nowSeconds, heading);
   }
 
+  /** Production {@link Source} backed by {@link PhotonCamera} and {@link PhotonPoseEstimator}. */
   private static final class HardwarePhotonSource implements Source {
     private final PhotonCamera camera;
     private final PhotonPoseEstimator poseEstimator;

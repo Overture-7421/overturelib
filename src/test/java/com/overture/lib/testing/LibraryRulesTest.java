@@ -192,6 +192,18 @@ class LibraryRulesTest {
         if (isTopLevel && isMathHelper) {
           checkTopLevelMathClass(rel, node, violations);
         }
+        long start = positions.getStartPosition(cu, node);
+        if (start != Diagnostic.NOPOS && !node.getSimpleName().isEmpty()) {
+          if (!hasPrecedingJavadoc(source, (int) start)) {
+            int startLine = lineNumberAt(source, (int) start);
+            violations.add(
+                rel
+                    + ":"
+                    + startLine
+                    + " [JAVADOC] missing Javadoc on type "
+                    + node.getSimpleName());
+          }
+        }
         classDepth++;
         try {
           return super.visitClass(node, unused);
