@@ -207,19 +207,27 @@ public final class EnergyBudget implements AutoCloseable {
 
   /**
    * Computes total allocatable current across registered hardware consumers, keeping all consumers
-   * at 100% nominal when cool and unsagged while shedding load proportionally under thermal heat or
-   * voltage sag.
+   * at 100% nominal when cool and unsagged. Transient battery voltage sag sheds non-critical
+   * consumers ({@code priority > kPriorityCritical}) down toward their floors while keeping {@link
+   * #kPriorityCritical} mechanisms at nominal limits so sag never triggers start/stop shooter
+   * pulsing; sustained breaker heat ({@code thermalTotalBudgetAmps}) still enforces the whole-robot
+   * thermal ceiling across all tiers.
    */
   private double computeHardwareAllocatableAmps(
       double sagDrivetrainBudgetAmps,
       double minDrivetrainBudgetAmps,
       double maxDrivetrainBudgetAmps,
       double thermalTotalBudgetAmps) {
-    double sumMin = 0.0;
+    double sumCriticalMax = 0.0;
+    double sumNonCriticalMin = 0.0;
     double sumMax = 0.0;
     for (ConsumerEntry c : consumers) {
-      sumMin += c.minAmps;
       sumMax += c.maxAmps;
+      if (c.priority <= kPriorityCritical) {
+        sumCriticalMax += c.maxAmps;
+      } else {
+        sumNonCriticalMin += c.minAmps;
+      }
     }
     double thermalNet =
         Double.isFinite(thermalTotalBudgetAmps)
@@ -230,7 +238,8 @@ public final class EnergyBudget implements AutoCloseable {
         sagSpan > 1e-6
             ? Math.clamp((sagDrivetrainBudgetAmps - minDrivetrainBudgetAmps) / sagSpan, 0.0, 1.0)
             : 1.0;
-    double sagCap = sumMin + sagFraction * (sumMax - sumMin);
+    double sagFloor = sumCriticalMax + sumNonCriticalMin;
+    double sagCap = sagFloor + sagFraction * Math.max(0.0, sumMax - sagFloor);
     return Math.min(sumMax, Math.min(thermalNet, sagCap));
   }
 

@@ -216,9 +216,14 @@ final class LimelightVisionCamera implements VisionCamera {
     source.setRobotOrientation(ctx.estimatedPose().getRotation().getDegrees());
 
     if (mode == LimelightMode.MEGA_TAG_2 && ctx.robotEnabled()) {
-      Optional<Rotation2d> correction = evaluateMegaTag1YawWatchdog(source.getMegaTag1(), ctx);
-      if (correction.isPresent()) {
-        return new PollResult(List.of(), correction, false);
+      double speedMag = VisionSpeedMath.planarSpeedMetersPerSecond(ctx.currentSpeeds());
+      if (speedMag < watchdogConfig.maxSpeedMetersPerSecond()) {
+        Optional<Rotation2d> correction = evaluateMegaTag1YawWatchdog(source.getMegaTag1(), ctx);
+        if (correction.isPresent()) {
+          return new PollResult(List.of(), correction, false);
+        }
+      } else {
+        yawErrorStreak = 0;
       }
       return consumeFrame(source.getMegaTag2(), false, yawLatencySeconds);
     }
@@ -408,7 +413,7 @@ final class LimelightVisionCamera implements VisionCamera {
 
     @Override
     public void setRobotOrientation(double yawDegrees) {
-      LimelightHelpers.SetRobotOrientation(cameraName, yawDegrees, 0.0, 0.0, 0.0, 0.0, 0.0);
+      LimelightHelpers.SetRobotOrientation_NoFlush(cameraName, yawDegrees, 0.0, 0.0, 0.0, 0.0, 0.0);
     }
 
     @Override

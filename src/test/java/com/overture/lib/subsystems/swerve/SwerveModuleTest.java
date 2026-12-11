@@ -304,15 +304,30 @@ class SwerveModuleTest {
 
     // Once the high-rate sampler reports rapid azimuth slewing, drive tracks coupled rotor speed
     // instead of shorting at 0 V brake (which would shimmy the wheel and fight steering).
-    module.updateMeasuredTurnVelocityRps(-2.5);
+    module.updateMeasuredState(new SwerveModuleVelocity(0.0, Rotation2d.ZERO), -2.5);
     module.setCommand(lockXTarget, true);
     DriveCommand.VelocityTorqueCurrent slewingDrive =
         (DriveCommand.VelocityTorqueCurrent) io.lastCommand.drive();
     assertEquals(-2.5 * coupleRatio / driveGear, slewingDrive.wheelRps(), kEps);
     assertEquals(0.0, slewingDrive.feedForwardAmps(), kEps);
 
+    // High-rate azimuth updates immediately refresh the angle used by setCommand optimization so
+    // 100 Hz mid-ticks never optimize against stale 50 Hz angles.
+    module.updateMeasuredState(new SwerveModuleVelocity(0.0, Rotation2d.fromDegrees(175.0)), 0.0);
+    WheelTarget reverseTarget =
+        new WheelTarget(
+            new SwerveModuleVelocity(2.0, Rotation2d.fromDegrees(0.0)), 0.0, 0.0, 0.0, 0.0);
+    module.setCommand(reverseTarget, false);
+    TurnCommand.Position turnPos = (TurnCommand.Position) io.lastCommand.turn();
+    assertEquals(0.5, turnPos.targetRotations(), 0.01);
+    DriveCommand.VelocityTorqueCurrent reversedDrive =
+        (DriveCommand.VelocityTorqueCurrent) io.lastCommand.drive();
+    assertTrue(
+        reversedDrive.wheelRps() < 0.0,
+        "Expected negative wheel speed after optimizing against 250 Hz 175-deg angle");
+
     // Once steering settles back near zero, IdleBrake re-engages cleanly.
-    module.updateMeasuredTurnVelocityRps(0.01);
+    module.updateMeasuredState(new SwerveModuleVelocity(0.0, Rotation2d.ZERO), 0.01);
     module.setCommand(lockXTarget, true);
     assertTrue(io.lastCommand.drive() instanceof DriveCommand.IdleBrake);
   }

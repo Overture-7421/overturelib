@@ -271,10 +271,10 @@ final class ChassisControlLoop implements AutoCloseable {
     ChassisVelocities damped =
         yawRateDamper.apply(
             resolved.speeds(),
+            state.measuredSpeeds(),
             enabledSupplier.getAsBoolean(),
             intent,
             ioInputs.gyroOmegaRadPerSec,
-            state.measuredSpeeds().omega,
             state.dtSeconds());
     StepResult step =
         dynamics.step(

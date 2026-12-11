@@ -15,7 +15,16 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
  * and idle wheel angle retention.
  */
 final class SetpointBuilder {
-  private static final double kIdleWheelSpeedMps = 1e-3;
+  /** Bundled per-wheel tire forces and normal loads for setpoint assembly. */
+  private record ForceSnapshot(double[] fx, double[] fy, double[] loads) {}
+
+  /** Bundled next/desired chassis kinematics for setpoint assembly. */
+  private record MotionSnapshot(
+      ChassisVelocities nextChassis,
+      ChassisVelocities discretized,
+      SwerveModuleVelocity[] nextModules,
+      SwerveModuleVelocity[] desiredModules,
+      double[] solvedAccel) {}
 
   private final ChassisProfile profile;
   private final SwerveDriveKinematics kinematics;
@@ -38,6 +47,7 @@ final class SetpointBuilder {
    * SwerveSetpoint}.
    *
    * @param prev previous feasible setpoint
+   * @param desiredTarget desaturated target robot-relative chassis velocities
    * @param prevVx previous forward velocity rotated into current robot frame, in m/s
    * @param prevVy previous leftward velocity rotated into current robot frame, in m/s
    * @param prevOmega previous yaw velocity, in rad/s
@@ -50,6 +60,7 @@ final class SetpointBuilder {
    */
   SwerveSetpoint build(
       SwerveSetpoint prev,
+      ChassisVelocities desiredTarget,
       double prevVx,
       double prevVy,
       double prevOmega,
@@ -76,9 +87,14 @@ final class SetpointBuilder {
         WheelForceMath.discretizeChassisSpeeds(nextChassis, centerOfRotation, lockPivot, ctx.dt());
     SwerveModuleVelocity[] nextModules = kinematics.toSwerveModuleVelocities(discretized);
     SwerveDriveKinematics.desaturateWheelVelocities(nextModules, maxSpeed);
+    SwerveModuleVelocity[] desiredModules =
+        lockPivot ? null : kinematics.toSwerveModuleVelocities(desiredTarget);
 
     return assembleModuleFeedforwards(
-        prev, nextChassis, discretized, nextModules, wheelFx, wheelFy, loads, solvedAccel, ctx);
+        prev,
+        new MotionSnapshot(nextChassis, discretized, nextModules, desiredModules, solvedAccel),
+        new ForceSnapshot(wheelFx, wheelFy, loads),
+        ctx);
   }
 
   /** Computes normal-load-weighted 2D tire forces for the converged chassis acceleration. */
@@ -110,44 +126,58 @@ final class SetpointBuilder {
 
   /** Optimizes wheel angles, computes analytical azimuth velocity FF, and sums supply draw. */
   private SwerveSetpoint assembleModuleFeedforwards(
-      SwerveSetpoint prev,
-      ChassisVelocities nextChassis,
-      ChassisVelocities discretized,
-      SwerveModuleVelocity[] nextModules,
-      double[] wheelFx,
-      double[] wheelFy,
-      double[] loads,
-      double[] solvedAccel,
-      SolverContext ctx) {
-    double bodyDvX = solvedAccel[0] + nextChassis.omega * nextChassis.vy;
-    double bodyDvY = solvedAccel[1] - nextChassis.omega * nextChassis.vx;
+      SwerveSetpoint prev, MotionSnapshot motion, ForceSnapshot forces, SolverContext ctx) {
+    double dt = ctx.dt();
     double maxAzRadS = profile.maxAzimuthRadPerSec();
     double[] ffNewtons = new double[4];
     double[] ffAccelMps2 = new double[4];
     double[] azimuthVelRadPerSec = new double[4];
     double finalSupplyA = 0.0;
-
     for (int i = 0; i < 4; i++) {
-      nextModules[i] =
-          Math.abs(nextModules[i].velocity) < kIdleWheelSpeedMps
-              ? new SwerveModuleVelocity(0.0, prev.moduleStates[i].angle)
-              : nextModules[i].optimize(prev.moduleStates[i].angle);
-      Translation2d loc = moduleLocations[i];
+      WheelForceMath.ReversalSafeWheel safe =
+          WheelForceMath.optimizeReversalSafe(
+              motion.nextModules[i],
+              prev.moduleStates[i],
+              motion.desiredModules != null ? motion.desiredModules[i] : null,
+              maxAzRadS * dt);
+      motion.nextModules[i] = safe.state();
       azimuthVelRadPerSec[i] =
-          WheelForceMath.computeAzimuthVelocityRadPerSec(
-              discretized.vx - discretized.omega * loc.getY(),
-              discretized.vy + discretized.omega * loc.getX(),
-              bodyDvX - solvedAccel[2] * loc.getY(),
-              bodyDvY + solvedAccel[2] * loc.getX(),
-              maxAzRadS);
-      double fLong = WheelForceMath.longitudinalForce(wheelFx[i], wheelFy[i], nextModules[i].angle);
-      ffNewtons[i] = fLong;
-      ffAccelMps2[i] = (nextModules[i].velocity - prev.moduleStates[i].velocity) / ctx.dt();
+          computeAzimuthRate(safe, prev.moduleStates[i], motion, moduleLocations[i], maxAzRadS, dt);
+      ffNewtons[i] =
+          WheelForceMath.longitudinalForce(forces.fx[i], forces.fy[i], motion.nextModules[i].angle);
+      ffAccelMps2[i] = (motion.nextModules[i].velocity - prev.moduleStates[i].velocity) / dt;
       finalSupplyA +=
-          profile.estimateSupplyCurrentAmps(fLong, nextModules[i].velocity, ctx.battV());
+          profile.estimateSupplyCurrentAmps(
+              ffNewtons[i], motion.nextModules[i].velocity, ctx.battV());
     }
-
     return new SwerveSetpoint(
-        nextChassis, nextModules, ffNewtons, ffAccelMps2, loads, finalSupplyA, azimuthVelRadPerSec);
+        motion.nextChassis,
+        motion.nextModules,
+        ffNewtons,
+        ffAccelMps2,
+        forces.loads,
+        finalSupplyA,
+        azimuthVelRadPerSec);
+  }
+
+  /** Computes azimuth velocity feedforward, using direct geodesic rate when detour-clamped. */
+  private static double computeAzimuthRate(
+      WheelForceMath.ReversalSafeWheel safe,
+      SwerveModuleVelocity prevState,
+      MotionSnapshot motion,
+      Translation2d loc,
+      double maxAzRadS,
+      double dt) {
+    if (safe.detourPrevented()) {
+      return safe.state().angle.minus(prevState.angle).getRadians() / dt;
+    }
+    double bodyDvX = motion.solvedAccel[0] + motion.nextChassis.omega * motion.nextChassis.vy;
+    double bodyDvY = motion.solvedAccel[1] - motion.nextChassis.omega * motion.nextChassis.vx;
+    return WheelForceMath.computeAzimuthVelocityRadPerSec(
+        motion.discretized.vx - motion.discretized.omega * loc.getY(),
+        motion.discretized.vy + motion.discretized.omega * loc.getX(),
+        bodyDvX - motion.solvedAccel[2] * loc.getY(),
+        bodyDvY + motion.solvedAccel[2] * loc.getX(),
+        maxAzRadS);
   }
 }

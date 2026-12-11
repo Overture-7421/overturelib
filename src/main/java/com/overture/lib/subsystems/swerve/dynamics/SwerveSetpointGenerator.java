@@ -156,6 +156,7 @@ public final class SwerveSetpointGenerator {
             : freeMotionSolver.solve(target, prevVel[0], prevVel[1], prevOmega, ctx);
     return setpointBuilder.build(
         prev,
+        target,
         prevVel[0],
         prevVel[1],
         prevOmega,

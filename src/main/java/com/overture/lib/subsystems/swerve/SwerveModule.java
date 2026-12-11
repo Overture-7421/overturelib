@@ -50,6 +50,7 @@ final class SwerveModule {
 
   private final SwerveModuleVelocity latestState = new SwerveModuleVelocity();
   private final SwerveModulePosition latestPosition = new SwerveModulePosition();
+  private volatile SwerveModuleVelocity latestStateSnapshot = new SwerveModuleVelocity();
   private volatile double latestTurnVelocityRps;
 
   /** Constructs a swerve module backed by an injected {@link SwerveModuleIO} seam. */
@@ -152,7 +153,7 @@ final class SwerveModule {
     ConditionedCommand cond =
         conditionCommand(
             command,
-            latestState,
+            latestStateSnapshot,
             latestTurnVelocityRps,
             config.turnDeadbandDegrees(),
             forceAngleAndBrake);
@@ -251,12 +252,17 @@ final class SwerveModule {
   }
 
   /**
-   * Updates the cached measured steer angular velocity from the high-rate odometry thread so 100 Hz
-   * mid-tick drive commands apply fresh steer-coupling compensation.
+   * Updates the cached measured module velocity, azimuth angle, and steer angular velocity from the
+   * high-rate odometry thread so 100 Hz mid-tick drive and azimuth commands always optimize against
+   * fresh 250 Hz measurements even if the 50 Hz main loop stalls.
    *
+   * @param measuredState fresh uncoupled module velocity and steer angle
    * @param turnVelocityRps measured steer azimuth angular velocity, in rotations per second
    */
-  void updateMeasuredTurnVelocityRps(double turnVelocityRps) {
+  void updateMeasuredState(SwerveModuleVelocity measuredState, double turnVelocityRps) {
+    if (measuredState != null && measuredState.angle != null) {
+      latestStateSnapshot = measuredState;
+    }
     if (Double.isFinite(turnVelocityRps)) {
       latestTurnVelocityRps = turnVelocityRps;
     }
@@ -283,8 +289,10 @@ final class SwerveModule {
             inputs.turnVelocityRps,
             config.couplingGearRatio(),
             config.driveGearRatio());
-    latestState.velocity = wheelVelRps * wheelCircumferenceMeters;
+    double wheelVelMps = wheelVelRps * wheelCircumferenceMeters;
+    latestState.velocity = wheelVelMps;
     latestState.angle = angle;
+    latestStateSnapshot = new SwerveModuleVelocity(wheelVelMps, angle);
     latestPosition.distance = wheelPosRot * wheelCircumferenceMeters;
     latestPosition.angle = angle;
   }

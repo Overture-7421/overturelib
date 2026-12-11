@@ -157,14 +157,16 @@ class YawRateDampingTest {
       assertFalse(chassis.isYawRateDampingActive());
       assertEquals(0.0, chassis.getLastYawRateDampingOmegaRadPerSec(), 1e-9);
 
-      // Aiming ends with robot stationary at +45 deg -> zero snap-back toward 0 deg.
-      io.gyroOmegaRadPerSec = 0.0;
+      // Aiming ends with robot stationary at +45 deg and slight residual gyro drift (0.12 rad/s)
+      // -> stationary disarm keeps damping inactive so modules do not snap to +/-45 deg.
+      io.gyroOmegaRadPerSec = 0.12;
       now[0] += 0.02;
       chassis.periodic();
       chassis.setTargetSpeeds(new ChassisVelocities());
       chassis.flushOutputs();
-      assertTrue(chassis.isYawRateDampingActive());
+      assertFalse(chassis.isYawRateDampingActive());
       assertEquals(0.0, chassis.getLastYawRateDampingOmegaRadPerSec(), 1e-9);
+      assertEquals(0.0, io.lastCommandedChassisSpeeds(cfg).omega, 1e-6);
 
       // Autonomous mode -> built-in damping bypasses cleanly.
       teleop[0] = false;

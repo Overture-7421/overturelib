@@ -261,4 +261,39 @@ class SwerveDynamicsTest {
     double ay = (next.chassisSpeeds.vy - sp.chassisSpeeds.vy) / 0.02;
     assertTrue(ay > 6.0, "Expected crisp centripetal cornering accel at top speed, got ay=" + ay);
   }
+
+  @Test
+  void offAxisReversalFlipsWheelDriveDirectionInsteadOfSweepingAzimuth180Degrees() {
+    ChassisProfile p = shelbyProfile();
+    SwerveSetpointGenerator gen = new SwerveSetpointGenerator(p, kinematicsOf(p));
+    Rotation2d[] zeros = {Rotation2d.ZERO, Rotation2d.ZERO, Rotation2d.ZERO, Rotation2d.ZERO};
+    SwerveSetpoint sp = SwerveSetpoint.stationary(zeros, p.massKg());
+
+    // Cruise forward with small lateral drift (+3.0, +0.35) m/s.
+    for (int i = 0; i < 40; i++) {
+      sp = gen.generate(sp, new ChassisVelocities(3.0, 0.35, 0.0), 0.01, 12.0, 1.1, 120.0, null);
+    }
+    Rotation2d[] initialAngles = new Rotation2d[4];
+    for (int m = 0; m < 4; m++) {
+      initialAngles[m] = sp.moduleStates[m].angle;
+    }
+
+    // Reverse stick with slightly different lateral offset (-3.0, +0.15) m/s so the 2D velocity
+    // vector passes close to the origin on one side: azimuths must stay near their original line
+    // and invert wheel velocity instead of sweeping 180 degrees around the detour arc.
+    double maxSwingDeg = 0.0;
+    for (int i = 0; i < 80; i++) {
+      sp = gen.generate(sp, new ChassisVelocities(-3.0, 0.15, 0.0), 0.01, 12.0, 1.1, 120.0, null);
+      for (int m = 0; m < 4; m++) {
+        double deltaDeg = Math.abs(sp.moduleStates[m].angle.minus(initialAngles[m]).getDegrees());
+        maxSwingDeg = Math.max(maxSwingDeg, deltaDeg);
+      }
+    }
+    assertTrue(
+        maxSwingDeg < 30.0,
+        "Expected wheel drive reversal with <30 deg azimuth swing, got " + maxSwingDeg + " deg");
+    assertTrue(
+        sp.chassisSpeeds.vx < -2.5,
+        "Expected crisp reversal to -2.5 m/s, got vx=" + sp.chassisSpeeds.vx);
+  }
 }

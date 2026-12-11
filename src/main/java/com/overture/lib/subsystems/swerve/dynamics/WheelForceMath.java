@@ -7,18 +7,102 @@ package com.overture.lib.subsystems.swerve.dynamics;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
 
 /**
- * Package-private pure wheel-force allocation, azimuth velocity feedforward, and pivot
- * discretization math helpers for {@link SwerveSetpointGenerator}.
+ * Package-private pure wheel-force allocation, reversal-safe azimuth optimization, azimuth velocity
+ * feedforward, and pivot discretization math helpers for {@link SwerveSetpointGenerator}.
  */
 final class WheelForceMath {
+  /** Wheel speed deadband below which prior azimuth angles are held unchanged, in m/s. */
+  static final double kIdleWheelSpeedMps = 0.025;
+
   private static final double kEps = 1e-6;
   private static final double kMinWheelSpeedSqForAzimuthFf = 0.0025;
   private static final double kAzimuthFfDamping = 0.01;
+  private static final double kMinReversalDesiredSpeedMps = 0.15;
+  private static final double kMaxDetourSpeedMps = 1.80;
+  private static final double kMaxPostCrossSpeedMps = 1.25;
+  private static final double kMaxDetourLateralSpeedMps = 1.05;
+  private static final double kMaxReversalAxisAngleRad = Math.toRadians(45.0);
+  private static final double kAlignedAxisAngleRad = Math.toRadians(6.0);
+  private static final double kMinDetourMarginRad = Math.toRadians(0.5);
+
+  /**
+   * Result of reversal-safe module optimization.
+   *
+   * @param state optimized (or reversal-axis-projected) module velocity and azimuth angle
+   * @param detourPrevented {@code true} when an idle hold or near-zero reversal detour clamp fired
+   */
+  record ReversalSafeWheel(SwerveModuleVelocity state, boolean detourPrevented) {}
 
   /** Utility class; not instantiable. */
   private WheelForceMath() {}
+
+  /**
+   * Optimizes {@code nextRaw} against {@code prevState} while holding azimuth at idle speeds and
+   * preventing near-zero 2D velocity sweeps on direction reversals from spinning the azimuth ~180
+   * degrees around instead of reversing drive polarity.
+   *
+   * @param nextRaw unoptimized next-tick wheel velocity and angle
+   * @param prevState wheel velocity and azimuth angle from the previous feasible setpoint
+   * @param desiredRaw unoptimized target wheel velocity from the driver/controller goal (nullable)
+   * @param maxAzimuthStepRad maximum direct azimuth step toward the optimized goal angle, in rad
+   * @return reversal-safe wheel state and whether a detour clamp or idle hold was applied
+   */
+  static ReversalSafeWheel optimizeReversalSafe(
+      SwerveModuleVelocity nextRaw,
+      SwerveModuleVelocity prevState,
+      SwerveModuleVelocity desiredRaw,
+      double maxAzimuthStepRad) {
+    Rotation2d prevAngle = prevState.angle;
+    if (Math.abs(nextRaw.velocity) < kIdleWheelSpeedMps) {
+      return new ReversalSafeWheel(new SwerveModuleVelocity(0.0, prevAngle), true);
+    }
+    double rawUx = nextRaw.velocity * nextRaw.angle.getCos();
+    double rawUy = nextRaw.velocity * nextRaw.angle.getSin();
+    SwerveModuleVelocity optNext = nextRaw.optimize(prevAngle);
+    if (desiredRaw == null
+        || Math.abs(desiredRaw.velocity) < kMinReversalDesiredSpeedMps
+        || Math.abs(optNext.velocity) >= kMaxDetourSpeedMps) {
+      return new ReversalSafeWheel(optNext, false);
+    }
+    SwerveModuleVelocity desOpt = desiredRaw.optimize(prevAngle);
+    if (!isReversalDetour(prevState, optNext, desOpt)) {
+      return new ReversalSafeWheel(optNext, false);
+    }
+    double stepLimit =
+        Double.isFinite(maxAzimuthStepRad) && maxAzimuthStepRad >= 0.0
+            ? maxAzimuthStepRad
+            : Math.PI;
+    Rotation2d directAngle =
+        stepLimit == 0.0
+            ? prevAngle
+            : prevAngle.plus(
+                Rotation2d.fromRadians(
+                    Math.clamp(desOpt.angle.minus(prevAngle).getRadians(), -stepLimit, stepLimit)));
+    double directCos = directAngle.getCos();
+    double directSin = directAngle.getSin();
+    if (Math.abs(-rawUx * directSin + rawUy * directCos) > kMaxDetourLateralSpeedMps) {
+      return new ReversalSafeWheel(optNext, false);
+    }
+    return new ReversalSafeWheel(
+        new SwerveModuleVelocity(rawUx * directCos + rawUy * directSin, directAngle), true);
+  }
+
+  /** Returns true when {@code optNext} detours away from a nearly collinear reversal axis. */
+  private static boolean isReversalDetour(
+      SwerveModuleVelocity prevState, SwerveModuleVelocity optNext, SwerveModuleVelocity desOpt) {
+    Rotation2d prevAngle = prevState.angle;
+    double prevToDes = Math.abs(desOpt.angle.minus(prevAngle).getRadians());
+    double nextToDes = Math.abs(optNext.angle.minus(desOpt.angle).getRadians());
+    boolean opposingDrive = prevState.velocity * desOpt.velocity < 0.0;
+    boolean postCrossAligned =
+        prevToDes < kAlignedAxisAngleRad && Math.abs(optNext.velocity) < kMaxPostCrossSpeedMps;
+    return prevToDes <= kMaxReversalAxisAngleRad
+        && nextToDes > prevToDes + kMinDetourMarginRad
+        && (opposingDrive || postCrossAligned);
+  }
 
   /**
    * Computes per-wheel combined tire-friction and motor-stator force limits in Newtons.

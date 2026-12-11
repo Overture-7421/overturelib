@@ -54,8 +54,11 @@ import org.wpilib.units.measure.Voltage;
 final class PhoenixMechanismIO implements MechanismIO {
   private static final double kSlowSignalHz = 4.0;
   private static final double kMediumSignalHz = 50.0;
+  private static final double kRioCurrentSignalHz = 25.0;
   private static final double kFollowerLeaderSignalHz = 100.0;
+  private static final double kRioFollowerLeaderSignalHz = 50.0;
   private static final double kRemoteSensorSignalHz = 100.0;
+  private static final double kRioRemoteSensorSignalHz = 50.0;
   private static final double kConfigApplyTimeoutSec = 0.05;
 
   private final OverTalonFX leader;
@@ -155,9 +158,13 @@ final class PhoenixMechanismIO implements MechanismIO {
    * batched refresh each tick.
    */
   private BaseStatusSignal[] collectAndConfigureSignals(MechanismMotorConfig config) {
+    boolean canFd = config.canBus().isNetworkFD();
+    double currentHz = canFd ? kMediumSignalHz : kRioCurrentSignalHz;
+    double posHz = canFd ? config.positionUpdateHz() : Math.min(config.positionUpdateHz(), 50.0);
+    double velHz = canFd ? config.velocityUpdateHz() : Math.min(config.velocityUpdateHz(), 50.0);
     List<BaseStatusSignal> all = new ArrayList<>(4 + allMotors.length * 3);
-    positionSignal.setUpdateFrequency(config.positionUpdateHz());
-    velocitySignal.setUpdateFrequency(config.velocityUpdateHz());
+    positionSignal.setUpdateFrequency(posHz);
+    velocitySignal.setUpdateFrequency(velHz);
     voltageSignal.setUpdateFrequency(kMediumSignalHz);
     all.add(positionSignal);
     all.add(velocitySignal);
@@ -167,28 +174,32 @@ final class PhoenixMechanismIO implements MechanismIO {
       supplySignals[i] = allMotors[i].getSupplyCurrent(false);
       statorSignals[i] = allMotors[i].getStatorCurrent(false);
       tempSignals[i] = allMotors[i].getDeviceTemp(false);
-      supplySignals[i].setUpdateFrequency(kMediumSignalHz);
-      statorSignals[i].setUpdateFrequency(kMediumSignalHz);
+      supplySignals[i].setUpdateFrequency(currentHz);
+      statorSignals[i].setUpdateFrequency(currentHz);
       tempSignals[i].setUpdateFrequency(kSlowSignalHz);
       all.add(supplySignals[i]);
       all.add(statorSignals[i]);
       all.add(tempSignals[i]);
     }
     if (absEncoderSignal != null) {
-      absEncoderSignal.setUpdateFrequency(config.positionUpdateHz());
+      absEncoderSignal.setUpdateFrequency(posHz);
       all.add(absEncoderSignal);
     }
-    optimizeMechanismBus(config);
+    optimizeMechanismBus(config, canFd);
     return all.toArray(BaseStatusSignal[]::new);
   }
 
   /**
    * Preserves follower leader outputs and fused/remote CANcoder feedback signals before optimizing
-   * all unused mechanism signals down to CTRE's default 4 Hz logging floor.
+   * all unused mechanism signals down to CTRE's default 4 Hz logging floor. Uses 50 Hz caps on
+   * standard 1 Mbps RIO CAN 2.0 buses to avoid bus saturation and remote-sensor timeouts.
    */
-  private void optimizeMechanismBus(MechanismMotorConfig config) {
+  private void optimizeMechanismBus(MechanismMotorConfig config, boolean canFd) {
     if (allMotors.length > 1) {
-      double leaderHz = Math.max(config.positionUpdateHz(), kFollowerLeaderSignalHz);
+      double leaderHz =
+          canFd
+              ? Math.max(config.positionUpdateHz(), kFollowerLeaderSignalHz)
+              : kRioFollowerLeaderSignalHz;
       BaseStatusSignal.setUpdateFrequencyForAll(
           leaderHz, leader.getDutyCycle(false), voltageSignal, leader.getTorqueCurrent(false));
     }
@@ -196,9 +207,13 @@ final class PhoenixMechanismIO implements MechanismIO {
     if (absoluteEncoder != null && absCfg != null) {
       if (absCfg.mode() == AbsoluteEncoderConfig.FeedbackMode.FUSED_CANCODER
           || absCfg.mode() == AbsoluteEncoderConfig.FeedbackMode.REMOTE_CANCODER) {
-        double remoteHz = Math.max(config.positionUpdateHz(), kRemoteSensorSignalHz);
+        double remoteHz =
+            canFd
+                ? Math.max(config.positionUpdateHz(), kRemoteSensorSignalHz)
+                : kRioRemoteSensorSignalHz;
         BaseStatusSignal.setUpdateFrequencyForAll(
             remoteHz, absoluteEncoder.getPosition(false), absoluteEncoder.getVelocity(false));
+        absoluteEncoder.getMagnetHealth(false).setUpdateFrequency(kSlowSignalHz);
       }
       PhoenixUtil.tryUntilOK(
           PhoenixUtil.kDefaultBootAttempts, absoluteEncoder::optimizeBusUtilization);

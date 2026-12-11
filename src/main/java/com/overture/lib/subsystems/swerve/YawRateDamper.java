@@ -16,6 +16,9 @@ import org.wpilib.math.kinematics.ChassisVelocities;
  */
 final class YawRateDamper {
   private static final double kExternalOmegaOverrideRadPerSec = 0.02;
+  private static final double kStationaryDesiredSpeedMps = 0.05;
+  private static final double kStationaryMeasuredSpeedMps = 0.15;
+  private static final double kStationaryDisarmOmegaRadPerSec = 0.25;
 
   private final YawRateDampingMath.Config config;
   private final BooleanSupplier teleopSupplier;
@@ -53,27 +56,38 @@ final class YawRateDamper {
 
   /**
    * Applies low-pass gyro yaw-rate damping in teleop when no rotation, X-mode, or high-rate
-   * path/pose controller is active, returning {@code desired} or a damped copy.
+   * path/pose controller is active, returning {@code desired} or a damped copy. Disarms when the
+   * chassis is stationary with small residual yaw rate so stopping never snaps wheel azimuths onto
+   * a pure-rotation circle.
    */
   ChassisVelocities apply(
       ChassisVelocities desired,
+      ChassisVelocities measuredSpeeds,
       boolean enabled,
       ControlIntent intent,
       double gyroOmegaRadPerSec,
-      double fallbackWheelOmegaRadPerSec,
       double dtSeconds) {
     if (!config.isEnabled()) {
       reset();
       return desired;
     }
+    double measuredOmega =
+        Double.isFinite(gyroOmegaRadPerSec) ? gyroOmegaRadPerSec : measuredSpeeds.omega;
+    boolean stationarySmallDrift =
+        StandstillMath.isStopped(desired.vx, desired.vy, 0.0, kStationaryDesiredSpeedMps, 1.0)
+            && StandstillMath.isStopped(
+                measuredSpeeds.vx,
+                measuredSpeeds.vy,
+                measuredOmega,
+                kStationaryMeasuredSpeedMps,
+                kStationaryDisarmOmegaRadPerSec);
     boolean armed =
         enabled
             && teleopSupplier.getAsBoolean()
             && !intent.xMode()
             && intent.highRateController() == null
-            && Math.abs(desired.omega) <= kExternalOmegaOverrideRadPerSec;
-    double measuredOmega =
-        Double.isFinite(gyroOmegaRadPerSec) ? gyroOmegaRadPerSec : fallbackWheelOmegaRadPerSec;
+            && Math.abs(desired.omega) <= kExternalOmegaOverrideRadPerSec
+            && !stationarySmallDrift;
     YawRateDampingMath.Result result =
         YawRateDampingMath.step(filteredOmegaRadPerSec, armed, measuredOmega, dtSeconds, config);
     active = result.active();
