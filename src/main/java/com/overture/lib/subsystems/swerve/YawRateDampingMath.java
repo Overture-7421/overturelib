@@ -5,7 +5,7 @@
 package com.overture.lib.subsystems.swerve;
 
 import java.util.Objects;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 /**
  * Pure gyro yaw-rate damping math for {@link SwerveChassis}'s built-in 100 Hz teleop damper.
@@ -23,7 +23,7 @@ import org.wpilib.math.util.Units;
  */
 public final class YawRateDampingMath {
   /** Default measured yaw-rate deadband suppressing stationary gyro noise, in rad/s (1.5 deg/s). */
-  public static final double kDefaultOmegaDeadbandRadPerSec = Units.degreesToRadians(1.5);
+  public static final double kDefaultOmegaDeadbandRadPerSec = UnitConversions.degreesToRadians(1.5);
 
   /** Default dimensionless DC gyro yaw-rate damping gain ({@code omega_cmd = -kD * excess}). */
   public static final double kDefaultDampingGain = 2.5;

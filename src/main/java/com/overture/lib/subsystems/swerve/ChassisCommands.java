@@ -100,14 +100,15 @@ final class ChassisCommands {
   }
 
   /**
-   * Builds an instant command resetting chassis heading away from the active alliance wall.
+   * Builds an instant command resetting chassis heading away from the active alliance wall ({@code
+   * 180 deg} on Blue facing {@code -X}, {@code 0 deg} on Red facing {@code +X} under WPILib 2027).
    *
    * @param chassis target swerve chassis
    * @return heading reset command
    */
   static Command resetHeadingCommand(SwerveChassis chassis) {
     return Commands.runOnce(
-        () -> chassis.resetHeading(UtilityFunctions.isRedAlliance() ? 180.0 : 0.0));
+        () -> chassis.resetHeading(UtilityFunctions.isRedAlliance() ? 0.0 : 180.0));
   }
 
   /**

@@ -23,11 +23,11 @@ import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 class CenterOfRotationTest {
-  private static final double kTx = Units.inchesToMeters(11.125);
-  private static final double kTy = Units.inchesToMeters(10.875);
+  private static final double kTx = UnitConversions.inchesToMeters(11.125);
+  private static final double kTy = UnitConversions.inchesToMeters(10.875);
 
   private static ChassisProfile profile() {
     return ChassisProfile.builder()
@@ -38,7 +38,7 @@ class CenterOfRotationTest {
             new Translation2d(kTx, -kTy),
             new Translation2d(-kTx, kTy),
             new Translation2d(-kTx, -kTy))
-        .wheelDiameterMeters(Units.inchesToMeters(4.0))
+        .wheelDiameterMeters(UnitConversions.inchesToMeters(4.0))
         .driveGearRatio(7.03)
         .driveMotor(DCMotor.getKrakenX60Foc(1))
         .statorCurrentLimitAmps(120.0)

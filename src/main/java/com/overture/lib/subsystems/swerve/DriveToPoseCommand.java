@@ -15,7 +15,7 @@ import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.kinematics.ChassisVelocities;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.system.Timer;
 
 /**
@@ -34,7 +34,7 @@ import org.wpilib.system.Timer;
 public final class DriveToPoseCommand extends Command {
   private static final double kDefaultLinearKp = 4.0;
   private static final double kDefaultPosToleranceMeters = 0.02;
-  private static final double kDefaultHeadingToleranceRad = Units.degreesToRadians(1.0);
+  private static final double kDefaultHeadingToleranceRad = UnitConversions.degreesToRadians(1.0);
   private static final double kDefaultFfMinRadiusMeters = 0.10;
   private static final double kDefaultFfMaxRadiusMeters = 0.80;
   private static final double kVelocityDeadbandMeters = 0.005;
@@ -416,7 +416,7 @@ public final class DriveToPoseCommand extends Command {
         "/Swerve/DriveToPose/DistanceMeters", lastDistanceMeters, "m", Logging.Destination.BOTH);
     Logging.logDouble(
         "/Swerve/DriveToPose/HeadingErrorDeg",
-        Units.radiansToDegrees(lastHeadingErrorRad),
+        UnitConversions.radiansToDegrees(lastHeadingErrorRad),
         "deg",
         Logging.Destination.LOG_ONLY);
     Logging.logBoolean("/Swerve/DriveToPose/AtGoal", atGoal, Logging.Destination.BOTH);

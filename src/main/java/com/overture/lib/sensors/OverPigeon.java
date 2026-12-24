@@ -14,7 +14,7 @@ import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.util.Alert;
 
 /**
@@ -213,9 +213,9 @@ public class OverPigeon implements AutoCloseable {
   public static Rotation3d mountPoseToRobotRotation(MountPoseConfigs mountPose) {
     Objects.requireNonNull(mountPose, "mountPose");
     return new Rotation3d(
-        Units.degreesToRadians(mountPose.MountPoseRoll),
-        Units.degreesToRadians(-mountPose.MountPosePitch),
-        Units.degreesToRadians(-mountPose.MountPoseYaw));
+        UnitConversions.degreesToRadians(mountPose.MountPoseRoll),
+        UnitConversions.degreesToRadians(-mountPose.MountPosePitch),
+        UnitConversions.degreesToRadians(-mountPose.MountPoseYaw));
   }
 
   /**
@@ -363,8 +363,8 @@ public class OverPigeon implements AutoCloseable {
   public Translation3d getCachedLinearAcceleration3dMetersPerSecondSquared() {
     if (io.hasSimAccelChannel()) {
       io.readCachedSimAccel(simAccelSample);
-      double rollRad = Units.degreesToRadians(simAccelSample.rollDeg);
-      double pitchRad = Units.degreesToRadians(simAccelSample.pitchDeg);
+      double rollRad = UnitConversions.degreesToRadians(simAccelSample.rollDeg);
+      double pitchRad = UnitConversions.degreesToRadians(simAccelSample.pitchDeg);
       return subtractChassisGravity(
           simAccelSample.properAccelXMps2,
           simAccelSample.properAccelYMps2,
@@ -471,7 +471,7 @@ public class OverPigeon implements AutoCloseable {
    * @return yaw angular velocity in rad/s
    */
   public double getAngularVelocityZRadiansPerSecond() {
-    return Units.degreesToRadians(io.refreshAngularVelocityZDegreesPerSecond());
+    return UnitConversions.degreesToRadians(io.refreshAngularVelocityZDegreesPerSecond());
   }
 
   /**
@@ -525,6 +525,6 @@ public class OverPigeon implements AutoCloseable {
    * @return cached yaw angular velocity in rad/s
    */
   public double getCachedAngularVelocityZRadiansPerSecond() {
-    return Units.degreesToRadians(io.getCachedAngularVelocityZDegreesPerSecond());
+    return UnitConversions.degreesToRadians(io.getCachedAngularVelocityZDegreesPerSecond());
   }
 }

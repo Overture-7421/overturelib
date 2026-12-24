@@ -1,22 +1,22 @@
 # OvertureLib
 
-Team 7421's Java vendor library for FRC, built against **WPILib 2027** (`2027.0.0-alpha-8`,
+Team 7421's Java vendor library for FRC, built against **WPILib 2027** (`2027.1-1.0-beta`,
 for Systemcore) on **Java 25**.
 
 ## Versions
 
-WPILib 2027 alphas rename packages and classes between releases, so every dependency is pinned
-to one compatible alpha set:
+WPILib 2027 pre-releases rename packages and classes between releases, so every dependency is
+pinned to one compatible release set:
 
 | Piece | Version | Where |
 | ----- | ------- | ----- |
-| WPILib | `2027.0.0-alpha-8` | `wpilibVersion` in `build.gradle` |
-| `wpilibYear` | `2027_alpha7` | `OvertureLib.json` (GradleRIO alpha-8 keeps `2027_alpha7` for vendordep compatibility) |
-| CTRE Phoenix 6 | `26.70.0-alpha-2` | `vendordeps/Phoenix6-26.70.0-alpha-2.json` |
-| PhotonLib | `dev-v2027.0.0-alpha-2-88-g14cc2298` | `vendordeps/photonlib.json` |
+| WPILib | `2027.1-1.0-beta` | `wpilibVersion` in `build.gradle` |
+| `wpilibVersion` | `2027.1-1` | `OvertureLib.json` |
+| CTRE Phoenix 6 | `27.0.0-beta-1` | `vendordeps/Phoenix6-27.0.0-beta-1.json` |
+| PhotonLib | `dev-v2027.0.0-alpha-2-112-g319fc015` | `vendordeps/photonlib.json` |
 | Commands v2 | ships with WPILib | `vendordeps/CommandsV2.json` |
 
-Move all rows together when upgrading to Beta 1 or newer releases.
+Move all rows together when upgrading to newer beta or kickoff releases.
 
 ## Package Layout
 

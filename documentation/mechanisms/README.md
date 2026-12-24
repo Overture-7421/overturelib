@@ -328,7 +328,7 @@ FlywheelMechanism flywheel = new FlywheelMechanism(
     FlywheelMechanism.Config.builder("Shooter", 22, mechBus)
         .addFollower(23, true) // mirrored second motor on the opposite side
         .gearRatio(5.0 / 3.0)
-        .wheelDiameterMeters(Units.inchesToMeters(4.0))
+        .wheelDiameterMeters(UnitConversions.inchesToMeters(4.0))
         .idleVelocityRps(18.0)
         .toleranceRps(3.5)
         .pid(1.2, 0.0, 0.0)

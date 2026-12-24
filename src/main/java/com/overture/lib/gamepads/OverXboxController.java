@@ -82,15 +82,15 @@ public class OverXboxController extends CommandXboxController {
   }
 
   /**
-   * Returns the alliance-aware 2D field-oriented right-stick vector in {@code [-1, 1]^2}, where
-   * {@code +X} points away from the blue wall and {@code +Y} points toward blue left (automatically
-   * negated on Red). Use this for field-relative directional inputs like {@code
-   * SwerveChassis.dodge(...)}.
+   * Returns the alliance-aware 2D field-oriented right-stick vector in {@code [-1, 1]^2} under the
+   * WPILib 2027 standard, where {@code +X} points toward the blue wall and {@code +Y} points toward
+   * red left / blue right (negated on Blue, positive on Red). Use this for field-relative
+   * directional inputs like {@code SwerveChassis.dodge(...)}.
    *
    * @return field-oriented 2D right-stick vector in {@code [-1, 1]^2}
    */
   public Translation2d getFieldOrientedRightStick() {
-    double alliance = UtilityFunctions.isRedAlliance() ? -1.0 : 1.0;
+    double alliance = UtilityFunctions.isRedAlliance() ? 1.0 : -1.0;
     return new Translation2d(alliance * -getRightY(), alliance * -getRightX());
   }
 

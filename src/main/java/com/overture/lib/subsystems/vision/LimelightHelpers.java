@@ -17,7 +17,7 @@ import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.net.PortForwarder;
 import org.wpilib.networktables.DoubleArrayEntry;
 import org.wpilib.networktables.NetworkTable;
@@ -806,9 +806,9 @@ public class LimelightHelpers {
     return new Pose3d(
         new Translation3d(inData[0], inData[1], inData[2]),
         new Rotation3d(
-            Units.degreesToRadians(inData[3]),
-            Units.degreesToRadians(inData[4]),
-            Units.degreesToRadians(inData[5])));
+            UnitConversions.degreesToRadians(inData[3]),
+            UnitConversions.degreesToRadians(inData[4]),
+            UnitConversions.degreesToRadians(inData[5])));
   }
 
   /**
@@ -825,7 +825,7 @@ public class LimelightHelpers {
       return new Pose2d();
     }
     Translation2d tran2d = new Translation2d(inData[0], inData[1]);
-    Rotation2d r2d = new Rotation2d(Units.degreesToRadians(inData[5]));
+    Rotation2d r2d = new Rotation2d(UnitConversions.degreesToRadians(inData[5]));
     return new Pose2d(tran2d, r2d);
   }
 
@@ -841,9 +841,9 @@ public class LimelightHelpers {
     result[0] = pose.getTranslation().getX();
     result[1] = pose.getTranslation().getY();
     result[2] = pose.getTranslation().getZ();
-    result[3] = Units.radiansToDegrees(pose.getRotation().getX());
-    result[4] = Units.radiansToDegrees(pose.getRotation().getY());
-    result[5] = Units.radiansToDegrees(pose.getRotation().getZ());
+    result[3] = UnitConversions.radiansToDegrees(pose.getRotation().getX());
+    result[4] = UnitConversions.radiansToDegrees(pose.getRotation().getY());
+    result[5] = UnitConversions.radiansToDegrees(pose.getRotation().getZ());
     return result;
   }
 
@@ -860,9 +860,9 @@ public class LimelightHelpers {
     result[0] = pose.getTranslation().getX();
     result[1] = pose.getTranslation().getY();
     result[2] = 0;
-    result[3] = Units.radiansToDegrees(0);
-    result[4] = Units.radiansToDegrees(0);
-    result[5] = Units.radiansToDegrees(pose.getRotation().getRadians());
+    result[3] = UnitConversions.radiansToDegrees(0);
+    result[4] = UnitConversions.radiansToDegrees(0);
+    result[5] = UnitConversions.radiansToDegrees(pose.getRotation().getRadians());
     return result;
   }
 

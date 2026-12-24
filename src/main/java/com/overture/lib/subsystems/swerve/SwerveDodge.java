@@ -13,7 +13,7 @@ import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.util.MathUtil;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.tunable.ComplexTunable;
 import org.wpilib.tunable.TunableConfig;
 import org.wpilib.tunable.TunableOption;
@@ -67,9 +67,6 @@ public final class SwerveDodge {
 
     /** Safety timeout for an active dodge arc if physically blocked (seconds). */
     public double maxArcDurationSeconds = 2.25;
-
-    /** Standard FRC field width used only as a dead-parallel tie-breaker (meters). */
-    public double fieldWidthMeters = 8.07;
 
     /**
      * Returns the WPILib Tunables type identifier ({@code "SwerveDodge"}). Called automatically
@@ -404,7 +401,9 @@ public final class SwerveDodge {
               && Math.abs(unwrappedYawRad) < 0.15
               && stalled;
       boolean settledAtEnd =
-          !arcInFlight && Math.abs(latErr) < 0.05 && Math.abs(yawErr) < Units.degreesToRadians(6.0);
+          !arcInFlight
+              && Math.abs(latErr) < 0.05
+              && Math.abs(yawErr) < UnitConversions.degreesToRadians(6.0);
       boolean settleTimeout = arcElapsedSeconds >= arcDurationSeconds + 0.24;
       boolean hardTimeout = arcElapsedSeconds >= cfg.maxArcDurationSeconds;
       return settledAtEnd || settleTimeout || wedged || hardTimeout;
@@ -461,8 +460,7 @@ public final class SwerveDodge {
       double nx = -fy;
       double ny = fx;
       double proj = unitFlickField.getX() * nx + unitFlickField.getY() * ny;
-      double jukeLeft =
-          DodgeMath.chooseJukeSign(proj, ny, originField.getY(), cfg.fieldWidthMeters);
+      double jukeLeft = DodgeMath.chooseJukeSign(proj, ny, originField.getY());
       dodgeDirField = new Translation2d(jukeLeft * nx, jukeLeft * ny);
       spinSign = -jukeLeft;
 

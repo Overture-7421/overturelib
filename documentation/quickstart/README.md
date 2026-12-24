@@ -46,7 +46,7 @@ public class Robot extends OverRobot {
   }
 
   @Override
-  public void autonomousInit() {
+  public void autonomousStart() {
     autoCommand = container.getAutonomousCommand();
     if (autoCommand != null) {
       CommandScheduler.getInstance().schedule(autoCommand);
@@ -54,7 +54,7 @@ public class Robot extends OverRobot {
   }
 
   @Override
-  public void teleopInit() {
+  public void teleopStart() {
     if (autoCommand != null) {
       autoCommand.cancel();
     }

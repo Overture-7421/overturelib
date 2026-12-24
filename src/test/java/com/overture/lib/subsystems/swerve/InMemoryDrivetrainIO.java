@@ -16,7 +16,7 @@ import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 /**
  * Shared in-memory {@link DrivetrainIO} test adapter replacing per-test handwritten fakes across
@@ -70,7 +70,7 @@ final class InMemoryDrivetrainIO implements DrivetrainIO {
 
   /** Creates a basic in-memory drivetrain I/O without kinematic echo. */
   InMemoryDrivetrainIO() {
-    this(null, false, false, 1.0, Math.PI * Units.inchesToMeters(4.0));
+    this(null, false, false, 1.0, Math.PI * UnitConversions.inchesToMeters(4.0));
   }
 
   /**
@@ -92,7 +92,8 @@ final class InMemoryDrivetrainIO implements DrivetrainIO {
 
   /** Creates an in-memory I/O mirroring feedforward amps into measured stator/supply currents. */
   static InMemoryDrivetrainIO withFeedforwardCurrentEcho() {
-    return new InMemoryDrivetrainIO(null, false, true, 1.0, Math.PI * Units.inchesToMeters(4.0));
+    return new InMemoryDrivetrainIO(
+        null, false, true, 1.0, Math.PI * UnitConversions.inchesToMeters(4.0));
   }
 
   /**

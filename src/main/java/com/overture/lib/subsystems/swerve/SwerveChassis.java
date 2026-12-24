@@ -404,16 +404,18 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * X/Y field position. Use this to re-zero field-oriented drive or when a vision yaw watchdog
    * corrects gyro drift.
    *
-   * @param angleDegrees new field heading in degrees ({@code 0} faces away from the blue wall,
-   *     {@code 180} faces toward the blue wall)
+   * @param angleDegrees new field heading in degrees under WPILib 2027 ({@code 0} faces {@code +X}
+   *     toward the blue wall / away from the red wall, {@code 180} faces {@code -X} away from the
+   *     blue wall)
    */
   public void resetHeading(double angleDegrees) {
     controlLoop.resetHeading(angleDegrees);
   }
 
   /**
-   * Resets only the robot's estimated field heading to {@code 0.0} degrees (facing away from the
-   * blue alliance wall). Call at the end of your {@code Chassis} constructor or during bench tests.
+   * Resets only the robot's estimated field heading to {@code 0.0} degrees (facing {@code +X}
+   * toward the blue alliance wall under WPILib 2027). Call at the end of your {@code Chassis}
+   * constructor or during bench tests.
    */
   public void resetHeading() {
     resetHeading(0.0);
@@ -421,9 +423,9 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
 
   /**
    * Returns an instant command that resets the robot's heading to face straight away from the
-   * current alliance's driver wall ({@code 0 deg} on Blue, {@code 180 deg} on Red). Bind this to a
-   * driver button (such as Back/Start) so the driver can re-zero field-oriented driving at any
-   * time.
+   * current alliance's driver wall ({@code 180 deg} on Blue facing {@code -X}, {@code 0 deg} on Red
+   * facing {@code +X} under WPILib 2027). Bind this to a driver button (such as Back/Start) so the
+   * driver can re-zero field-oriented driving at any time.
    *
    * @return instant command resetting heading for the active alliance
    */
@@ -676,8 +678,8 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
    * suppliers (with automatic spin-skew lead compensation). Use this as the chassis default command
    * for teleop driving in {@code RobotContainer}.
    *
-   * @param vxMps supplier for field-relative X velocity (+X away from blue wall), in m/s
-   * @param vyMps supplier for field-relative Y velocity (+Y toward blue left), in m/s
+   * @param vxMps supplier for field-relative X velocity (+X toward blue wall), in m/s
+   * @param vyMps supplier for field-relative Y velocity (+Y toward red left / blue right), in m/s
    * @param omegaRadPerSec supplier for angular velocity (CCW positive), in rad/s
    * @return default-ready field-oriented drive command
    */

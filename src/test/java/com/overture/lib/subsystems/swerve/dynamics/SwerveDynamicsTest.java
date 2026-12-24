@@ -14,12 +14,12 @@ import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 class SwerveDynamicsTest {
   private static ChassisProfile shelbyProfile() {
-    double tx = Units.inchesToMeters(11.125);
-    double ty = Units.inchesToMeters(10.875);
+    double tx = UnitConversions.inchesToMeters(11.125);
+    double ty = UnitConversions.inchesToMeters(10.875);
     return ChassisProfile.builder()
         .massKg(68.03886)
         .moduleLocations(
@@ -27,7 +27,7 @@ class SwerveDynamicsTest {
             new Translation2d(tx, -ty),
             new Translation2d(-tx, ty),
             new Translation2d(-tx, -ty))
-        .wheelDiameterMeters(Units.inchesToMeters(4.0))
+        .wheelDiameterMeters(UnitConversions.inchesToMeters(4.0))
         .driveGearRatio(7.03)
         .driveMotor(DCMotor.getKrakenX60Foc(1))
         .statorCurrentLimitAmps(80.0)

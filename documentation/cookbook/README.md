@@ -92,8 +92,8 @@ FieldCorridor blueLeftLane = FieldCorridor.between(
     2.5);  // max speed inside the lane (m/s)
 List<FieldCorridor> lanes = List.of(
     blueLeftLane,
-    blueLeftLane.mirroredAcrossWidth(fieldWidthMeters),
-    blueLeftLane.rotated180(fieldLengthMeters, fieldWidthMeters));
+    blueLeftLane.mirroredAcrossWidth(),
+    blueLeftLane.rotated180());
 
 RobotModeTriggers.teleop().whileTrue(chassis.corridorAssist(lanes));
 ```

@@ -12,11 +12,11 @@ import org.wpilib.math.geometry.Translation2d;
  * Year-agnostic geometric definition of a narrow field passage (such as a trench, bridge, or
  * under-structure lane) used by {@link CorridorAssistCommand}.
  *
- * <p>All coordinates and lengths are in meters in the WPILib blue-origin field frame. Use {@link
- * #between(Translation2d, Translation2d, double, double, double)} for the common case where the
- * heading snaps along the corridor centerline, and {@link #rotated180(double, double)} or {@link
- * #mirroredAcrossWidth(double)} to generate alliance/field-symmetric copies without duplicating
- * coordinates.
+ * <p>All coordinates and lengths are in meters in the WPILib 2027 center-origin field frame ({@code
+ * (0, 0)} at field center, {@code +X} toward the blue wall). Use {@link #between(Translation2d,
+ * Translation2d, double, double, double)} for the common case where the heading snaps along the
+ * corridor centerline, and {@link #rotated180()} or {@link #mirroredAcrossWidth()} to generate
+ * alliance/field-symmetric copies without duplicating coordinates.
  *
  * @param startMeters centerline start coordinate, in field meters
  * @param endMeters centerline end coordinate, in field meters
@@ -82,21 +82,15 @@ public record FieldCorridor(
   }
 
   /**
-   * Returns a copy of this corridor rotated 180 degrees around the center of a field with
-   * dimensions {@code fieldLengthMeters x fieldWidthMeters} (standard rotational alliance
-   * symmetry). Use this to build the opposite-alliance corridor from blue-side coordinates.
+   * Returns a copy of this corridor rotated 180 degrees around the field center {@code (0, 0)}
+   * (standard rotational alliance symmetry in the WPILib 2027 frame). Use this to build the
+   * opposite-alliance corridor from blue-side coordinates.
    *
-   * @param fieldLengthMeters total field X length, in meters
-   * @param fieldWidthMeters total field Y width, in meters
    * @return rotationally symmetric corridor
    */
-  public FieldCorridor rotated180(double fieldLengthMeters, double fieldWidthMeters) {
-    Translation2d newStart =
-        new Translation2d(
-            fieldLengthMeters - startMeters.getX(), fieldWidthMeters - startMeters.getY());
-    Translation2d newEnd =
-        new Translation2d(
-            fieldLengthMeters - endMeters.getX(), fieldWidthMeters - endMeters.getY());
+  public FieldCorridor rotated180() {
+    Translation2d newStart = new Translation2d(-startMeters.getX(), -startMeters.getY());
+    Translation2d newEnd = new Translation2d(-endMeters.getX(), -endMeters.getY());
     return new FieldCorridor(
         newStart,
         newEnd,
@@ -108,17 +102,14 @@ public record FieldCorridor(
   }
 
   /**
-   * Returns a copy of this corridor mirrored across the field width midline ({@code y ->
-   * fieldWidthMeters - y}). Use this to generate the matching right/left lane on the same alliance
-   * side.
+   * Returns a copy of this corridor mirrored across the field width midline ({@code y -> -y}). Use
+   * this to generate the matching right/left lane on the same alliance side.
    *
-   * @param fieldWidthMeters total field Y width, in meters
    * @return width-mirrored corridor
    */
-  public FieldCorridor mirroredAcrossWidth(double fieldWidthMeters) {
-    Translation2d newStart =
-        new Translation2d(startMeters.getX(), fieldWidthMeters - startMeters.getY());
-    Translation2d newEnd = new Translation2d(endMeters.getX(), fieldWidthMeters - endMeters.getY());
+  public FieldCorridor mirroredAcrossWidth() {
+    Translation2d newStart = new Translation2d(startMeters.getX(), -startMeters.getY());
+    Translation2d newEnd = new Translation2d(endMeters.getX(), -endMeters.getY());
     return new FieldCorridor(
         newStart,
         newEnd,

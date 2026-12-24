@@ -34,7 +34,7 @@ import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.kinematics.ChassisVelocities;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.tunable.MockTunableBackend;
 import org.wpilib.tunable.TunableRegistry;
 
@@ -231,9 +231,9 @@ class OverVisionTest {
                 0.05,
                 0.38,
                 new Rotation3d(
-                    Units.degreesToRadians(2.0),
-                    Units.degreesToRadians(-15.0),
-                    Units.degreesToRadians(180.0))));
+                    UnitConversions.degreesToRadians(2.0),
+                    UnitConversions.degreesToRadians(-15.0),
+                    UnitConversions.degreesToRadians(180.0))));
 
     CameraConfig llCfg =
         CameraConfig.limelight("limelight-turret", turretTransform::get)

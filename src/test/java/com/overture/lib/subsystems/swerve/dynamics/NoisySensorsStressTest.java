@@ -21,7 +21,7 @@ import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 /**
  * Stress-tests the swerve dynamics, online grip/battery estimators, and slip-aware pose estimator
@@ -30,8 +30,8 @@ import org.wpilib.math.util.Units;
  */
 class NoisySensorsStressTest {
   private static ChassisProfile profile() {
-    double tx = Units.inchesToMeters(11.125);
-    double ty = Units.inchesToMeters(10.875);
+    double tx = UnitConversions.inchesToMeters(11.125);
+    double ty = UnitConversions.inchesToMeters(10.875);
     return ChassisProfile.builder()
         .massKg(68.04)
         .moduleLocations(
@@ -39,7 +39,7 @@ class NoisySensorsStressTest {
             new Translation2d(tx, -ty),
             new Translation2d(-tx, ty),
             new Translation2d(-tx, -ty))
-        .wheelDiameterMeters(Units.inchesToMeters(4.0))
+        .wheelDiameterMeters(UnitConversions.inchesToMeters(4.0))
         .driveGearRatio(7.03)
         .driveMotor(DCMotor.getKrakenX60Foc(1))
         .statorCurrentLimitAmps(80.0)

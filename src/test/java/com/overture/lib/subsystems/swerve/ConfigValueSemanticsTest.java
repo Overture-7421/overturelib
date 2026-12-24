@@ -13,7 +13,7 @@ import com.ctre.phoenix6.signals.NeutralModeValue;
 import com.overture.lib.sensors.CanCoderConfig;
 import org.junit.jupiter.api.Test;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 /**
  * Pins value semantics and single-pass configuration resolution for {@link SwerveChassisConfig},
@@ -28,13 +28,14 @@ class ConfigValueSemanticsTest {
         SwerveChassisConfig.builder()
             .canBus("OverCANivore")
             .pigeonId(13)
-            .moduleGeometryMeters(Units.inchesToMeters(22.25), Units.inchesToMeters(21.75))
+            .moduleGeometryMeters(
+                UnitConversions.inchesToMeters(22.25), UnitConversions.inchesToMeters(21.75))
             .drivetrain(
                 DCMotor.getKrakenX60Foc(1),
                 DCMotor.getKrakenX44Foc(1),
                 7.03,
                 287.0 / 11.0,
-                Units.inchesToMeters(4.0))
+                UnitConversions.inchesToMeters(4.0))
             .currentLimitsAmps(110.0, 55.0)
             .driveSlot1(Double.NaN, 2.2, 0.42)
             .configureDriveMotor(d -> d.ClosedLoopRamps.withVoltageClosedLoopRampPeriod(0.05))

@@ -10,7 +10,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.util.Alert;
 
 /**
@@ -162,7 +162,7 @@ public final class StartPoseAlert implements AutoCloseable {
         Logging.Destination.BOTH);
     Logging.logDouble(
         "/Swerve/StartPoseAlert/HeadingErrorDeg",
-        Units.radiansToDegrees(lastHeadingErrorRadians),
+        UnitConversions.radiansToDegrees(lastHeadingErrorRadians),
         "deg",
         Logging.Destination.BOTH);
   }

@@ -13,10 +13,11 @@ import org.wpilib.math.kinematics.ChassisVelocities;
  * Moves field coordinates from one alliance to the other, and from one side of the field to the
  * other.
  *
- * <p>Robot code is written once, in blue alliance coordinates: the origin in the corner to the
- * right of the blue drivers, x growing towards the red wall and y growing to their left. {@code
- * flip} takes a position, heading, pose or field relative speed written that way and returns the
- * one that means the same thing for the red alliance, still measured from the blue origin.
+ * <p>Robot code is written once, in blue alliance coordinates under the WPILib 2027 standard: the
+ * origin {@code (0, 0)} is at the center of the field, {@code +X} points toward the blue alliance
+ * wall, and {@code +Y} points to the left when facing {@code +X} (blue drivers' right, red drivers'
+ * left). {@code flip} takes a position, heading, pose, or field-relative speed written that way and
+ * returns the one that means the same thing for the red alliance, in the same center-origin frame.
  *
  * <p>This is the arithmetic PathPlanner's and BLine's FlippingUtil do, with the same field size, so
  * a target flipped here lands exactly where a path flipped by either of them does. It lives in the
@@ -96,18 +97,18 @@ public final class AllianceFlip {
   }
 
   /**
-   * Unconditionally flips a field position from one alliance's half to the other. Use this when
-   * precomputing red-side landmarks from blue constants; for runtime code that should follow the
-   * current Driver Station alliance, prefer {@link #flipIfRed(Translation2d)}.
+   * Unconditionally flips a field position from one alliance's half to the other around the field
+   * center {@code (0, 0)}. Use this when precomputing red-side landmarks from blue constants; for
+   * runtime code that should follow the current Driver Station alliance, prefer {@link
+   * #flipIfRed(Translation2d)}.
    *
-   * @param position the position, in blue alliance coordinates (meters)
+   * @param position the position, in blue alliance center-origin coordinates (meters)
    * @return the matching position on the opposite alliance's side (meters)
    */
   public static Translation2d flip(Translation2d position) {
     return switch (symmetry) {
-      case ROTATIONAL ->
-          new Translation2d(fieldLength - position.getX(), fieldWidth - position.getY());
-      case MIRRORED -> new Translation2d(fieldLength - position.getX(), position.getY());
+      case ROTATIONAL -> new Translation2d(-position.getX(), -position.getY());
+      case MIRRORED -> new Translation2d(-position.getX(), position.getY());
     };
   }
 
@@ -202,15 +203,15 @@ public final class AllianceFlip {
   }
 
   /**
-   * Mirrors a position across the left-right centerline while staying on the same alliance half.
-   * Use this to derive a right-side scoring or passing point from a left-side point before calling
-   * {@link #flipIfRed(Translation2d)}.
+   * Mirrors a position across the left-right centerline ({@code y = 0}) while staying on the same
+   * alliance half. Use this to derive a right-side scoring or passing point from a left-side point
+   * before calling {@link #flipIfRed(Translation2d)}.
    *
    * @param position the position on one side of the field (meters)
    * @return the mirrored position on the opposite side wall of the same alliance half (meters)
    */
   public static Translation2d mirrorLeftRight(Translation2d position) {
-    return new Translation2d(position.getX(), fieldWidth - position.getY());
+    return new Translation2d(position.getX(), -position.getY());
   }
 
   /**

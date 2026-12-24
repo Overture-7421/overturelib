@@ -19,8 +19,9 @@ a path follower to do it.
 `flip` and `flipIfRed` take a `Translation2d`, a `Rotation2d`, a `Pose2d` or field
 relative `ChassisVelocities`. `mirrorLeftRight` takes the first three.
 
-Blue alliance coordinates are WPILib's: the origin in the corner to the right of the blue
-drivers, x growing towards the red wall, y growing to their left.
+Blue alliance coordinates follow the WPILib 2027 standard: the origin `(0, 0)` is at the
+center of the field, `+X` points toward the blue alliance wall, and `+Y` points to the left
+when facing `+X` (blue drivers' right, red drivers' left).
 
 ## Example
 
@@ -29,12 +30,12 @@ Shelby's shooter targets, from `LaunchConstants`:
 ```java
 import com.overture.lib.utils.AllianceFlip;
 
-// Blue alliance coordinates
-public static final Translation2d HubPose = new Translation2d(4.626, 4.035);
-public static final Translation2d RightPass = new Translation2d(4.0, 2.5);
+// Blue alliance center-origin coordinates (WPILib 2027)
+public static final Translation2d HubPose = new Translation2d(3.644, 0.0);
+public static final Translation2d RightPass = new Translation2d(4.27, 1.535);
 public static final Translation2d LeftPass = AllianceFlip.mirrorLeftRight(RightPass);
 
-public static final double FieldMidline = AllianceFlip.getFieldWidth() / 2.0;
+public static final double FieldMidline = 0.0;
 
 public static Translation2d getHubPose() {
     return AllianceFlip.flipIfRed(HubPose);
@@ -57,11 +58,10 @@ configured:
 
 | `FieldSymmetry` | The red half is the blue half... | Position | Heading | Field speeds | Seasons |
 | --------------- | -------------------------------- | -------- | ------- | ------------ | ------- |
-| `ROTATIONAL` | turned 180 degrees about the field center | `(L - x, W - y)` | `θ - 180°` | `(-vx, -vy, ω)` | 2022, 2025, 2026 |
-| `MIRRORED` | seen in a mirror across the middle of the field | `(L - x, y)` | `180° - θ` | `(-vx, vy, -ω)` | 2023, 2024 |
+| `ROTATIONAL` | turned 180 degrees about the field center | `(-x, -y)` | `θ - 180°` | `(-vx, -vy, ω)` | 2022, 2025, 2026 |
+| `MIRRORED` | seen in a mirror across the middle of the field | `(-x, y)` | `180° - θ` | `(-vx, vy, -ω)` | 2023, 2024 |
 
-`L` is the field length and `W` its width. `mirrorLeftRight` is the same on both:
-`(x, W - y)` and `-θ`.
+`mirrorLeftRight` is the same on both: `(x, -y)` and `-θ`.
 
 The library ships set up for the current season, 2026: `ROTATIONAL`, 16.54 m by 8.07 m.
 To run on another field, say so first thing in the `Robot` constructor:

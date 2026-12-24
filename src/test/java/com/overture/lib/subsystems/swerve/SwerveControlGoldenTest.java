@@ -22,7 +22,7 @@ import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 /**
  * Golden characterization tests for {@link SwerveDodge.Engine}, {@link HeadingController}, and
@@ -32,8 +32,8 @@ class SwerveControlGoldenTest {
   private static final double kTol = 1e-12;
 
   private static ChassisProfile shelbyProfile() {
-    double tx = Units.inchesToMeters(11.125);
-    double ty = Units.inchesToMeters(10.875);
+    double tx = UnitConversions.inchesToMeters(11.125);
+    double ty = UnitConversions.inchesToMeters(10.875);
     return ChassisProfile.builder()
         .massKg(68.03886)
         .centerOfMass(new Translation3d(0.0, 0.0, 0.20))
@@ -42,7 +42,7 @@ class SwerveControlGoldenTest {
             new Translation2d(tx, -ty),
             new Translation2d(-tx, ty),
             new Translation2d(-tx, -ty))
-        .wheelDiameterMeters(Units.inchesToMeters(4.0))
+        .wheelDiameterMeters(UnitConversions.inchesToMeters(4.0))
         .driveGearRatio(7.03)
         .turnGearRatio(287.0 / 11.0)
         .driveMotor(DCMotor.getKrakenX60Foc(1))

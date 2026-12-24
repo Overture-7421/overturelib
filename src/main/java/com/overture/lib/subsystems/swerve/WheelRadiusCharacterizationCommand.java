@@ -12,7 +12,7 @@ import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.util.MathUtil;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.system.Timer;
 
 /**
@@ -198,7 +198,7 @@ public final class WheelRadiusCharacterizationCommand extends Command {
   private void logTelemetry() {
     Logging.logDouble(
         "/Swerve/Characterization/AccumulatedGyroDeg",
-        Units.radiansToDegrees(accumulatedGyroRad),
+        UnitConversions.radiansToDegrees(accumulatedGyroRad),
         "deg",
         Logging.Destination.BOTH);
     if (Double.isFinite(estimatedRadiusMeters)) {
@@ -209,7 +209,7 @@ public final class WheelRadiusCharacterizationCommand extends Command {
           Logging.Destination.BOTH);
       Logging.logDouble(
           "/Swerve/Characterization/WheelDiameterInches",
-          Units.metersToInches(2.0 * estimatedRadiusMeters),
+          UnitConversions.metersToInches(2.0 * estimatedRadiusMeters),
           "in",
           Logging.Destination.BOTH);
     }

@@ -14,7 +14,7 @@ import org.wpilib.math.geometry.Pose3d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Transform3d;
 import org.wpilib.math.geometry.Translation2d;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 /**
  * Limelight adapter for {@link VisionCamera} owning camera pose conversion, IMU mode, throttling,
@@ -206,9 +206,9 @@ final class LimelightVisionCamera implements VisionCamera {
       robotToCamera.getX(),
       -robotToCamera.getY(),
       robotToCamera.getZ(),
-      -Units.radiansToDegrees(robotToCamera.getRotation().getX()),
-      -Units.radiansToDegrees(robotToCamera.getRotation().getY()),
-      -Units.radiansToDegrees(robotToCamera.getRotation().getZ())
+      -UnitConversions.radiansToDegrees(robotToCamera.getRotation().getX()),
+      -UnitConversions.radiansToDegrees(robotToCamera.getRotation().getY()),
+      -UnitConversions.radiansToDegrees(robotToCamera.getRotation().getZ())
     };
   }
 

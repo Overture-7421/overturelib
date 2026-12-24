@@ -12,7 +12,7 @@ import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.util.MathUtil;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 /**
  * Zero-tuning physics-derived Proximate Time-Optimal Servo (PTOS) heading controller.
@@ -36,7 +36,7 @@ import org.wpilib.math.util.Units;
  * </ul>
  */
 public final class HeadingController {
-  private static final double kDefaultStictionRad = Units.degreesToRadians(0.40);
+  private static final double kDefaultStictionRad = UnitConversions.degreesToRadians(0.40);
 
   private final ChassisProfile profile;
   private final double avgModuleRadiusM;

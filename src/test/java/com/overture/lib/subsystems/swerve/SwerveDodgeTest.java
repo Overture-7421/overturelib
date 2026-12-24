@@ -20,11 +20,11 @@ import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 class SwerveDodgeTest {
-  private static final double kTx = Units.inchesToMeters(11.125);
-  private static final double kTy = Units.inchesToMeters(10.875);
+  private static final double kTx = UnitConversions.inchesToMeters(11.125);
+  private static final double kTy = UnitConversions.inchesToMeters(10.875);
 
   private static ChassisProfile shelbyProfile() {
     return ChassisProfile.builder()
@@ -35,7 +35,7 @@ class SwerveDodgeTest {
             new Translation2d(kTx, -kTy),
             new Translation2d(-kTx, kTy),
             new Translation2d(-kTx, -kTy))
-        .wheelDiameterMeters(Units.inchesToMeters(4.0))
+        .wheelDiameterMeters(UnitConversions.inchesToMeters(4.0))
         .driveGearRatio(7.03)
         .turnGearRatio(287.0 / 11.0)
         .driveMotor(DCMotor.getKrakenX60Foc(1))
@@ -156,7 +156,7 @@ class SwerveDodgeTest {
         peakSigned,
         finalLat,
         fwdProg,
-        Math.abs(Units.radiansToDegrees(unwrappedYaw)),
+        Math.abs(UnitConversions.radiansToDegrees(unwrappedYaw)),
         peakRumble,
         arcEndStep);
   }
@@ -345,5 +345,13 @@ class SwerveDodgeTest {
     assertEquals(0.85, cancelFrameRumble, 1e-6);
     assertTrue(yAtCancel > 4.0 + 0.40);
     assertTrue(minYAfterCancel < yAtCancel - 0.90);
+  }
+
+  @Test
+  void parallelFlickTieBreakerJukesTowardCenterLineAtZeroY() {
+    assertEquals(-1.0, DodgeMath.chooseJukeSign(0.0, 1.0, 1.5), 1e-9);
+    assertEquals(1.0, DodgeMath.chooseJukeSign(0.0, 1.0, -1.5), 1e-9);
+    assertEquals(1.0, DodgeMath.chooseJukeSign(0.0, 1.0, 0.0), 1e-9);
+    assertEquals(-1.0, DodgeMath.chooseJukeSign(0.0, -1.0, -1.5), 1e-9);
   }
 }

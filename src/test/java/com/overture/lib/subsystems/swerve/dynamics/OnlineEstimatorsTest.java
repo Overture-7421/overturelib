@@ -11,12 +11,12 @@ import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 class OnlineEstimatorsTest {
   private static ChassisProfile profile() {
-    double tx = Units.inchesToMeters(11.125);
-    double ty = Units.inchesToMeters(10.875);
+    double tx = UnitConversions.inchesToMeters(11.125);
+    double ty = UnitConversions.inchesToMeters(10.875);
     return ChassisProfile.builder()
         .massKg(68.0)
         .moduleLocations(
@@ -24,7 +24,7 @@ class OnlineEstimatorsTest {
             new Translation2d(tx, -ty),
             new Translation2d(-tx, ty),
             new Translation2d(-tx, -ty))
-        .wheelDiameterMeters(Units.inchesToMeters(4.0))
+        .wheelDiameterMeters(UnitConversions.inchesToMeters(4.0))
         .driveGearRatio(7.03)
         .driveMotor(DCMotor.getKrakenX60Foc(1))
         .build();

@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.tunable.MockTunableBackend;
 import org.wpilib.tunable.TunableRegistry;
 
@@ -46,7 +46,7 @@ class WheelRadiusCharacterizationTest {
 
   @Test
   void recoversFourPercentWornWheelRadiusWithinOnePercentAndRoutesSteerVoltage() {
-    double nominalDiameterM = Units.inchesToMeters(4.0);
+    double nominalDiameterM = UnitConversions.inchesToMeters(4.0);
     double nominalRadiusM = nominalDiameterM * 0.5;
     double trueRadiusRatio = 0.96; // 4% tread wear.
     double expectedRadiusM = nominalRadiusM * trueRadiusRatio;
@@ -55,7 +55,8 @@ class WheelRadiusCharacterizationTest {
         SwerveChassisConfig.builder()
             .canBus("rio")
             .pigeonId(13)
-            .moduleGeometryMeters(Units.inchesToMeters(22.25), Units.inchesToMeters(21.75))
+            .moduleGeometryMeters(
+                UnitConversions.inchesToMeters(22.25), UnitConversions.inchesToMeters(21.75))
             .drivetrain(
                 DCMotor.getKrakenX60Foc(1),
                 DCMotor.getKrakenX44Foc(1),

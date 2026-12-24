@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.wpilib.command2.Command;
 import org.wpilib.command2.CommandScheduler;
+import org.wpilib.hardware.hal.AllianceStationID;
 import org.wpilib.hardware.hal.HAL;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
@@ -28,7 +29,7 @@ import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.preferences.Preferences;
 import org.wpilib.simulation.DriverStationSim;
 import org.wpilib.tunable.MockTunableBackend;
@@ -43,13 +44,14 @@ class SwerveChassisOrchestrationTest {
     return SwerveChassisConfig.builder()
         .canBus("rio")
         .pigeonId(13)
-        .moduleGeometryMeters(Units.inchesToMeters(22.25), Units.inchesToMeters(21.75))
+        .moduleGeometryMeters(
+            UnitConversions.inchesToMeters(22.25), UnitConversions.inchesToMeters(21.75))
         .drivetrain(
             DCMotor.getKrakenX60Foc(1),
             DCMotor.getKrakenX44Foc(1),
             7.03,
             287.0 / 11.0,
-            Units.inchesToMeters(4.0))
+            UnitConversions.inchesToMeters(4.0))
         .massKg(68.0)
         .centerOfMass(new Translation3d(0.0, 0.0, 0.20))
         .currentLimitsAmps(120.0, 60.0)
@@ -248,6 +250,43 @@ class SwerveChassisOrchestrationTest {
       assertTrue(
           filteredAx > 1.0 && filteredAx < 15.0,
           "Expected single-tick clamped 25 m/s^2 spike to be low-pass filtered, got " + filteredAx);
+    }
+  }
+
+  @Test
+  void resetHeadingCommandFollowsWpiLib2027AllianceDirections() {
+    SwerveChassisConfig cfg = buildConfig();
+    InMemoryDrivetrainIO io = new InMemoryDrivetrainIO();
+    double[] clock = {1.0};
+
+    try (SwerveChassis chassis = new SwerveChassis(cfg, io, () -> clock[0], () -> true, loop)) {
+      Command reset = chassis.resetHeadingCommand();
+      try {
+        DriverStationSim.setAllianceStationId(AllianceStationID.BLUE_1);
+        DriverStationSim.notifyNewData();
+        reset.initialize();
+        reset.execute();
+        reset.end(false);
+        assertEquals(
+            180.0,
+            Math.abs(chassis.getEstimatedPose().getRotation().getDegrees()),
+            1e-6,
+            "Blue driver faces -X (180 deg) under WPILib 2027");
+
+        DriverStationSim.setAllianceStationId(AllianceStationID.RED_1);
+        DriverStationSim.notifyNewData();
+        reset.initialize();
+        reset.execute();
+        reset.end(false);
+        assertEquals(
+            0.0,
+            chassis.getEstimatedPose().getRotation().getDegrees(),
+            1e-6,
+            "Red driver faces +X (0 deg) under WPILib 2027");
+      } finally {
+        DriverStationSim.setAllianceStationId(AllianceStationID.UNKNOWN);
+        DriverStationSim.notifyNewData();
+      }
     }
   }
 }

@@ -192,20 +192,19 @@ final class DodgeMath {
 
   /**
    * Picks dodge side sign ({@code +1} left of travel line, {@code -1} right) from flick projection
-   * with field-center tie-breaking when flicking nearly parallel to travel direction.
+   * with field-center ({@code y = 0}) tie-breaking when flicking nearly parallel to travel
+   * direction.
    *
    * @param proj dot product of unit flick vector with left-normal of travel line
    * @param leftNormalY Y component of the travel line's left-normal vector
-   * @param originY current robot field Y coordinate, in meters
-   * @param fieldWidthMeters total field width, in meters
+   * @param originY current robot field Y coordinate in WPILib 2027 center-origin frame, in meters
    * @return {@code +1.0} for left juke or {@code -1.0} for right juke
    */
-  static double chooseJukeSign(
-      double proj, double leftNormalY, double originY, double fieldWidthMeters) {
+  static double chooseJukeSign(double proj, double leftNormalY, double originY) {
     if (Math.abs(proj) > 0.08) {
       return Math.signum(proj);
     }
-    double toCenterY = (0.5 * fieldWidthMeters) - originY;
+    double toCenterY = -originY;
     return (leftNormalY * toCenterY >= 0.0) ? 1.0 : -1.0;
   }
 }

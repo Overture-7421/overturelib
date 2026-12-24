@@ -22,7 +22,7 @@ import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.tunable.MockTunableBackend;
 import org.wpilib.tunable.TunableRegistry;
 
@@ -81,12 +81,12 @@ class CorridorAssistCommandTest {
     assertEquals(3.0, passthrough.vxMps(), 1e-9);
     assertEquals(-1.0, passthrough.vyMps(), 1e-9);
 
-    // Symmetry helpers.
-    FieldCorridor mirrored = lane.mirroredAcrossWidth(8.0);
-    assertEquals(7.0, mirrored.startMeters().getY(), 1e-9);
-    FieldCorridor opp = lane.rotated180(16.5, 8.0);
-    assertEquals(12.5, opp.startMeters().getX(), 1e-9);
-    assertEquals(7.0, opp.startMeters().getY(), 1e-9);
+    // Symmetry helpers (WPILib 2027 center-origin frame).
+    FieldCorridor mirrored = lane.mirroredAcrossWidth();
+    assertEquals(-1.0, mirrored.startMeters().getY(), 1e-9);
+    FieldCorridor opp = lane.rotated180();
+    assertEquals(-4.0, opp.startMeters().getX(), 1e-9);
+    assertEquals(-1.0, opp.startMeters().getY(), 1e-9);
   }
 
   @Test
@@ -95,13 +95,14 @@ class CorridorAssistCommandTest {
         SwerveChassisConfig.builder()
             .canBus("rio")
             .pigeonId(13)
-            .moduleGeometryMeters(Units.inchesToMeters(22.25), Units.inchesToMeters(21.75))
+            .moduleGeometryMeters(
+                UnitConversions.inchesToMeters(22.25), UnitConversions.inchesToMeters(21.75))
             .drivetrain(
                 DCMotor.getKrakenX60Foc(1),
                 DCMotor.getKrakenX44Foc(1),
                 7.03,
                 287.0 / 11.0,
-                Units.inchesToMeters(4.0))
+                UnitConversions.inchesToMeters(4.0))
             .massKg(60.0)
             .centerOfMass(new Translation3d(0.0, 0.0, 0.20))
             .currentLimitsAmps(120.0, 60.0)

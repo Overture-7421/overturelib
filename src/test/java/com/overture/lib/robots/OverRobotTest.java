@@ -76,19 +76,22 @@ class OverRobotTest {
 
   @Test
   void constructorsPreservePeriodAndWireDefaultLoop() {
-    try (OverRobot defaultRobot = new OverRobot() {};
-        OverRobot secondsRobot = new OverRobot(0.01) {};
-        OverRobot timeRobot = new OverRobot(Units.Milliseconds.of(25.0)) {};
-        OverRobot freqRobot = new OverRobot(Units.Hertz.of(100.0)) {}) {
+    try (OverRobot defaultRobot = new OverRobot() {}) {
       assertEquals(RobotConstants.kLoopTime, defaultRobot.getPeriod(), 1e-9);
       assertSame(OvertureLoop.defaultLoop(), defaultRobot.getLoop());
+    }
 
+    try (OverRobot secondsRobot = new OverRobot(0.01) {}) {
       assertEquals(0.01, secondsRobot.getPeriod(), 1e-9);
       assertSame(OvertureLoop.defaultLoop(), secondsRobot.getLoop());
+    }
 
+    try (OverRobot timeRobot = new OverRobot(Units.Milliseconds.of(25.0)) {}) {
       assertEquals(0.025, timeRobot.getPeriod(), 1e-9);
       assertSame(OvertureLoop.defaultLoop(), timeRobot.getLoop());
+    }
 
+    try (OverRobot freqRobot = new OverRobot(Units.Hertz.of(100.0)) {}) {
       assertEquals(0.01, freqRobot.getPeriod(), 1e-9);
       assertSame(OvertureLoop.defaultLoop(), freqRobot.getLoop());
     }

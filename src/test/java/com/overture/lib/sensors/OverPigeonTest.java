@@ -20,7 +20,7 @@ import org.wpilib.hardware.hal.SimDouble;
 import org.wpilib.math.geometry.Rotation3d;
 import org.wpilib.math.geometry.Translation2d;
 import org.wpilib.math.geometry.Translation3d;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.simulation.SimDeviceSim;
 
 /**
@@ -256,8 +256,8 @@ class OverPigeonTest {
 
       io.pitchDeg = 10.0;
       io.rollDeg = -7.0;
-      double pitchRad = Units.degreesToRadians(10.0);
-      double rollRad = Units.degreesToRadians(-7.0);
+      double pitchRad = UnitConversions.degreesToRadians(10.0);
+      double rollRad = UnitConversions.degreesToRadians(-7.0);
       double gx = -kG * Math.sin(pitchRad);
       double gy = kG * Math.cos(pitchRad) * Math.sin(rollRad);
       double gz = kG * Math.cos(pitchRad) * Math.cos(rollRad);

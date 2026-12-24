@@ -19,12 +19,12 @@ import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 class HeadingControllerTest {
   private static ChassisProfile shelbyProfile(double massKg) {
-    double tx = Units.inchesToMeters(11.125);
-    double ty = Units.inchesToMeters(10.875);
+    double tx = UnitConversions.inchesToMeters(11.125);
+    double ty = UnitConversions.inchesToMeters(10.875);
     return ChassisProfile.builder()
         .massKg(massKg)
         .centerOfMass(new Translation3d(0.0, 0.0, 0.20))
@@ -33,7 +33,7 @@ class HeadingControllerTest {
             new Translation2d(tx, -ty),
             new Translation2d(-tx, ty),
             new Translation2d(-tx, -ty))
-        .wheelDiameterMeters(Units.inchesToMeters(4.0))
+        .wheelDiameterMeters(UnitConversions.inchesToMeters(4.0))
         .driveGearRatio(7.03)
         .turnGearRatio(287.0 / 11.0)
         .driveMotor(DCMotor.getKrakenX60Foc(1))

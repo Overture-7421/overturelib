@@ -5,11 +5,11 @@ plugins {
 }
 
 // WPILib Version
-// Pinned to an exact alpha instead of the vendor template's "2027.+". The 2027 alphas still
-// rename packages and classes between releases, and each vendor library this builds against
-// is compiled for one specific alpha, so a floating version breaks the build the day the next
-// alpha lands. Move this together with vendordeps/ and wpilibYear in OvertureLib.json.
-ext.wpilibVersion = "2027.0.0-alpha-8"
+// Pinned to an exact release instead of the vendor template's "2027.+". The 2027 pre-releases
+// still rename packages and classes between releases, and each vendor library this builds against
+// is compiled for one specific release line, so a floating version breaks the build when the next
+// release lands. Move this together with vendordeps/ and wpilibVersion in OvertureLib.json.
+ext.wpilibVersion = "2027.1-1.0-beta"
 
 repositories {
     mavenCentral()
@@ -86,11 +86,11 @@ dependencies {
     implementation "org.wpilib.hal:hal-java:$wpilibVersion"
     implementation "org.wpilib.apriltag:apriltag-java:$wpilibVersion"
     implementation "org.wpilib.fields:fields-java:$wpilibVersion"
-    implementation "org.ejml:ejml-simple:0.44.0"
+    implementation "org.ejml:ejml-simple:0.46.0"
     implementation "com.fasterxml.jackson.core:jackson-annotations:2.19.2"
     implementation "com.fasterxml.jackson.core:jackson-core:2.19.2"
     implementation "com.fasterxml.jackson.core:jackson-databind:2.19.2"
-    implementation 'org.wpilib.thirdparty.opencv:opencv-java:2027-4.13.0-3'
+    implementation 'org.wpilib.thirdparty.opencv:opencv-java:2027-4.13.0-4'
 
     // WPILibNewCommands, Phoenix 6 and PhotonLib
     vendordepJava.deps.each {implementation it}
@@ -98,7 +98,7 @@ dependencies {
     testImplementation 'org.junit.jupiter:junit-jupiter:5.13.4'
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
     testRuntimeOnly 'us.hebi.quickbuf:quickbuf-runtime:1.4'
-    testRuntimeOnly 'io.avaje:avaje-jsonb:3.14'
+    testRuntimeOnly 'io.avaje:avaje-jsonb:3.16'
 
     // Desktop natives for the test JVM, so tests can bring the HAL up and drive classes that touch
     // real WPILib devices instead of leaving them with no coverage at all. WPILib publishes no
@@ -188,7 +188,7 @@ spotless {
             exclude '**/build/**', '**/build-*/**'
         }
         greclipse()
-        indentWithSpaces(4)
+        leadingTabsToSpaces(4)
         trimTrailingWhitespace()
         endWithNewline()
     }
@@ -209,7 +209,7 @@ spotless {
             exclude '**/build/**', '**/build-*/**'
         }
         trimTrailingWhitespace()
-        indentWithSpaces(4)
+        leadingTabsToSpaces(4)
         endWithNewline()
     }
 }

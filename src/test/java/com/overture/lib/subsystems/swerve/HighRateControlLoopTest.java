@@ -20,7 +20,7 @@ import org.wpilib.math.geometry.Translation3d;
 import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 import org.wpilib.tunable.MockTunableBackend;
 import org.wpilib.tunable.TunableRegistry;
 
@@ -55,13 +55,14 @@ class HighRateControlLoopTest {
             .canBus("rio")
             .pigeonId(13)
             .controlLoopHz(100.0)
-            .moduleGeometryMeters(Units.inchesToMeters(22.25), Units.inchesToMeters(21.75))
+            .moduleGeometryMeters(
+                UnitConversions.inchesToMeters(22.25), UnitConversions.inchesToMeters(21.75))
             .drivetrain(
                 DCMotor.getKrakenX60Foc(1),
                 DCMotor.getKrakenX44Foc(1),
                 7.03,
                 287.0 / 11.0,
-                Units.inchesToMeters(4.0))
+                UnitConversions.inchesToMeters(4.0))
             .massKg(60.0)
             .centerOfMass(new Translation3d(0.0, 0.0, 0.20))
             .currentLimitsAmps(120.0, 60.0)

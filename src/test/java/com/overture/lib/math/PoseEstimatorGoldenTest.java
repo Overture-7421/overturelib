@@ -19,7 +19,7 @@ import org.wpilib.math.kinematics.ChassisVelocities;
 import org.wpilib.math.kinematics.SwerveDriveKinematics;
 import org.wpilib.math.kinematics.SwerveModulePosition;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 /**
  * Golden characterization test for {@link SlipAwarePoseEstimator}: a 20-second wheel/gyro/IMU
@@ -31,8 +31,8 @@ class PoseEstimatorGoldenTest {
 
   @Test
   void matchesGolden20SecondSlipAndVisionStream() {
-    double tx = Units.inchesToMeters(11.125);
-    double ty = Units.inchesToMeters(10.875);
+    double tx = UnitConversions.inchesToMeters(11.125);
+    double ty = UnitConversions.inchesToMeters(10.875);
     SwerveDriveKinematics kinematics =
         new SwerveDriveKinematics(
             new Translation2d(tx, ty),

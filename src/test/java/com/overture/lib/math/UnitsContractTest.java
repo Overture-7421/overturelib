@@ -12,7 +12,7 @@ import com.overture.lib.subsystems.swerve.SwerveChassisConfig;
 import org.junit.jupiter.api.Test;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.system.DCMotor;
-import org.wpilib.math.util.Units;
+import org.wpilib.math.util.UnitConversions;
 
 /**
  * Pins down the unit contracts the port relies on when talking to Phoenix 6 and WPILib.
@@ -109,8 +109,8 @@ class UnitsContractTest {
    */
   @Test
   void headingToleranceIsRadians() {
-    assertEquals(0.017453292519943295, Units.degreesToRadians(1), kEpsilon);
-    assertEquals(Math.PI, Units.degreesToRadians(180), kEpsilon);
+    assertEquals(0.017453292519943295, UnitConversions.degreesToRadians(1), kEpsilon);
+    assertEquals(Math.PI, UnitConversions.degreesToRadians(180), kEpsilon);
   }
 
   /**
@@ -119,7 +119,7 @@ class UnitsContractTest {
    */
   @Test
   void rotation3dComponentsAreRadians() {
-    assertEquals(90.0, Units.radiansToDegrees(Math.PI / 2), 1e-12);
-    assertEquals(-45.0, Units.radiansToDegrees(-Math.PI / 4), 1e-12);
+    assertEquals(90.0, UnitConversions.radiansToDegrees(Math.PI / 2), 1e-12);
+    assertEquals(-45.0, UnitConversions.radiansToDegrees(-Math.PI / 4), 1e-12);
   }
 }

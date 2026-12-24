@@ -101,7 +101,7 @@ it, in `frc.robot.Subsystems.Chassis`, and switching is a matter of which one
     | --------------- | ----- | ------------------------------------------- |
     | `robotMass` | `68.04` | `.massKg(68.04)` |
     | `driveGearing` | `7.03` | `.drivetrain(..., 7.03, ...)` |
-    | `driveWheelRadius` | `0.0508` | `.drivetrain(..., Units.inchesToMeters(4.0))` (diameter = `2 * radius`) |
+    | `driveWheelRadius` | `0.0508` | `.drivetrain(..., UnitConversions.inchesToMeters(4.0))` (diameter = `2 * radius`) |
     | `maxDriveSpeed` | `4.541` | `chassis.getMaxModuleSpeed()` |
     | `flModuleX`, `flModuleY` | `0.282575`, `0.276225` | `.moduleGeometryMeters(wheelbase, trackwidth)` (half of each) |
     | `driveCurrentLimit` | `60.0` | `.currentLimitsAmps(120.0, 60.0)` (supply limit) |
