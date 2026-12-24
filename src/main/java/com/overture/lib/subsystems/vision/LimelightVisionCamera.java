@@ -22,6 +22,7 @@ import org.wpilib.math.util.Units;
  */
 final class LimelightVisionCamera implements VisionCamera {
   private static final int kDisabledThrottleFrames = 200;
+  private static final int kDisabledOrientationIntervalTicks = 5;
   private static final Pose3d[] kEmptyPoses3d = new Pose3d[0];
   private static final RawTagObservation[] kEmptyFiducials = new RawTagObservation[0];
 
@@ -87,6 +88,7 @@ final class LimelightVisionCamera implements VisionCamera {
   private double lastConsumedTimestampSeconds = Double.NaN;
   private int yawErrorStreak = 0;
   private double lastWatchdogTimestampSeconds = Double.NaN;
+  private int disabledOrientationTick = 0;
 
   /** Creates a Limelight camera adapter from per-camera config and shared vision defaults. */
   static LimelightVisionCamera fromConfig(
@@ -213,7 +215,12 @@ final class LimelightVisionCamera implements VisionCamera {
   @Override
   public PollResult poll(Context ctx) {
     syncHardwareSettings(ctx);
-    source.setRobotOrientation(ctx.estimatedPose().getRotation().getDegrees());
+    if (!ctx.throttleWhenDisabled()) {
+      disabledOrientationTick = 0;
+      source.setRobotOrientation(ctx.estimatedPose().getRotation().getDegrees());
+    } else if ((disabledOrientationTick++ % kDisabledOrientationIntervalTicks) == 0) {
+      source.setRobotOrientation(ctx.estimatedPose().getRotation().getDegrees());
+    }
 
     if (mode == LimelightMode.MEGA_TAG_2 && ctx.robotEnabled()) {
       double speedMag = VisionSpeedMath.planarSpeedMetersPerSecond(ctx.currentSpeeds());

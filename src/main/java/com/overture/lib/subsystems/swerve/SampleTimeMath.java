@@ -4,6 +4,9 @@
 
 package com.overture.lib.subsystems.swerve;
 
+import com.overture.lib.math.SlipAwarePoseEstimator;
+import java.util.List;
+
 /**
  * Pure timestamp compensation and ordering math for high-rate odometry sampling.
  *
@@ -73,6 +76,63 @@ final class SampleTimeMath {
       return false;
     }
     return candidateSeconds <= lastAcceptedSeconds + kDuplicateEpsilonSeconds;
+  }
+
+  /** Result of feeding pending high-rate odometry samples into {@link SlipAwarePoseEstimator}. */
+  record FeedResult(double lastTimestampSeconds, int appliedCount, OdometrySample newestSample) {}
+
+  /**
+   * Returns the index of the last sample in {@code samples} that strictly advances past {@code
+   * lastAcceptedSeconds}, or {@code -1} if none do.
+   */
+  static int lastNewSampleIndex(List<OdometrySample> samples, double lastAcceptedSeconds) {
+    int lastNewIdx = -1;
+    double projectedLastTs = lastAcceptedSeconds;
+    for (int i = 0; i < samples.size(); i++) {
+      double ts = samples.get(i).timestampSeconds();
+      if (!isDuplicateOrStale(ts, projectedLastTs)) {
+        projectedLastTs = ts;
+        lastNewIdx = i;
+      }
+    }
+    return lastNewIdx;
+  }
+
+  /**
+   * Feeds strictly-newer {@code samples} into {@code odometry} chronologically, attaching {@code
+   * loopAccelX/Y} to the newest drained sample if finite and the sample's own accel is non-finite.
+   */
+  static FeedResult feedHighRateSamples(
+      SlipAwarePoseEstimator odometry,
+      List<OdometrySample> samples,
+      double lastAcceptedSeconds,
+      double loopAccelX,
+      double loopAccelY) {
+    boolean hasLoopImu = Double.isFinite(loopAccelX) && Double.isFinite(loopAccelY);
+    int lastNewIdx = hasLoopImu ? lastNewSampleIndex(samples, lastAcceptedSeconds) : -1;
+    double lastTs = lastAcceptedSeconds;
+    int applied = 0;
+    OdometrySample newest = null;
+    for (int i = 0; i < samples.size(); i++) {
+      OdometrySample s = samples.get(i);
+      if (isDuplicateOrStale(s.timestampSeconds(), lastTs)) {
+        continue;
+      }
+      boolean useLoopImu =
+          i == lastNewIdx && (!Double.isFinite(s.accelXMps2()) || !Double.isFinite(s.accelYMps2()));
+      odometry.updateWithTime(
+          s.timestampSeconds(),
+          s.yaw(),
+          s.modulePositions(),
+          useLoopImu ? loopAccelX : s.accelXMps2(),
+          useLoopImu ? loopAccelY : s.accelYMps2(),
+          s.pitchDegrees(),
+          s.rollDegrees());
+      lastTs = s.timestampSeconds();
+      newest = s;
+      applied++;
+    }
+    return new FeedResult(lastTs, applied, newest);
   }
 
   /** Clamps a single latency value into {@code [0, kMaxPlausibleLatencySeconds]}. */

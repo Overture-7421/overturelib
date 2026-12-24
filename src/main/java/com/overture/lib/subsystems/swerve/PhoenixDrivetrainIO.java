@@ -6,7 +6,7 @@ package com.overture.lib.subsystems.swerve;
 
 import com.ctre.phoenix6.BaseStatusSignal;
 import com.overture.lib.sensors.OverPigeon;
-import com.overture.lib.subsystems.swerve.DrivetrainCommand.WheelTarget;
+import com.overture.lib.subsystems.swerve.DrivetrainCommand.ModuleActuatorCommand;
 import com.overture.lib.subsystems.swerve.SwerveChassisConfig.ResolvedModuleConfig;
 import com.overture.lib.utils.HardwareConfigQueue;
 import java.util.Arrays;
@@ -20,30 +20,27 @@ import org.wpilib.system.RobotController;
 import org.wpilib.system.Timer;
 
 /**
- * Production Phoenix 6 adapter for {@link DrivetrainIO} (four {@link SwerveModule}s backed by
- * {@link PhoenixSwerveModuleIO}, Pigeon 2, and a 250 Hz {@link OdometrySampler}).
+ * Production Phoenix 6 adapter for {@link DrivetrainIO} (four {@link PhoenixSwerveModuleIO}
+ * corners, Pigeon 2, and a 250 Hz {@link OdometrySampler}).
  */
 final class PhoenixDrivetrainIO implements DrivetrainIO {
   private static final double kWaitTimeoutSeconds = 2.0 / OdometrySampler.kDefaultRateHz;
 
   private final PhoenixSwerveModuleIO[] moduleIOs;
-  private final SwerveModule[] modules;
   private final OverPigeon pigeon;
   private final BaseStatusSignal[][] signalGroups;
   private final BaseStatusSignal[][] odometryGroups;
   private final OdometryQueue odometryQueue = new OdometryQueue();
   private final OdometrySampler odometrySampler;
   private final Object signalLock = new Object();
-  private final double[] samplerRotScratch = new double[4];
   private final double[] latencyScratch = new double[4];
 
-  /** Constructs hardware swerve modules, Pigeon 2, signal groups, and starts high-rate sampling. */
+  /** Constructs hardware swerve corners, Pigeon 2, signal groups, and starts high-rate sampling. */
   PhoenixDrivetrainIO(SwerveChassisConfig config) {
     this.pigeon =
         config.pigeon != null ? config.pigeon : new OverPigeon(config.pigeonId, config.canBus);
     ResolvedModuleConfig[] resolved = config.modules();
     this.moduleIOs = new PhoenixSwerveModuleIO[4];
-    this.modules = new SwerveModule[4];
     for (int i = 0; i < 4; i++) {
       this.moduleIOs[i] =
           new PhoenixSwerveModuleIO(
@@ -51,7 +48,6 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
               config.phoenixCustomizers,
               config.profile.driveMotor(),
               config.profile.turnMotor());
-      this.modules[i] = new SwerveModule(resolved[i], this.moduleIOs[i]);
     }
     boolean singleBus = sharesSingleCanBus(resolved, this.pigeon);
     boolean canFd = singleBus && config.canBus.isNetworkFD();
@@ -143,11 +139,9 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
     synchronized (signalLock) {
       SwerveModulePosition[] positions = new SwerveModulePosition[4];
       SwerveModuleVelocity[] states = new SwerveModuleVelocity[4];
+      double[] turnVelocitiesRps = new double[4];
       for (int i = 0; i < 4; i++) {
-        moduleIOs[i].readOdometryRotations(samplerRotScratch);
-        positions[i] = modules[i].uncoupledPositionFromRaw(samplerRotScratch);
-        states[i] = modules[i].uncoupledStateFromRaw(samplerRotScratch);
-        modules[i].updateMeasuredState(states[i], samplerRotScratch[3]);
+        moduleIOs[i].readOdometryInto(positions, states, turnVelocitiesRps, i);
         latencyScratch[i] = moduleIOs[i].getOdometryLatencySeconds();
       }
       Rotation2d yaw = pigeon.getLatencyCompensatedRotation2d();
@@ -157,7 +151,16 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
       double meanLatency = SampleTimeMath.averageLatencySeconds(latencyScratch);
       double ts = SampleTimeMath.latencyCompensatedTimestamp(Timer.getTimestamp(), meanLatency);
       return new OdometrySample(
-          ts, yaw, positions, Double.NaN, Double.NaN, pitchDeg, rollDeg, states, gyroOmega);
+          ts,
+          yaw,
+          positions,
+          Double.NaN,
+          Double.NaN,
+          pitchDeg,
+          rollDeg,
+          states,
+          gyroOmega,
+          turnVelocitiesRps);
     }
   }
 
@@ -175,18 +178,7 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
         BaseStatusSignal.refreshAll(group);
       }
       for (int i = 0; i < 4; i++) {
-        modules[i].readInputs();
-        modules[i].copyPositionInto(out.modulePositions[i]);
-        modules[i].copyStateInto(out.moduleStates[i]);
-        out.driveStatorCurrentsA[i] = modules[i].getDriveStatorCurrentAmps();
-        out.driveSupplyCurrentsA[i] = modules[i].getDriveSupplyCurrentAmps();
-        out.driveVoltagesV[i] = modules[i].getVoltageDrive();
-        out.turnVoltagesV[i] = modules[i].getVoltageTurn();
-        out.turnVelocitiesRadPerSec[i] = modules[i].getTurnVelocityRadPerSec();
-        out.driveClosedLoopFeedForward[i] = modules[i].getClosedLoopFeedForward();
-        out.usesTorqueCurrentControl[i] = modules[i].usesTorqueCurrentControl();
-        out.driveTempsC[i] = modules[i].getDriveTempCelsius();
-        out.turnTempsC[i] = modules[i].getTurnTempCelsius();
+        moduleIOs[i].readInputsInto(out, i);
       }
       out.yaw = pigeon.getLatencyCompensatedRotation2d();
       out.gyroOmegaRadPerSec = pigeon.getCachedAngularVelocityZRadiansPerSecond();
@@ -199,23 +191,9 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
 
   @Override
   public void applyOutput(DrivetrainCommand command) {
-    switch (command) {
-      case DrivetrainCommand.ClosedLoop cl -> {
-        WheelTarget[] targets = cl.modules();
-        for (int i = 0; i < 4; i++) {
-          modules[i].setCommand(targets[i], cl.lockX());
-        }
-      }
-      case DrivetrainCommand.DriveSysId drive -> {
-        for (SwerveModule m : modules) {
-          m.setVoltageDriveStraight(drive.volts());
-        }
-      }
-      case DrivetrainCommand.TurnSysId turn -> {
-        for (SwerveModule m : modules) {
-          m.setVoltageTurn(turn.volts());
-        }
-      }
+    ModuleActuatorCommand[] targets = command.modules();
+    for (int i = 0; i < 4; i++) {
+      moduleIOs[i].applyCommand(targets[i]);
     }
   }
 
@@ -224,7 +202,7 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
     HardwareConfigQueue.enqueueNeutralMode(
         coast,
         () -> {
-          for (SwerveModule m : modules) {
+          for (PhoenixSwerveModuleIO m : moduleIOs) {
             if (!coast
                 && RobotBase.isSimulation()
                 && !org.wpilib.driverstation.RobotState.isEnabled()) {
@@ -238,7 +216,7 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
   @Override
   public void setDriveSupplyCurrentLimit(double perMotorAmps) {
     HardwareConfigQueue.enqueueWhenSimEnabled(() -> {
-      for (SwerveModule m : modules) {
+      for (PhoenixSwerveModuleIO m : moduleIOs) {
         if (RobotBase.isSimulation() && !org.wpilib.driverstation.RobotState.isEnabled()) {
           return;
         }
@@ -255,7 +233,7 @@ final class PhoenixDrivetrainIO implements DrivetrainIO {
   @Override
   public void updateConnectionAlerts() {
     pigeon.updateConnectionAlert();
-    for (SwerveModule m : modules) {
+    for (PhoenixSwerveModuleIO m : moduleIOs) {
       m.updateConnectionAlerts();
     }
   }

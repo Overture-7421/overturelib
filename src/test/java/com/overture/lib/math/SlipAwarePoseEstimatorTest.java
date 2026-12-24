@@ -615,4 +615,56 @@ class SlipAwarePoseEstimatorTest {
     assertTrue(
         disabledEst.getEstimatedPosition().getX() > enabledEst.getEstimatedPosition().getX());
   }
+
+  @Test
+  void highRateSubStepsWithSparseImuAndUnevenDtDoNotCauseFalseSlip() {
+    SwerveModulePosition[] positions = zeroPositions();
+    SlipAwarePoseEstimator est =
+        new SlipAwarePoseEstimator(kKinematics, Rotation2d.ZERO, positions, new Pose2d());
+
+    // Simulate 250 Hz sub-steps with uneven dt (1 ms / 4 ms / 4 ms / 4 ms / 7 ms) where IMU accel
+    // is NaN on the first 4 sub-steps and finite on the 5th, during constant acceleration (2
+    // m/s^2).
+    double[] subDts = {0.001, 0.004, 0.004, 0.004, 0.007};
+    double t = 0.0;
+    double vx = 0.0;
+    double accelX = 2.0;
+    for (int cycle = 0; cycle < 40; cycle++) {
+      for (int sub = 0; sub < subDts.length; sub++) {
+        double dt = subDts[sub];
+        t += dt;
+        // Advance using trapezoidal average speed over the sub-step.
+        double vxNext = vx + accelX * dt;
+        double vxAvg = 0.5 * (vx + vxNext);
+        vx = vxNext;
+        advanceModules(positions, new ChassisVelocities(vxAvg, 0.0, 0.0), dt);
+        double imuAx = (sub == subDts.length - 1) ? accelX : Double.NaN;
+        double imuAy = (sub == subDts.length - 1) ? 0.0 : Double.NaN;
+        est.updateWithTime(t, Rotation2d.ZERO, positions, imuAx, imuAy);
+      }
+    }
+    assertTrue(
+        est.getSlipMagnitudeMetersPerSecondSquared() < 0.5,
+        "Expected low slip residual under uneven sparse-IMU sub-steps, got "
+            + est.getSlipMagnitudeMetersPerSecondSquared());
+    assertFalse(est.isSlipping());
+
+    // Now inject a true wheel-spin vs IMU mismatch: wheels accelerate at 10 m/s^2 while IMU reads
+    // 0.
+    for (int cycle = 0; cycle < 25; cycle++) {
+      for (int sub = 0; sub < subDts.length; sub++) {
+        double dt = subDts[sub];
+        t += dt;
+        vx += 10.0 * dt;
+        advanceModules(positions, new ChassisVelocities(vx, 0.0, 0.0), dt);
+        double imuAx = (sub == subDts.length - 1) ? 0.0 : Double.NaN;
+        double imuAy = (sub == subDts.length - 1) ? 0.0 : Double.NaN;
+        est.updateWithTime(t, Rotation2d.ZERO, positions, imuAx, imuAy);
+      }
+    }
+    assertTrue(
+        est.isSlipping(),
+        "Expected true wheel-spin vs IMU mismatch to trigger slip, slipMag="
+            + est.getSlipMagnitudeMetersPerSecondSquared());
+  }
 }

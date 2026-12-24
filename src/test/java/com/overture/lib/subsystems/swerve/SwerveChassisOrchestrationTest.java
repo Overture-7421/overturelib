@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.overture.lib.robots.OvertureLoop;
+import com.overture.lib.subsystems.swerve.DrivetrainCommand.DriveCommand;
 import com.overture.lib.utils.Logging;
 import com.overture.lib.utils.MockLogSink;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -104,8 +105,8 @@ class SwerveChassisOrchestrationTest {
       clock[0] += 0.02;
       loop.executeCycle();
       assertEquals(1, io.closedLoopCalls());
-      assertEquals(0.0, io.lastClosedLoopModules()[0].targetState().velocity, 1e-9);
-      assertEquals(0.0, io.lastClosedLoopModules()[0].feedforwardStatorAmps(), 1e-9);
+      assertEquals(0.0, io.lastTargetStates()[0].velocity, 1e-9);
+      assertTrue(io.lastActuatorCommands()[0].drive() instanceof DriveCommand.IdleBrake);
 
       assertNotNull(logSink.structs.get("/Swerve/Chassis/Pose"));
       assertTrue(logSink.doubles.containsKey("/Swerve/Chassis/PoseEstimator/SlipMagnitude"));
@@ -122,10 +123,11 @@ class SwerveChassisOrchestrationTest {
       clock[0] += 0.02;
       loop.executeCycle();
       assertEquals(2, io.closedLoopCalls(), "Expected all 4 modules flushed on same tick");
-      double slowedVel = io.lastClosedLoopModules()[0].targetState().velocity;
+      double slowedVel = io.lastTargetStates()[0].velocity;
       assertTrue(slowedVel > 0.0, "Expected forward wheel command, got " + slowedVel);
       assertTrue(
-          io.lastClosedLoopModules()[0].feedforwardStatorAmps() > 0.0,
+          io.lastActuatorCommands()[0].drive() instanceof DriveCommand.VelocityTorqueCurrent vtc
+              && vtc.feedForwardAmps() > 0.0,
           "Expected positive grip-clamped ffAmps");
 
       slow.cancel();
@@ -133,9 +135,9 @@ class SwerveChassisOrchestrationTest {
       loop.executeCycle();
       assertEquals(3, io.closedLoopCalls());
       assertTrue(
-          io.lastClosedLoopModules()[0].targetState().velocity > slowedVel,
+          io.lastTargetStates()[0].velocity > slowedVel,
           "Expected full speed command after slowMode expired: "
-              + io.lastClosedLoopModules()[0].targetState().velocity
+              + io.lastTargetStates()[0].velocity
               + " vs "
               + slowedVel);
     }
@@ -203,6 +205,49 @@ class SwerveChassisOrchestrationTest {
           desiredLogged.omega < -0.1,
           "Expected negative (CW) leading omega while strafing left past target, got "
               + desiredLogged.omega);
+    }
+  }
+
+  @Test
+  void periodicOdometryAttachesImuToLastDrainedSampleAndFiltersMeasuredAccelSpike() {
+    SwerveChassisConfig cfg = buildConfig();
+    InMemoryDrivetrainIO io = new InMemoryDrivetrainIO();
+    double[] clock = {1.0};
+
+    try (SwerveChassis chassis = new SwerveChassis(cfg, io, () -> clock[0], () -> true, loop)) {
+      // Queue 4 high-rate samples with NaN IMU accel; io.linearAccelRobot carries the 50 Hz accel.
+      clock[0] = 1.02;
+      io.linearAccelRobot = new Translation2d(0.0, 0.0);
+      double dist = 0.0;
+      for (int i = 1; i <= 4; i++) {
+        double ts = 1.0 + i * 0.004;
+        dist += 1.0 * 0.004;
+        org.wpilib.math.kinematics.SwerveModulePosition[] pos = {
+          new org.wpilib.math.kinematics.SwerveModulePosition(dist, Rotation2d.ZERO),
+          new org.wpilib.math.kinematics.SwerveModulePosition(dist, Rotation2d.ZERO),
+          new org.wpilib.math.kinematics.SwerveModulePosition(dist, Rotation2d.ZERO),
+          new org.wpilib.math.kinematics.SwerveModulePosition(dist, Rotation2d.ZERO)
+        };
+        io.queuedSamples.add(
+            new OdometrySample(
+                ts, Rotation2d.ZERO, pos, Double.NaN, Double.NaN, 0.0, 0.0, null, 0.0));
+      }
+      io.setUniformStraightMotion(dist, 1.0);
+      loop.executeCycle();
+      // Exactly the 4 drained samples should be applied (no extra uncompensated nowSeconds
+      // sample).
+      assertEquals(
+          4.0, logSink.doubles.get("/Swerve/Chassis/PoseEstimator/OdometrySamplesPerLoop"), 1e-9);
+
+      // Inject a single-tick 4.0 m/s speed spike (raw accel clamped to 25 m/s^2 by ChassisAccels)
+      // and verify low-pass filtering further attenuates it before ShotSolver / callers see it.
+      clock[0] = 1.04;
+      io.setUniformStraightMotion(dist + 0.02, 5.0);
+      loop.executeCycle();
+      double filteredAx = chassis.getCurrentAccels().axMetersPerSecondSquared;
+      assertTrue(
+          filteredAx > 1.0 && filteredAx < 15.0,
+          "Expected single-tick clamped 25 m/s^2 spike to be low-pass filtered, got " + filteredAx);
     }
   }
 }

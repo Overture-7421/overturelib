@@ -8,8 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import com.overture.lib.subsystems.swerve.DrivetrainCommand.WheelTarget;
 import com.overture.lib.subsystems.swerve.SwerveModule.ConditionedCommand;
+import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import org.junit.jupiter.api.Test;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.SwerveModuleVelocity;
@@ -18,8 +18,8 @@ import org.wpilib.math.kinematics.SwerveModuleVelocity;
 class SwerveModuleConditioningTest {
   @Test
   void optimizesAngleFlipsFeedforwardSignAndAppliesCosCubedScaling() {
-    WheelTarget cmd =
-        new WheelTarget(
+    ModuleCommand cmd =
+        new ModuleCommand(
             new SwerveModuleVelocity(2.0, Rotation2d.fromDegrees(150.0)), 0.5, 4.0, 40.0, 2.0);
     SwerveModuleVelocity measured = new SwerveModuleVelocity(0.5, Rotation2d.ZERO);
 
@@ -37,8 +37,8 @@ class SwerveModuleConditioningTest {
 
   @Test
   void holdsZeroVoltsInsideTurnDeadbandUnlessForceAngleIsSet() {
-    WheelTarget restCmd =
-        new WheelTarget(
+    ModuleCommand restCmd =
+        new ModuleCommand(
             new SwerveModuleVelocity(0.0, Rotation2d.fromDegrees(0.2)), 0.0, 0.0, 0.0, 0.0);
     SwerveModuleVelocity measured = new SwerveModuleVelocity(0.0, Rotation2d.ZERO);
 
@@ -57,7 +57,8 @@ class SwerveModuleConditioningTest {
     // (~18.8 rad/s). Without spin-opposing lead, optimize() flips to +180 deg (ahead of spin),
     // accelerating the module into a runaway helicopter spin. With lead, it stays on 0 deg so the
     // steer controller brakes against the spin.
-    WheelTarget cmd = new WheelTarget(new SwerveModuleVelocity(3.0, Rotation2d.ZERO), 0, 0, 0, 0);
+    ModuleCommand cmd =
+        new ModuleCommand(new SwerveModuleVelocity(3.0, Rotation2d.ZERO), 0, 0, 0, 0);
     SwerveModuleVelocity spinningPast90 =
         new SwerveModuleVelocity(0.0, Rotation2d.fromDegrees(95.0));
 
@@ -71,8 +72,8 @@ class SwerveModuleConditioningTest {
     assertEquals(180.0, Math.abs(atRest.targetState().angle.getDegrees()), 1e-6);
 
     // Approaching a target pole normally at moderate speed (-0.8 rps, err=-83 deg) does NOT flip.
-    WheelTarget approachCmd =
-        new WheelTarget(new SwerveModuleVelocity(2.0, Rotation2d.fromDegrees(-41.8)), 0, 0, 0, 0);
+    ModuleCommand approachCmd =
+        new ModuleCommand(new SwerveModuleVelocity(2.0, Rotation2d.fromDegrees(-41.8)), 0, 0, 0, 0);
     SwerveModuleVelocity approaching = new SwerveModuleVelocity(0.0, Rotation2d.fromDegrees(41.7));
     ConditionedCommand approachOut =
         SwerveModule.conditionCommand(approachCmd, approaching, -0.8, 0.5, false);

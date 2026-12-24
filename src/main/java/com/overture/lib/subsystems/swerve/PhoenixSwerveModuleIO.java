@@ -18,10 +18,16 @@ import com.ctre.phoenix6.sim.TalonFXSimState;
 import com.overture.lib.energy.MechanismCurrentLimiter;
 import com.overture.lib.motorcontrollers.OverTalonFX;
 import com.overture.lib.sensors.OverCANCoder;
+import com.overture.lib.subsystems.swerve.DrivetrainCommand.DriveCommand;
+import com.overture.lib.subsystems.swerve.DrivetrainCommand.ModuleActuatorCommand;
+import com.overture.lib.subsystems.swerve.DrivetrainCommand.TurnCommand;
 import com.overture.lib.subsystems.swerve.SwerveChassisConfig.PhoenixCustomizers;
 import com.overture.lib.subsystems.swerve.SwerveChassisConfig.ResolvedModuleConfig;
 import com.overture.lib.utils.PhoenixUtil;
 import org.wpilib.framework.RobotBase;
+import org.wpilib.math.geometry.Rotation2d;
+import org.wpilib.math.kinematics.SwerveModulePosition;
+import org.wpilib.math.kinematics.SwerveModuleVelocity;
 import org.wpilib.math.system.DCMotor;
 import org.wpilib.units.measure.Angle;
 import org.wpilib.units.measure.AngularVelocity;
@@ -30,12 +36,17 @@ import org.wpilib.units.measure.Temperature;
 import org.wpilib.units.measure.Voltage;
 
 /**
- * Production Phoenix 6 adapter for {@link SwerveModuleIO}, owning the two TalonFX motors, fused
- * CANcoder, status signal subscriptions, and reusable CTRE control requests for one corner.
+ * Production Phoenix 6 per-corner hardware owner behind {@link PhoenixDrivetrainIO}, owning the two
+ * TalonFX motors, fused CANcoder, status signal subscriptions, bevel input uncoupling, and reusable
+ * CTRE control requests for one corner.
  */
-final class PhoenixSwerveModuleIO implements SwerveModuleIO {
+final class PhoenixSwerveModuleIO {
   private static final double kKrakenX44FreeSpeedThresholdRadPerSec = 700.0;
 
+  private final double wheelCircumferenceMeters;
+  private final double couplingGearRatio;
+  private final double driveGearRatio;
+  private final boolean useTorqueCurrentControl;
   private final OverTalonFX driveMotor;
   private final OverTalonFX turnMotor;
   private final OverCANCoder canCoder;
@@ -71,6 +82,10 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
       PhoenixCustomizers customizers,
       DCMotor driveMotorModel,
       DCMotor turnMotorModel) {
+    this.wheelCircumferenceMeters = Math.PI * config.wheelDiameterMeters();
+    this.couplingGearRatio = config.couplingGearRatio();
+    this.driveGearRatio = config.driveGearRatio();
+    this.useTorqueCurrentControl = config.useTorqueCurrentControl();
     var driveCfg = PhoenixSwerveConfigTranslator.buildDriveConfig(config, customizers);
     var turnCfg = PhoenixSwerveConfigTranslator.buildTurnConfig(config, customizers);
     var encoderCfg = PhoenixSwerveConfigTranslator.buildEncoderConfig(config, customizers);
@@ -81,13 +96,7 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     this.driveMotor = new OverTalonFX(driveCfg, config.driveMotorId(), config.canBus());
     this.turnMotor = new OverTalonFX(turnCfg, config.turnMotorId(), config.canBus());
     this.canCoder = new OverCANCoder(encoderCfg, config.canBus());
-    if (RobotBase.isSimulation()) {
-      driveMotor.getSimState().setMotorType(resolveSimMotorType(driveMotorModel));
-      turnMotor.getSimState().setMotorType(resolveSimMotorType(turnMotorModel));
-    }
-
-    turnMotor.setControl(turnVoltage.withPosition(0).withEnableFOC(config.useFOCTurn()));
-    driveMotor.setPosition(0);
+    initializeMotors(driveMotorModel, turnMotorModel, config.useFOCTurn());
 
     this.drivePositionSignal = driveMotor.getPosition(false);
     this.driveVelocitySignal = driveMotor.getVelocity(false);
@@ -106,6 +115,17 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
         };
     this.inputSignals = configureAndCollectSignals();
     BaseStatusSignal.refreshAll(inputSignals);
+  }
+
+  /** Configures simulated motor models and seeds initial zero drive/turn control targets. */
+  private void initializeMotors(
+      DCMotor driveMotorModel, DCMotor turnMotorModel, boolean useFocTurn) {
+    if (RobotBase.isSimulation()) {
+      driveMotor.getSimState().setMotorType(resolveSimMotorType(driveMotorModel));
+      turnMotor.getSimState().setMotorType(resolveSimMotorType(turnMotorModel));
+    }
+    turnMotor.setControl(turnVoltage.withPosition(0).withEnableFOC(useFocTurn));
+    driveMotor.setPosition(0);
   }
 
   /** Sets Phoenix CAN update frequencies, optimizes unused signals, and returns batched array. */
@@ -155,21 +175,31 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
   }
 
   /**
-   * Reads cached latency-compensated raw drive/steer rotations and velocities into {@code out}
-   * without allocating.
-   *
-   * @param out 4-element scratch buffer receiving {@code [driveRot, turnRot, driveRps, turnRps]}
+   * Captures one latency-compensated, bevel-uncoupled high-rate odometry reading for corner {@code
+   * index} into the provided arrays.
    */
-  void readOdometryRotations(double[] out) {
-    out[0] =
+  void readOdometryInto(
+      SwerveModulePosition[] positions,
+      SwerveModuleVelocity[] states,
+      double[] turnVelocitiesRps,
+      int index) {
+    double driveRot =
         BaseStatusSignal.getLatencyCompensatedValueAsDouble(
             drivePositionSignal, driveVelocitySignal);
-    out[1] =
+    double turnRot =
         BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnAngleSignal, turnVelocitySignal);
-    if (out.length >= 4) {
-      out[2] = driveVelocitySignal.getValueAsDouble();
-      out[3] = turnVelocitySignal.getValueAsDouble();
-    }
+    double driveRps = driveVelocitySignal.getValueAsDouble();
+    double turnRps = turnVelocitySignal.getValueAsDouble();
+    Rotation2d angle = Rotation2d.fromRotations(turnRot);
+    double wheelPosRot =
+        DriveSteerCouplingMath.uncoupledWheelRotations(
+            driveRot, turnRot, couplingGearRatio, driveGearRatio);
+    double wheelVelRps =
+        DriveSteerCouplingMath.uncoupledWheelRps(
+            driveRps, turnRps, couplingGearRatio, driveGearRatio);
+    positions[index] = new SwerveModulePosition(wheelPosRot * wheelCircumferenceMeters, angle);
+    states[index] = new SwerveModuleVelocity(wheelVelRps * wheelCircumferenceMeters, angle);
+    turnVelocitiesRps[index] = turnRps;
   }
 
   /** Returns average timestamp latency of this corner's odometry signals, in seconds. */
@@ -179,22 +209,35 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
         turnAngleSignal.getTimestamp().getLatency());
   }
 
-  @Override
-  public void readInputs(Inputs out) {
-    out.turnAngleRotations =
+  /** Reads cached hardware signals for corner {@code index} into {@code out} in physical units. */
+  void readInputsInto(DrivetrainIO.Inputs out, int index) {
+    double turnRot =
         BaseStatusSignal.getLatencyCompensatedValueAsDouble(turnAngleSignal, turnVelocitySignal);
-    out.turnVelocityRps = turnVelocitySignal.getValueAsDouble();
-    out.drivePositionRotations =
+    double turnRps = turnVelocitySignal.getValueAsDouble();
+    double driveRot =
         BaseStatusSignal.getLatencyCompensatedValueAsDouble(
             drivePositionSignal, driveVelocitySignal);
-    out.driveVelocityRps = driveVelocitySignal.getValueAsDouble();
-    out.driveVoltageV = driveVoltageSignal.getValueAsDouble();
-    out.turnVoltageV = turnVoltageSignal.getValueAsDouble();
-    out.driveFeedForward = driveFeedForwardSignal.getValueAsDouble();
-    out.driveStatorCurrentA = driveStatorCurrentSignal.getValueAsDouble();
-    out.driveSupplyCurrentA = driveSupplyCurrentSignal.getValueAsDouble();
-    out.driveTempC = readOptionalTempC(driveTempSignal);
-    out.turnTempC = readOptionalTempC(turnTempSignal);
+    double driveRps = driveVelocitySignal.getValueAsDouble();
+    Rotation2d angle = Rotation2d.fromRotations(turnRot);
+    double wheelPosRot =
+        DriveSteerCouplingMath.uncoupledWheelRotations(
+            driveRot, turnRot, couplingGearRatio, driveGearRatio);
+    double wheelVelRps =
+        DriveSteerCouplingMath.uncoupledWheelRps(
+            driveRps, turnRps, couplingGearRatio, driveGearRatio);
+    out.modulePositions[index].distance = wheelPosRot * wheelCircumferenceMeters;
+    out.modulePositions[index].angle = angle;
+    out.moduleStates[index].velocity = wheelVelRps * wheelCircumferenceMeters;
+    out.moduleStates[index].angle = angle;
+    out.driveStatorCurrentsA[index] = driveStatorCurrentSignal.getValueAsDouble();
+    out.driveSupplyCurrentsA[index] = driveSupplyCurrentSignal.getValueAsDouble();
+    out.driveVoltagesV[index] = driveVoltageSignal.getValueAsDouble();
+    out.turnVoltagesV[index] = turnVoltageSignal.getValueAsDouble();
+    out.turnVelocitiesRadPerSec[index] = turnRps * 2.0 * Math.PI;
+    out.driveClosedLoopFeedForward[index] = driveFeedForwardSignal.getValueAsDouble();
+    out.usesTorqueCurrentControl[index] = useTorqueCurrentControl;
+    out.driveTempsC[index] = readOptionalTempC(driveTempSignal);
+    out.turnTempsC[index] = readOptionalTempC(turnTempSignal);
   }
 
   /** Returns device temperature in Celsius when the signal is OK and finite, else {@code NaN}. */
@@ -206,8 +249,8 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     return Double.isFinite(val) ? val : Double.NaN;
   }
 
-  @Override
-  public void applyCommand(ModuleActuatorCommand command) {
+  /** Dispatches one conditioned turn + drive actuator command to hardware. */
+  void applyCommand(ModuleActuatorCommand command) {
     applyTurnCommand(command.turn());
     applyDriveCommand(command.drive());
   }
@@ -254,8 +297,8 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     }
   }
 
-  @Override
-  public void setNeutralCoast(boolean coast) {
+  /** Applies Coast ({@code true}) or Brake ({@code false}) neutral mode to this corner's motors. */
+  void setNeutralCoast(boolean coast) {
     if (driveMotorOutput.NeutralMode != NeutralModeValue.Coast) {
       NeutralModeValue driveMode = coast ? NeutralModeValue.Coast : driveMotorOutput.NeutralMode;
       MotorOutputConfigs nextDrive = copyMotorOutput(driveMotorOutput).withNeutralMode(driveMode);
@@ -272,8 +315,8 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
     }
   }
 
-  @Override
-  public void setDriveSupplyCurrentLimit(double amps) {
+  /** Dynamically updates this corner's drive motor hardware supply-current limit, in amps. */
+  void setDriveSupplyCurrentLimit(double amps) {
     if (!Double.isFinite(amps) || amps <= 0.0) {
       return;
     }
@@ -307,8 +350,8 @@ final class PhoenixSwerveModuleIO implements SwerveModuleIO {
         .withControlTimesyncFreqHz(src.ControlTimesyncFreqHz);
   }
 
-  @Override
-  public void updateConnectionAlerts() {
+  /** Updates Driver Station disconnection alerts for this corner's motors and encoder. */
+  void updateConnectionAlerts() {
     driveMotor.updateConnectionAlert();
     turnMotor.updateConnectionAlert();
     canCoder.updateConnectionAlert();
