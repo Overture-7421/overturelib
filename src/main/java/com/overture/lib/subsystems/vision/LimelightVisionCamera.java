@@ -184,7 +184,7 @@ final class LimelightVisionCamera implements VisionCamera {
       Source source) {
     this.tagLayout = Objects.requireNonNull(tagLayout, "tagLayout");
     this.source =
-        source != null ? source : new HardwareLimelightSource(Objects.requireNonNull(cameraName));
+        source != null ? source : new HardwareLimelightSource(Objects.requireNonNull(cameraName), tagLayout);
     this.mode = Objects.requireNonNull(mode, "mode");
     this.yawLatencySeconds = yawLatencySeconds;
     this.imuAssistAlpha = imuAssistAlpha;
@@ -377,12 +377,24 @@ final class LimelightVisionCamera implements VisionCamera {
     lastPushedTransform = robotToCamera;
   }
 
+  /** Converts a Limelight wpiBlue estimate to WPILib field-center coordinates. */
+  static Pose2d fromBlueCorner(Pose2d pose, Field field) {
+    // Limelight wpiBlue is always measured from the blue wall's right corner.
+    return new Pose2d(
+        pose.getX() - field.getFieldLength() / 2.0,
+        pose.getY() - field.getFieldWidth() / 2.0,
+        pose.getRotation());
+  }
+
   /** Production {@link Source} backed by {@link LimelightHelpers} over NetworkTables. */
   private static final class HardwareLimelightSource implements Source {
     private final String cameraName;
 
-    /** Constructs a NetworkTables-backed Limelight hardware source for {@code cameraName}. */
-    HardwareLimelightSource(String cameraName) {
+    private final Field field;
+
+    /** Constructs a NetworkTables source for the specified camera and field. */
+    HardwareLimelightSource(String cameraName, Field field) {
+      this.field = field;
       this.cameraName = cameraName;
     }
 
@@ -434,7 +446,7 @@ final class LimelightVisionCamera implements VisionCamera {
     }
 
     /** Converts a {@link LimelightHelpers.PoseEstimate} into an internal {@link LimelightFrame}. */
-    private static LimelightFrame convert(LimelightHelpers.PoseEstimate est) {
+    private LimelightFrame convert(LimelightHelpers.PoseEstimate est) {
       if (est == null || est.pose == null) {
         return null;
       }
@@ -448,7 +460,7 @@ final class LimelightVisionCamera implements VisionCamera {
           obs[i] = new RawTagObservation(rf.id, rf.distToCamera, rf.ambiguity);
         }
       }
-      return new LimelightFrame(est.pose, est.timestampSeconds, est.tagCount, est.avgTagDist, obs);
+      return new LimelightFrame(fromBlueCorner(est.pose, field), est.timestampSeconds, est.tagCount, est.avgTagDist, obs);
     }
   }
 }
