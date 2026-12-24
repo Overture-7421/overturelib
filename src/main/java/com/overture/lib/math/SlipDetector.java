@@ -28,6 +28,9 @@ final class SlipDetector {
   private double prevImuWheelVx;
   private double prevImuWheelVy;
   private double imuElapsedDt;
+  private double imuAccumDx;
+  private double imuAccumDy;
+  private double imuAccumDtheta;
   private boolean imuWheelVelInitialized;
 
   private double imuFusedVx;
@@ -46,7 +49,7 @@ final class SlipDetector {
   /** Resets all velocity differentiation, IMU residual, and kinematic slip filters. */
   void reset() {
     imuWheelVelInitialized = false;
-    imuElapsedDt = 0.0;
+    resetImuAccumulators();
     imuInitialized = false;
     filtNuAx = 0.0;
     filtNuAy = 0.0;
@@ -54,6 +57,14 @@ final class SlipDetector {
     filtOmegaSlipRadPerSec = 0.0;
     slipMagnitude = 0.0;
     slipping = false;
+  }
+
+  /** Clears per-interval IMU accumulation state between IMU samples. */
+  private void resetImuAccumulators() {
+    imuElapsedDt = 0.0;
+    imuAccumDx = 0.0;
+    imuAccumDy = 0.0;
+    imuAccumDtheta = 0.0;
   }
 
   /**
@@ -115,7 +126,10 @@ final class SlipDetector {
 
     boolean hasImu = Double.isFinite(imuAx) && Double.isFinite(imuAy);
     imuElapsedDt += safeDt;
-    updateImuResiduals(cfg, hasImu, wheelVx, wheelVy, omega, imuAx, imuAy);
+    imuAccumDx += rawTwist.dx;
+    imuAccumDy += rawTwist.dy;
+    imuAccumDtheta += dtheta;
+    updateImuResiduals(cfg, hasImu, wheelVx, wheelVy, imuAx, imuAy);
     blendVelocity(cfg, hasImu, rawTwist, wheelVx, wheelVy, imuAx, imuAy, omega, safeDt, out);
     fillProcessNoise(cfg, hasImu, out.fusedDx, out.fusedDy, dtheta, safeDt, outQBody);
   }
@@ -126,7 +140,6 @@ final class SlipDetector {
       boolean hasImu,
       double wheelVx,
       double wheelVy,
-      double omega,
       double imuAx,
       double imuAy) {
     if (!hasImu) {
@@ -135,27 +148,31 @@ final class SlipDetector {
       return;
     }
     double imuDt = Math.max(imuElapsedDt, 1e-4);
-    imuElapsedDt = 0.0;
-    double wheelAx = 0.0;
-    double wheelAy = 0.0;
-    if (imuWheelVelInitialized) {
-      wheelAx = SlipMath.wheelImpliedAccelX(wheelVx, prevImuWheelVx, wheelVy, omega, imuDt);
-      wheelAy = SlipMath.wheelImpliedAccelY(wheelVy, prevImuWheelVy, wheelVx, omega, imuDt);
-    } else {
-      imuWheelVelInitialized = true;
-    }
-    prevImuWheelVx = wheelVx;
-    prevImuWheelVy = wheelVy;
+    double meanWheelVx = imuAccumDx / imuDt;
+    double meanWheelVy = imuAccumDy / imuDt;
+    double meanOmega = imuAccumDtheta / imuDt;
+    resetImuAccumulators();
+    double wheelAx =
+        imuWheelVelInitialized
+            ? SlipMath.wheelImpliedAccelX(
+                meanWheelVx, prevImuWheelVx, meanWheelVy, meanOmega, imuDt)
+            : 0.0;
+    double wheelAy =
+        imuWheelVelInitialized
+            ? SlipMath.wheelImpliedAccelY(
+                meanWheelVy, prevImuWheelVy, meanWheelVx, meanOmega, imuDt)
+            : 0.0;
+    imuWheelVelInitialized = true;
+    prevImuWheelVx = meanWheelVx;
+    prevImuWheelVy = meanWheelVy;
     if (!imuInitialized) {
-      resetImuFilterState(wheelVx, wheelVy);
+      resetImuFilterState(meanWheelVx, meanWheelVy);
       imuInitialized = true;
       return;
     }
     double alpha = SlipMath.dtScaledSmoothing(cfg.get(DoubleParam.SLIP_FILTER_SMOOTHING), imuDt);
-    double nuAx = SlipMath.clampedAccelResidual(imuAx, wheelAx);
-    double nuAy = SlipMath.clampedAccelResidual(imuAy, wheelAy);
-    filtNuAx = SlipMath.lowPass(filtNuAx, nuAx, alpha);
-    filtNuAy = SlipMath.lowPass(filtNuAy, nuAy, alpha);
+    filtNuAx = SlipMath.lowPass(filtNuAx, SlipMath.clampedAccelResidual(imuAx, wheelAx), alpha);
+    filtNuAy = SlipMath.lowPass(filtNuAy, SlipMath.clampedAccelResidual(imuAy, wheelAy), alpha);
     slipMagnitude = SlipMath.vectorNorm(filtNuAx, filtNuAy);
   }
 
@@ -163,6 +180,7 @@ final class SlipDetector {
   private void resetImuFilterState(double wheelVx, double wheelVy) {
     imuFusedVx = wheelVx;
     imuFusedVy = wheelVy;
+    resetImuAccumulators();
     filtNuAx = 0.0;
     filtNuAy = 0.0;
     slipMagnitude = 0.0;

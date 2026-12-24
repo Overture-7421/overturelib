@@ -22,6 +22,7 @@ import edu.wpi.first.math.kinematics.SwerveModuleState;
  * @param rollDegrees chassis roll angle from the IMU, in degrees
  * @param moduleStates optional 4-element array of coupling-compensated wheel velocities (nullable)
  * @param gyroOmegaRadPerSec yaw angular velocity from the IMU, in rad/s (or NaN)
+ * @param turnVelocitiesRps optional 4-element array of measured steer velocities in RPS (nullable)
  */
 record OdometrySample(
     double timestampSeconds,
@@ -32,7 +33,44 @@ record OdometrySample(
     double pitchDegrees,
     double rollDegrees,
     SwerveModuleState[] moduleStates,
-    double gyroOmegaRadPerSec) {
+    double gyroOmegaRadPerSec,
+    double[] turnVelocitiesRps) {
+
+  /**
+   * Convenience constructor omitting high-rate steer velocities when unavailable.
+   *
+   * @param timestampSeconds sample timestamp in seconds
+   * @param yaw IMU robot heading
+   * @param modulePositions 4-element array of wheel positions
+   * @param accelXMps2 robot-frame +X linear acceleration (or NaN)
+   * @param accelYMps2 robot-frame +Y linear acceleration (or NaN)
+   * @param pitchDegrees chassis pitch in degrees
+   * @param rollDegrees chassis roll in degrees
+   * @param moduleStates optional 4-element array of wheel velocities (nullable)
+   * @param gyroOmegaRadPerSec IMU yaw rate in rad/s (or NaN)
+   */
+  OdometrySample(
+      double timestampSeconds,
+      Rotation2d yaw,
+      SwerveModulePosition[] modulePositions,
+      double accelXMps2,
+      double accelYMps2,
+      double pitchDegrees,
+      double rollDegrees,
+      SwerveModuleState[] moduleStates,
+      double gyroOmegaRadPerSec) {
+    this(
+        timestampSeconds,
+        yaw,
+        modulePositions,
+        accelXMps2,
+        accelYMps2,
+        pitchDegrees,
+        rollDegrees,
+        moduleStates,
+        gyroOmegaRadPerSec,
+        null);
+  }
 
   /**
    * Convenience constructor omitting high-rate module velocities and yaw rate for synthetic or
@@ -63,6 +101,7 @@ record OdometrySample(
         pitchDegrees,
         rollDegrees,
         null,
-        Double.NaN);
+        Double.NaN,
+        null);
   }
 }

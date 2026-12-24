@@ -4,34 +4,96 @@
 
 package com.overture.lib.subsystems.swerve;
 
-import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.ModuleCommand;
 import edu.wpi.first.math.kinematics.SwerveModulePosition;
-import edu.wpi.first.math.kinematics.SwerveModuleState;
 
 /**
- * Package-private actuation commands crossing the {@link DrivetrainIO} seam, decoupled from {@link
- * com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics}.
+ * Package-private conditioned four-corner actuator command crossing the {@link DrivetrainIO} seam.
+ *
+ * <p>All closed-loop wheel conditioning, X-mode locking, and drive/steer SysId modes resolve into
+ * per-corner {@link ModuleActuatorCommand}s in {@link SwerveModule} above {@link DrivetrainIO} so
+ * production and in-memory test adapters receive identical actuator commands.
+ *
+ * @param modules four conditioned corner actuator commands (FL, FR, BL, BR)
  */
-sealed interface DrivetrainCommand
-    permits DrivetrainCommand.ClosedLoop,
-        DrivetrainCommand.DriveSysId,
-        DrivetrainCommand.TurnSysId {
+record DrivetrainCommand(ModuleActuatorCommand[] modules) {
 
-  /** Converts dynamics {@link ModuleCommand}s into swerve {@link WheelTarget}s in place. */
-  static void copyWheelTargets(
-      ModuleCommand[] cmds, WheelTarget[] outTargets, SwerveModuleState[] outStates) {
-    for (int i = 0; i < 4; i++) {
-      ModuleCommand mc = cmds[i];
-      outStates[i] = mc.targetState();
-      outTargets[i] =
-          new WheelTarget(
-              mc.targetState(),
-              mc.azimuthVelocityRadPerSec(),
-              mc.wheelAccelMps2(),
-              mc.feedforwardStatorAmps(),
-              mc.feedforwardVolts());
-    }
+  /** Steer actuator output mode dispatched to a single swerve corner. */
+  sealed interface TurnCommand
+      permits TurnCommand.ZeroVolts, TurnCommand.Position, TurnCommand.OpenLoopVoltage {
+    /** Holds zero volts on the azimuth motor inside the turn deadband. */
+    record ZeroVolts() implements TurnCommand {}
+
+    /**
+     * Closed-loop azimuth position target and velocity feedforward.
+     *
+     * @param targetRotations desired wheel azimuth, in rotations
+     * @param velocityRps desired azimuth angular velocity feedforward, in rotations per second
+     * @param enableFoc {@code true} to enable Phoenix Pro FOC on the steer motor
+     */
+    record Position(double targetRotations, double velocityRps, boolean enableFoc)
+        implements TurnCommand {}
+
+    /**
+     * Open-loop steer motor voltage for steer SysId characterization.
+     *
+     * @param volts applied turn motor voltage, in volts
+     * @param enableFoc {@code true} to enable Phoenix Pro FOC on the steer motor
+     */
+    record OpenLoopVoltage(double volts, boolean enableFoc) implements TurnCommand {}
   }
+
+  /** Drive actuator output mode dispatched to a single swerve corner. */
+  sealed interface DriveCommand
+      permits DriveCommand.IdleBrake,
+          DriveCommand.VelocityTorqueCurrent,
+          DriveCommand.VelocityVoltage,
+          DriveCommand.OpenLoopVoltage {
+    /** Commands passive 0 V neutral brake at standstill. */
+    record IdleBrake() implements DriveCommand {}
+
+    /**
+     * Closed-loop 1 kHz torque-current velocity control on Slot 1.
+     *
+     * @param wheelRps desired wheel angular velocity (coupling-compensated), in rotations per
+     *     second
+     * @param feedForwardAmps stator current feedforward, in amps
+     */
+    record VelocityTorqueCurrent(double wheelRps, double feedForwardAmps) implements DriveCommand {}
+
+    /**
+     * Closed-loop voltage velocity control on Slot 0.
+     *
+     * @param wheelRps desired wheel angular velocity (coupling-compensated), in rotations per
+     *     second
+     * @param wheelAccelRps2 desired wheel angular acceleration feedforward, in rot/s^2
+     * @param feedForwardVolts voltage feedforward, in volts
+     * @param enableFoc {@code true} to enable Phoenix Pro FOC on the drive motor
+     * @param brakeOverride {@code true} to override neutral mode to brake (e.g. X-mode)
+     */
+    record VelocityVoltage(
+        double wheelRps,
+        double wheelAccelRps2,
+        double feedForwardVolts,
+        boolean enableFoc,
+        boolean brakeOverride)
+        implements DriveCommand {}
+
+    /**
+     * Open-loop drive motor voltage for drive SysId characterization.
+     *
+     * @param volts applied drive voltage, in volts
+     * @param enableFoc {@code true} to enable Phoenix Pro FOC on the drive motor
+     */
+    record OpenLoopVoltage(double volts, boolean enableFoc) implements DriveCommand {}
+  }
+
+  /**
+   * Combined steer and drive actuator command applied atomically for one corner.
+   *
+   * @param turn steer motor command
+   * @param drive drive motor command
+   */
+  record ModuleActuatorCommand(TurnCommand turn, DriveCommand drive) {}
 
   /** Returns a defensive copy of the four measured swerve module positions. */
   static SwerveModulePosition[] copyModulePositions(SwerveModulePosition[] src) {
@@ -41,43 +103,4 @@ sealed interface DrivetrainCommand
     }
     return copy;
   }
-
-  /**
-   * Resolved single-corner closed-loop velocity and feedforward target crossing the hardware seam.
-   *
-   * @param targetState target wheel speed (m/s) and azimuth angle
-   * @param azimuthVelocityRadPerSec desired azimuth angular velocity feedforward, in rad/s
-   * @param wheelAccelMps2 commanded linear wheel acceleration feedforward, in m/s^2
-   * @param feedforwardStatorAmps torque-current stator feedforward, in amps
-   * @param feedforwardVolts closed-loop voltage feedforward, in volts
-   */
-  record WheelTarget(
-      SwerveModuleState targetState,
-      double azimuthVelocityRadPerSec,
-      double wheelAccelMps2,
-      double feedforwardStatorAmps,
-      double feedforwardVolts) {}
-
-  /**
-   * Closed-loop four-corner swerve velocity command (or defensive X-mode wheel lock when {@code
-   * lockX} is {@code true}).
-   *
-   * @param modules four per-corner wheel targets (FL, FR, BL, BR)
-   * @param lockX {@code true} to force wheel azimuths and brake override for X-mode lock
-   */
-  record ClosedLoop(WheelTarget[] modules, boolean lockX) implements DrivetrainCommand {}
-
-  /**
-   * Open-loop drive characterization voltage command with all four wheels locked straight forward.
-   *
-   * @param volts drive motor voltage, in volts
-   */
-  record DriveSysId(double volts) implements DrivetrainCommand {}
-
-  /**
-   * Open-loop steer characterization voltage command across all four modules.
-   *
-   * @param volts turn motor voltage, in volts
-   */
-  record TurnSysId(double volts) implements DrivetrainCommand {}
 }

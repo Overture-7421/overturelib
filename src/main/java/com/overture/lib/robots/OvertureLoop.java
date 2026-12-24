@@ -29,10 +29,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
  */
 public final class OvertureLoop implements AutoCloseable {
   private static final OvertureLoop kDefault = new OvertureLoop("/OvertureLoop");
+  private static final int kTunableUpdateIntervalTicks = 5;
 
   private final List<Runnable> postFlushHooks = new CopyOnWriteArrayList<>();
   private final String lazyTimerPrefix;
   private LoopTimer loopTimer;
+  private int tunableTickCounter = 0;
 
   /**
    * Constructs an isolated {@code OvertureLoop} with its own post-flush hook registry and no global
@@ -119,7 +121,9 @@ public final class OvertureLoop implements AutoCloseable {
     if (timer != null) {
       timer.begin();
     }
-    Tunables.update();
+    if ((tunableTickCounter++ % kTunableUpdateIntervalTicks) == 0) {
+      Tunables.update();
+    }
     if (timer != null) {
       timer.mark("Tunables");
     }

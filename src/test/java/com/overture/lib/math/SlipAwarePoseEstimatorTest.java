@@ -615,4 +615,50 @@ class SlipAwarePoseEstimatorTest {
     assertTrue(
         disabledEst.getEstimatedPosition().getX() > enabledEst.getEstimatedPosition().getX());
   }
+
+  @Test
+  void highRateSubStepsWithSparseImuAndUnevenDtDoNotCauseFalseSlip() {
+    SwerveModulePosition[] positions = zeroPositions();
+    SlipAwarePoseEstimator est =
+        new SlipAwarePoseEstimator(kKinematics, Rotation2d.kZero, positions, new Pose2d());
+
+    double[] subDts = {0.001, 0.004, 0.004, 0.004, 0.007};
+    double t = 0.0;
+    double vx = 0.0;
+    double accelX = 2.0;
+    for (int cycle = 0; cycle < 40; cycle++) {
+      for (int sub = 0; sub < subDts.length; sub++) {
+        double dt = subDts[sub];
+        t += dt;
+        double vxNext = vx + accelX * dt;
+        double vxAvg = 0.5 * (vx + vxNext);
+        vx = vxNext;
+        advanceModules(positions, new ChassisSpeeds(vxAvg, 0.0, 0.0), dt);
+        double imuAx = (sub == subDts.length - 1) ? accelX : Double.NaN;
+        double imuAy = (sub == subDts.length - 1) ? 0.0 : Double.NaN;
+        est.updateWithTime(t, Rotation2d.kZero, positions, imuAx, imuAy);
+      }
+    }
+    assertTrue(
+        est.getSlipMagnitudeMetersPerSecondSquared() < 0.5,
+        "Expected low slip residual under uneven sparse-IMU sub-steps, got "
+            + est.getSlipMagnitudeMetersPerSecondSquared());
+    assertFalse(est.isSlipping());
+
+    for (int cycle = 0; cycle < 25; cycle++) {
+      for (int sub = 0; sub < subDts.length; sub++) {
+        double dt = subDts[sub];
+        t += dt;
+        vx += 10.0 * dt;
+        advanceModules(positions, new ChassisSpeeds(vx, 0.0, 0.0), dt);
+        double imuAx = (sub == subDts.length - 1) ? 0.0 : Double.NaN;
+        double imuAy = (sub == subDts.length - 1) ? 0.0 : Double.NaN;
+        est.updateWithTime(t, Rotation2d.kZero, positions, imuAx, imuAy);
+      }
+    }
+    assertTrue(
+        est.isSlipping(),
+        "Expected true wheel-spin vs IMU mismatch to trigger slip, slipMag="
+            + est.getSlipMagnitudeMetersPerSecondSquared());
+  }
 }

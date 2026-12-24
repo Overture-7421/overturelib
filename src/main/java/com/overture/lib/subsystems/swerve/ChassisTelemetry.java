@@ -227,6 +227,22 @@ final class ChassisTelemetry implements AutoCloseable {
           ioInputs.driveVoltagesV[i],
           "V",
           Logging.Destination.LOG_ONLY);
+    }
+  }
+
+  /** Refreshes CAN disconnection, motor overheat alerts, and temperature telemetry at 4 Hz. */
+  private void updateAlertsIfDue(double now, DrivetrainIO io, DrivetrainIO.Inputs ioInputs) {
+    if (now - lastAlertTimestamp >= kAlertPeriodSeconds) {
+      lastAlertTimestamp = now;
+      io.updateConnectionAlerts();
+      updateTempAlerts(ioInputs);
+      logMotorTemps(ioInputs);
+    }
+  }
+
+  /** Logs drive and turn motor temperatures at 4 Hz (matching the CAN signal rate). */
+  private void logMotorTemps(DrivetrainIO.Inputs ioInputs) {
+    for (int i = 0; i < 4; i++) {
       if (Double.isFinite(ioInputs.driveTempsC[i])) {
         Logging.logDouble(
             moduleDriveTempPaths[i], ioInputs.driveTempsC[i], "C", Logging.Destination.LOG_ONLY);
@@ -235,15 +251,6 @@ final class ChassisTelemetry implements AutoCloseable {
         Logging.logDouble(
             moduleTurnTempPaths[i], ioInputs.turnTempsC[i], "C", Logging.Destination.LOG_ONLY);
       }
-    }
-  }
-
-  /** Refreshes CAN disconnection and motor overheat alerts at 4 Hz. */
-  private void updateAlertsIfDue(double now, DrivetrainIO io, DrivetrainIO.Inputs ioInputs) {
-    if (now - lastAlertTimestamp >= kAlertPeriodSeconds) {
-      lastAlertTimestamp = now;
-      io.updateConnectionAlerts();
-      updateTempAlerts(ioInputs);
     }
   }
 

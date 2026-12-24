@@ -9,7 +9,7 @@ import com.overture.lib.math.SlipAwarePoseEstimator;
 import com.overture.lib.math.VisionMeasurement;
 import com.overture.lib.robots.RobotConstants;
 import com.overture.lib.subsystems.swerve.ChassisIntentBuffer.ControlIntent;
-import com.overture.lib.subsystems.swerve.DrivetrainCommand.WheelTarget;
+import com.overture.lib.subsystems.swerve.DrivetrainCommand.ModuleActuatorCommand;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics;
 import com.overture.lib.subsystems.swerve.dynamics.DrivetrainDynamics.StepResult;
 import com.overture.lib.utils.Logging;
@@ -62,7 +62,8 @@ final class ChassisControlLoop implements AutoCloseable {
   private Notifier highRateNotifier;
 
   private final List<OdometrySample> midTickScratch = new ArrayList<>(16);
-  private final WheelTarget[] wheelTargetScratch = new WheelTarget[4];
+  private final SwerveModule[] modules;
+  private final ModuleActuatorCommand[] actuatorScratch = new ModuleActuatorCommand[4];
   private final SwerveModuleState[] lastCommandedStates = {
     new SwerveModuleState(),
     new SwerveModuleState(),
@@ -72,6 +73,7 @@ final class ChassisControlLoop implements AutoCloseable {
 
   private volatile Pose2d latestPose = new Pose2d();
   private volatile ChassisSpeeds currentSpeeds = new ChassisSpeeds();
+  private final ChassisAccelFilter accelFilter = new ChassisAccelFilter();
   private ChassisSpeeds lastSpeeds = new ChassisSpeeds();
   private volatile ChassisAccels currentAccels = new ChassisAccels();
   private volatile Translation2d activeCenterOfRotation = kOrigin;
@@ -110,8 +112,10 @@ final class ChassisControlLoop implements AutoCloseable {
     this.loopTimer = new LoopTimer("/Swerve/LoopTime");
     this.intents = new ChassisIntentBuffer(config.controlLoopHz);
     this.kinematics = new SwerveDriveKinematics(config.profile.moduleLocations());
+    this.modules = SwerveModule.createAll(config.modules());
 
     io.readInputs(ioInputs);
+    SwerveModule.updateAllFromInputs(modules, ioInputs);
     Rotation2d initialGyro = Objects.requireNonNullElse(ioInputs.yaw, Rotation2d.kZero);
     this.odometry =
         new SlipAwarePoseEstimator(
@@ -286,9 +290,9 @@ final class ChassisControlLoop implements AutoCloseable {
             state.dtSeconds(),
             state.timestampSeconds(),
             resolved.forces());
-    DrivetrainCommand.copyWheelTargets(
-        step.moduleCommands(), wheelTargetScratch, lastCommandedStates);
-    io.applyOutput(new DrivetrainCommand.ClosedLoop(wheelTargetScratch, intent.xMode()));
+    io.applyOutput(
+        SwerveModule.resolveAllClosedLoop(
+            modules, step.moduleCommands(), intent.xMode(), actuatorScratch, lastCommandedStates));
   }
 
   /** Returns the built-in teleop gyro yaw-rate damper owned by this control loop. */
@@ -332,10 +336,11 @@ final class ChassisControlLoop implements AutoCloseable {
   private ChassisState updateOdometry(double dt) {
     double now = clockSeconds.getAsDouble();
     Translation2d imuAccel = ioInputs.linearAccelRobot;
+    SwerveModule.updateAllFromInputs(modules, ioInputs);
     lastOdometrySampleCount = feedPeriodicOdometry(now, imuAccel);
     latestPose = odometry.getEstimatedPosition();
     currentSpeeds = kinematics.toChassisSpeeds(ioInputs.moduleStates);
-    currentAccels = new ChassisAccels(currentSpeeds, lastSpeeds, dt);
+    currentAccels = accelFilter.update(new ChassisAccels(currentSpeeds, lastSpeeds, dt), dt);
     lastSpeeds = currentSpeeds;
 
     dynamics.observeSensors(
@@ -353,15 +358,18 @@ final class ChassisControlLoop implements AutoCloseable {
     return new ChassisState(latestPose, currentSpeeds, currentAccels, dt, now);
   }
 
-  /** Feeds queued high-rate samples plus the loop-time fallback sample chronologically. */
+  /** Feeds queued high-rate samples, falling back to the loop snapshot only when none arrive. */
   private int feedPeriodicOdometry(double nowSeconds, Translation2d loopImuAccel) {
-    int applied = 0;
-    for (int i = 0; i < ioInputs.odometrySamples.size(); i++) {
-      if (applySampleIfNew(ioInputs.odometrySamples.get(i))) {
-        applied++;
-      }
-    }
-    if (applied == 0 || !SampleTimeMath.isDuplicateOrStale(nowSeconds, lastOdometryTimestampSec)) {
+    SampleTimeMath.FeedResult res =
+        SampleTimeMath.feedHighRateSamples(
+            odometry,
+            ioInputs.odometrySamples,
+            lastOdometryTimestampSec,
+            loopImuAccel.getX(),
+            loopImuAccel.getY());
+    lastOdometryTimestampSec = res.lastTimestampSeconds();
+    int applied = res.appliedCount();
+    if (applied == 0) {
       odometry.updateWithTime(
           nowSeconds,
           ioInputs.yaw,
@@ -371,7 +379,7 @@ final class ChassisControlLoop implements AutoCloseable {
           ioInputs.pitchDegrees,
           ioInputs.rollDegrees);
       lastOdometryTimestampSec = nowSeconds;
-      applied++;
+      applied = 1;
     }
     int total = midTickSamplesApplied + applied;
     midTickSamplesApplied = 0;
@@ -384,40 +392,22 @@ final class ChassisControlLoop implements AutoCloseable {
     if (io.drainHighRateSamples(midTickScratch) <= 0) {
       return;
     }
-    OdometrySample newest = null;
-    for (int i = 0; i < midTickScratch.size(); i++) {
-      OdometrySample s = midTickScratch.get(i);
-      if (applySampleIfNew(s)) {
-        midTickSamplesApplied++;
-        newest = s;
-      }
-    }
+    SampleTimeMath.FeedResult res =
+        SampleTimeMath.feedHighRateSamples(
+            odometry, midTickScratch, lastOdometryTimestampSec, Double.NaN, Double.NaN);
+    lastOdometryTimestampSec = res.lastTimestampSeconds();
+    midTickSamplesApplied += res.appliedCount();
+    OdometrySample newest = res.newestSample();
     if (newest != null) {
       latestPose = odometry.getEstimatedPosition();
       if (newest.moduleStates() != null) {
         currentSpeeds = kinematics.toChassisSpeeds(newest.moduleStates());
+        SwerveModule.updateAllFromSample(modules, newest);
       }
       if (Double.isFinite(newest.gyroOmegaRadPerSec())) {
         ioInputs.gyroOmegaRadPerSec = newest.gyroOmegaRadPerSec();
       }
     }
-  }
-
-  /** Integrates {@code s} into {@link #odometry} when strictly newer than the last sample. */
-  private boolean applySampleIfNew(OdometrySample s) {
-    if (SampleTimeMath.isDuplicateOrStale(s.timestampSeconds(), lastOdometryTimestampSec)) {
-      return false;
-    }
-    odometry.updateWithTime(
-        s.timestampSeconds(),
-        s.yaw(),
-        s.modulePositions(),
-        s.accelXMps2(),
-        s.accelYMps2(),
-        s.pitchDegrees(),
-        s.rollDegrees());
-    lastOdometryTimestampSec = s.timestampSeconds();
-    return true;
   }
 
   /**
@@ -553,12 +543,12 @@ final class ChassisControlLoop implements AutoCloseable {
 
   /** Dispatches open-loop drive SysId voltage across {@link DrivetrainIO}. */
   void applyDriveSysIdVoltage(double volts) {
-    io.applyOutput(new DrivetrainCommand.DriveSysId(volts));
+    io.applyOutput(SwerveModule.resolveAllDriveSysId(modules, volts, actuatorScratch));
   }
 
   /** Dispatches open-loop steer SysId voltage across {@link DrivetrainIO}. */
   void applyTurnSysIdVoltage(double volts) {
-    io.applyOutput(new DrivetrainCommand.TurnSysId(volts));
+    io.applyOutput(SwerveModule.resolveAllTurnSysId(modules, volts, actuatorScratch));
   }
 
   /** Returns latest estimated field pose. */

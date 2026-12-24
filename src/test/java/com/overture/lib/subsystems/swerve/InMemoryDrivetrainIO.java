@@ -4,13 +4,16 @@
 
 package com.overture.lib.subsystems.swerve;
 
-import com.overture.lib.subsystems.swerve.DrivetrainCommand.WheelTarget;
+import com.overture.lib.subsystems.swerve.DrivetrainCommand.DriveCommand;
+import com.overture.lib.subsystems.swerve.DrivetrainCommand.ModuleActuatorCommand;
+import com.overture.lib.subsystems.swerve.DrivetrainCommand.TurnCommand;
 import edu.wpi.first.math.geometry.Rotation2d;
 import edu.wpi.first.math.geometry.Translation2d;
 import edu.wpi.first.math.kinematics.ChassisSpeeds;
 import edu.wpi.first.math.kinematics.SwerveDriveKinematics;
 import edu.wpi.first.math.kinematics.SwerveModulePosition;
 import edu.wpi.first.math.kinematics.SwerveModuleState;
+import edu.wpi.first.math.util.Units;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -50,9 +53,15 @@ final class InMemoryDrivetrainIO implements DrivetrainIO {
   private final boolean echoCommandsToStates;
   private final boolean echoFeedforwardToCurrents;
   private final double wheelRadiusRatio;
+  private final double wheelCircumferenceM;
 
-  private WheelTarget[] lastClosedLoopModules;
-  private boolean lastLockX = false;
+  private ModuleActuatorCommand[] lastActuatorCommands;
+  private final SwerveModuleState[] lastTargetStates = {
+    new SwerveModuleState(),
+    new SwerveModuleState(),
+    new SwerveModuleState(),
+    new SwerveModuleState()
+  };
   private int closedLoopCalls = 0;
   private double lastDriveSysIdVolts = Double.NaN;
   private double lastTurnSysIdVolts = Double.NaN;
@@ -61,7 +70,7 @@ final class InMemoryDrivetrainIO implements DrivetrainIO {
 
   /** Creates a basic in-memory drivetrain I/O without kinematic echo. */
   InMemoryDrivetrainIO() {
-    this(null, false, false, 1.0);
+    this(null, false, false, 1.0, Math.PI * Units.inchesToMeters(4.0));
   }
 
   /**
@@ -72,16 +81,18 @@ final class InMemoryDrivetrainIO implements DrivetrainIO {
       SwerveDriveKinematics kinematics,
       boolean echoCommandsToStates,
       boolean echoFeedforwardToCurrents,
-      double wheelRadiusRatio) {
+      double wheelRadiusRatio,
+      double wheelCircumferenceM) {
     this.kinematics = kinematics;
     this.echoCommandsToStates = echoCommandsToStates;
     this.echoFeedforwardToCurrents = echoFeedforwardToCurrents;
     this.wheelRadiusRatio = wheelRadiusRatio;
+    this.wheelCircumferenceM = wheelCircumferenceM;
   }
 
   /** Creates an in-memory I/O mirroring feedforward amps into measured stator/supply currents. */
   static InMemoryDrivetrainIO withFeedforwardCurrentEcho() {
-    return new InMemoryDrivetrainIO(null, false, true, 1.0);
+    return new InMemoryDrivetrainIO(null, false, true, 1.0, Math.PI * Units.inchesToMeters(4.0));
   }
 
   /**
@@ -101,7 +112,8 @@ final class InMemoryDrivetrainIO implements DrivetrainIO {
         new SwerveDriveKinematics(config.profile.moduleLocations()),
         true,
         false,
-        trueWheelRadiusRatio);
+        trueWheelRadiusRatio,
+        Math.PI * config.frontLeft.wheelDiameterMeters());
   }
 
   /** Sets uniform wheel distance and velocity (zero azimuth) across all four modules. */
@@ -139,8 +151,11 @@ final class InMemoryDrivetrainIO implements DrivetrainIO {
       out.moduleStates[i].speedMetersPerSecond = states[i].speedMetersPerSecond;
       out.moduleStates[i].angle = states[i].angle;
       double ffAmps =
-          (echoFeedforwardToCurrents && lastClosedLoopModules != null)
-              ? lastClosedLoopModules[i].feedforwardStatorAmps()
+          (echoFeedforwardToCurrents
+                  && lastActuatorCommands != null
+                  && lastActuatorCommands[i].drive()
+                      instanceof DriveCommand.VelocityTorqueCurrent vtc)
+              ? vtc.feedForwardAmps()
               : 0.0;
       out.driveStatorCurrentsA[i] = echoFeedforwardToCurrents ? ffAmps : statorCurrentsA[i];
       out.driveSupplyCurrentsA[i] =
@@ -173,20 +188,30 @@ final class InMemoryDrivetrainIO implements DrivetrainIO {
 
   @Override
   public void applyOutput(DrivetrainCommand command) {
-    if (command instanceof DrivetrainCommand.ClosedLoop cl) {
-      lastClosedLoopModules = Arrays.copyOf(cl.modules(), cl.modules().length);
-      lastLockX = cl.lockX();
+    ModuleActuatorCommand[] mods = command.modules();
+    if (mods[0].turn() instanceof TurnCommand.OpenLoopVoltage tv) {
+      lastTurnSysIdVolts = tv.volts();
+    } else if (mods[0].drive() instanceof DriveCommand.OpenLoopVoltage dv) {
+      lastDriveSysIdVolts = dv.volts();
+    } else {
+      lastActuatorCommands = Arrays.copyOf(mods, mods.length);
       closedLoopCalls++;
-      if (echoCommandsToStates) {
-        for (int i = 0; i < 4; i++) {
-          SwerveModuleState target = cl.modules()[i].targetState();
-          states[i] = new SwerveModuleState(target.speedMetersPerSecond, target.angle);
+      for (int i = 0; i < 4; i++) {
+        Rotation2d angle =
+            mods[i].turn() instanceof TurnCommand.Position tp
+                ? Rotation2d.fromRotations(tp.targetRotations())
+                : states[i].angle;
+        double speedMps = 0.0;
+        if (mods[i].drive() instanceof DriveCommand.VelocityTorqueCurrent vtc) {
+          speedMps = vtc.wheelRps() * wheelCircumferenceM;
+        } else if (mods[i].drive() instanceof DriveCommand.VelocityVoltage vv) {
+          speedMps = vv.wheelRps() * wheelCircumferenceM;
+        }
+        lastTargetStates[i] = new SwerveModuleState(speedMps, angle);
+        if (echoCommandsToStates) {
+          states[i] = new SwerveModuleState(speedMps, angle);
         }
       }
-    } else if (command instanceof DrivetrainCommand.DriveSysId drive) {
-      lastDriveSysIdVolts = drive.volts();
-    } else if (command instanceof DrivetrainCommand.TurnSysId turn) {
-      lastTurnSysIdVolts = turn.volts();
     }
   }
 
@@ -204,25 +229,17 @@ final class InMemoryDrivetrainIO implements DrivetrainIO {
     return closedLoopCalls;
   }
 
-  WheelTarget[] lastClosedLoopModules() {
-    return lastClosedLoopModules;
+  ModuleActuatorCommand[] lastActuatorCommands() {
+    return lastActuatorCommands;
   }
 
   SwerveModuleState[] lastTargetStates() {
-    SwerveModuleState[] out = new SwerveModuleState[4];
-    for (int i = 0; i < 4; i++) {
-      out[i] = lastClosedLoopModules[i].targetState();
-    }
-    return out;
+    return Arrays.copyOf(lastTargetStates, lastTargetStates.length);
   }
 
   ChassisSpeeds lastCommandedChassisSpeeds(SwerveChassisConfig config) {
     return new SwerveDriveKinematics(config.profile.moduleLocations())
         .toChassisSpeeds(lastTargetStates());
-  }
-
-  boolean lastLockX() {
-    return lastLockX;
   }
 
   double lastDriveSysIdVolts() {

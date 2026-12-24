@@ -112,6 +112,7 @@ class OverVisionTest {
     final List<Double> alphas = new ArrayList<>();
     int lastThrottle = -1;
     double lastYawOrientationDeg = Double.NaN;
+    int orientationCalls = 0;
     int mt1Polls = 0;
     LimelightVisionCamera.LimelightFrame mt1;
     LimelightVisionCamera.LimelightFrame mt2;
@@ -145,6 +146,7 @@ class OverVisionTest {
     @Override
     public void setRobotOrientation(double yawDegrees) {
       lastYawOrientationDeg = yawDegrees;
+      orientationCalls++;
     }
 
     @Override
@@ -554,5 +556,36 @@ class OverVisionTest {
             new LimelightVisionCamera.RawTagObservation[0]);
     vision.periodic();
     assertEquals(1, ll.mt1Polls);
+  }
+
+  @Test
+  void setRobotOrientationIsThrottledWhileDisabledAndRunsEveryPollWhenEnabled() {
+    FakeChassis chassis = new FakeChassis();
+    FakeFactory factory = new FakeFactory();
+    AtomicBoolean enabled = new AtomicBoolean(false);
+    CameraConfig llCfg =
+        CameraConfig.limelight("ll", Transform3d.kZero).withModel(LimelightModel.LL4);
+    OverVision vision =
+        new OverVision(
+            kField,
+            chassis,
+            new OverVision.Defaults(),
+            List.of(llCfg),
+            factory,
+            enabled::get,
+            () -> true,
+            () -> 1.0);
+    FakeLimelight ll = factory.limelights.get("ll");
+
+    for (int i = 0; i < 10; i++) {
+      vision.periodic();
+    }
+    assertEquals(2, ll.orientationCalls);
+
+    enabled.set(true);
+    for (int i = 0; i < 5; i++) {
+      vision.periodic();
+    }
+    assertEquals(7, ll.orientationCalls);
   }
 }
