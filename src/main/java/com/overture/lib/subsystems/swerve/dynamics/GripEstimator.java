@@ -36,6 +36,7 @@ public final class GripEstimator {
   private static final double kMinMuDropSpeedMps = 0.60;
   private static final int kMinMuDropStreakLoops = 3;
   private static final double kMinMuDropForceRatio = 0.55;
+  private static final double kMaxMuDropOmegaRadPerSec = 1.0;
 
   // Symmetric 4-wheel slip detection & upward grip recovery parameters.
   private static final double kImuAccelFilterTimeConstantSeconds = 0.03;
@@ -102,8 +103,40 @@ public final class GripEstimator {
     double newtonsPerAmp = profile.newtonsPerStatorAmp();
     double maxCleanUtil =
         updatePerWheelSlipAndTcs(
-            transSpeeds, medianSpeed, driveStatorCurrentsA, normalLoadsN, newtonsPerAmp, dt);
+            transSpeeds,
+            medianSpeed,
+            driveStatorCurrentsA,
+            normalLoadsN,
+            gyroOmegaRadPerSec,
+            newtonsPerAmp,
+            dt);
 
+    updateMuFromImuOrCleanLoad(
+        measuredStates,
+        driveStatorCurrentsA,
+        newtonsPerAmp,
+        gyroOmegaRadPerSec,
+        medianSpeed,
+        wheelAccelMag,
+        imuAccelMagMps2,
+        maxCleanUtil,
+        dt);
+
+    estimatedMu = Math.clamp(estimatedMu, kMinMu, kMaxMu);
+    recordSessionGripSample(medianSpeed, dt);
+  }
+
+  /** Updates IMU acceleration filter and runs symmetric-slip or clean-load mu recovery. */
+  private void updateMuFromImuOrCleanLoad(
+      SwerveModuleVelocity[] measuredStates,
+      double[] driveStatorCurrentsA,
+      double newtonsPerAmp,
+      double gyroOmegaRadPerSec,
+      double medianSpeed,
+      double wheelAccelMag,
+      double imuAccelMagMps2,
+      double maxCleanUtil,
+      double dt) {
     boolean anySlip = isAnyWheelSlipping();
     boolean hasImu = Double.isFinite(imuAccelMagMps2);
     if (hasImu) {
@@ -122,9 +155,6 @@ public final class GripEstimator {
     } else if (!anySlip && !hasImu) {
       applyNoImuRecovery(medianSpeed, wheelAccelMag, maxCleanUtil);
     }
-
-    estimatedMu = Math.clamp(estimatedMu, kMinMu, kMaxMu);
-    recordSessionGripSample(medianSpeed, dt);
   }
 
   /** Gently recovers carpet {@code mu} without an IMU when clean high-acceleration loads agree. */
@@ -170,6 +200,7 @@ public final class GripEstimator {
       double medianSpeed,
       double[] driveStatorCurrentsA,
       double[] normalLoadsN,
+      double gyroOmegaRadPerSec,
       double newtonsPerAmp,
       double dt) {
     double maxCleanUtil = 0.0;
@@ -177,28 +208,12 @@ public final class GripEstimator {
     for (int i = 0; i < 4; i++) {
       double excessSpeed = transSpeeds[i] - medianSpeed;
       boolean slipping = medianSpeed > kMinWheelSpeedMps && Math.abs(excessSpeed) > threshold;
-      boolean wheelSpinningUp = medianSpeed > kMinWheelSpeedMps && excessSpeed > threshold;
       wheelSlipping[i] = slipping;
-
       double loadN = normalLoadsN[i];
       double wheelForceN = Math.abs(driveStatorCurrentsA[i]) * newtonsPerAmp;
-
       if (slipping) {
-        wheelSlipStreak[i]++;
-        wheelGripScale[i] =
-            Math.max(kWheelTcsMinScale, wheelGripScale[i] - kWheelTcsDropRatePerSec * dt);
-        // Only lower carpet mu on sustained wheelspin at real translational speed under torque,
-        // never on a 1-loop bump or slow spin-in-place.
-        if (wheelSpinningUp
-            && medianSpeed > kMinMuDropSpeedMps
-            && wheelSlipStreak[i] >= kMinMuDropStreakLoops
-            && loadN > kMinNormalLoadN
-            && wheelForceN > kMinMuDropForceRatio * loadN) {
-          double observedMu = Math.clamp(wheelForceN / loadN, kMinMu, kMaxMu);
-          if (observedMu < estimatedMu) {
-            estimatedMu += kDownwardAlpha * (observedMu - estimatedMu);
-          }
-        }
+        handleSlippingWheel(
+            i, excessSpeed > threshold, medianSpeed, gyroOmegaRadPerSec, loadN, wheelForceN, dt);
       } else {
         wheelSlipStreak[i] = 0;
         wheelGripScale[i] = Math.min(1.0, wheelGripScale[i] + kWheelTcsRecoveryRatePerSec * dt);
@@ -208,6 +223,46 @@ public final class GripEstimator {
       }
     }
     return maxCleanUtil;
+  }
+
+  /** Applies per-wheel TCS trim and lowers global mu only on gentle-arc sustained wheelspin. */
+  private void handleSlippingWheel(
+      int i,
+      boolean spinningUp,
+      double medianSpeed,
+      double gyroOmegaRadPerSec,
+      double loadN,
+      double wheelForceN,
+      double dt) {
+    wheelSlipStreak[i]++;
+    wheelGripScale[i] =
+        Math.max(kWheelTcsMinScale, wheelGripScale[i] - kWheelTcsDropRatePerSec * dt);
+    if (shouldDropMuOnWheelspin(
+        spinningUp, medianSpeed, wheelSlipStreak[i], gyroOmegaRadPerSec, loadN, wheelForceN)) {
+      double observedMu = Math.clamp(wheelForceN / loadN, kMinMu, kMaxMu);
+      if (observedMu < estimatedMu) {
+        estimatedMu += kDownwardAlpha * (observedMu - estimatedMu);
+      }
+    }
+  }
+
+  /**
+   * Returns true only on sustained straight/gentle-arc wheelspin under torque; high-yaw cornering
+   * carries orthogonal lateral tire force outside longitudinal stator current.
+   */
+  private static boolean shouldDropMuOnWheelspin(
+      boolean wheelSpinningUp,
+      double medianSpeed,
+      int slipStreak,
+      double gyroOmegaRadPerSec,
+      double loadN,
+      double wheelForceN) {
+    return wheelSpinningUp
+        && medianSpeed > kMinMuDropSpeedMps
+        && slipStreak >= kMinMuDropStreakLoops
+        && Math.abs(gyroOmegaRadPerSec) <= kMaxMuDropOmegaRadPerSec
+        && loadN > kMinNormalLoadN
+        && wheelForceN > kMinMuDropForceRatio * loadN;
   }
 
   /**

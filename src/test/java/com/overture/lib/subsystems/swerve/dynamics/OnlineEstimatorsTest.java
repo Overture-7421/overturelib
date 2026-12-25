@@ -144,6 +144,36 @@ class OnlineEstimatorsTest {
   }
 
   @Test
+  void gripEstimatorDoesNotDropGlobalMuDuringHighYawCornering() {
+    ChassisProfile p = profile();
+    GripEstimator est = new GripEstimator(p);
+    est.setEstimatedMu(1.0);
+    double[] loads = {167.0, 167.0, 167.0, 167.0};
+
+    // Translating at 1.8 m/s while spinning at 3.2 rad/s, with FL wheel spinning +1.0 m/s fast:
+    // FL triggers per-wheel TCS trim while carrying lateral cornering force, so global mu holds.
+    double omega = 3.2;
+    SwerveModuleVelocity[] cornerStates = new SwerveModuleVelocity[4];
+    for (int i = 0; i < 4; i++) {
+      Translation2d loc = p.moduleLocation(i);
+      double vx = (i == 0 ? 2.8 : 1.8) - omega * loc.getY();
+      double vy = omega * loc.getX();
+      cornerStates[i] =
+          new SwerveModuleVelocity(Math.hypot(vx, vy), new Rotation2d(Math.atan2(vy, vx)));
+    }
+    double[] cornerCurrents = {40.0, 40.0, 40.0, 40.0};
+    for (int i = 0; i < 15; i++) {
+      est.update(cornerStates, cornerCurrents, loads, omega, 6.0, 0.02);
+    }
+    assertTrue(
+        est.getWheelGripScale()[0] < 0.90,
+        "Expected per-wheel TCS trim on slipping corner, got " + est.getWheelGripScale()[0]);
+    assertTrue(
+        est.getEstimatedMu() >= 0.98,
+        "High-yaw cornering must not drop global mu, got " + est.getEstimatedMu());
+  }
+
+  @Test
   void batteryBudgetIdentifiesResistanceUnderBackgroundLoadAndPreventsSag() {
     BatteryBudget budget = new BatteryBudget(10.2, 40.0, 160.0);
     double trueR = 0.015;

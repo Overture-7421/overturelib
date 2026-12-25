@@ -184,7 +184,9 @@ final class LimelightVisionCamera implements VisionCamera {
       Source source) {
     this.tagLayout = Objects.requireNonNull(tagLayout, "tagLayout");
     this.source =
-        source != null ? source : new HardwareLimelightSource(Objects.requireNonNull(cameraName), tagLayout);
+        source != null
+            ? source
+            : new HardwareLimelightSource(Objects.requireNonNull(cameraName), tagLayout);
     this.mode = Objects.requireNonNull(mode, "mode");
     this.yawLatencySeconds = yawLatencySeconds;
     this.imuAssistAlpha = imuAssistAlpha;
@@ -460,7 +462,8 @@ final class LimelightVisionCamera implements VisionCamera {
           obs[i] = new RawTagObservation(rf.id, rf.distToCamera, rf.ambiguity);
         }
       }
-      return new LimelightFrame(fromBlueCorner(est.pose, field), est.timestampSeconds, est.tagCount, est.avgTagDist, obs);
+      return new LimelightFrame(
+          fromBlueCorner(est.pose, field), est.timestampSeconds, est.tagCount, est.avgTagDist, obs);
     }
   }
 }

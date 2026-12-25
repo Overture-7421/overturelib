@@ -35,8 +35,8 @@ class VisionApiHelpersTest {
     Field field = Field.loadField(Fields.FRC_2026_REBUILT_WELDED);
     for (double side : new double[] {-1, 1}) {
       Rotation2d yaw = Rotation2d.fromDegrees(side * 90);
-      Pose2d raw = new Pose2d(field.getFieldLength() / 2 + side * 3,
-          field.getFieldWidth() / 2 + side, yaw);
+      Pose2d raw =
+          new Pose2d(field.getFieldLength() / 2 + side * 3, field.getFieldWidth() / 2 + side, yaw);
       Pose2d result = LimelightVisionCamera.fromBlueCorner(raw, field);
       assertEquals(side * 3, result.getX(), 1e-9);
       assertEquals(side, result.getY(), 1e-9);
