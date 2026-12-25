@@ -4,12 +4,12 @@
 
 package com.overture.lib.subsystems.leds;
 
-import edu.wpi.first.wpilibj.AddressableLED;
-import edu.wpi.first.wpilibj.AddressableLEDBuffer;
-import edu.wpi.first.wpilibj.AddressableLEDBufferView;
-import edu.wpi.first.wpilibj2.command.SubsystemBase;
 import java.util.HashMap;
 import java.util.Map;
+import org.wpilib.command2.SubsystemBase;
+import org.wpilib.hardware.led.AddressableLED;
+import org.wpilib.hardware.led.AddressableLEDBuffer;
+import org.wpilib.hardware.led.AddressableLEDBufferView;
 
 /** Owns one addressable LED strip and hands out named views into it. */
 public class LedsManager extends SubsystemBase {
@@ -25,9 +25,11 @@ public class LedsManager extends SubsystemBase {
     public boolean reversed = false;
 
     /**
-     * Constructs a range.
+     * Constructs a forward-ordered LED strip range from {@code startLed} to {@code endLed}. Use
+     * this in the map passed to {@link LedsManager} to divide one physical strip into named zones
+     * (such as {@code "left"}, {@code "right"}, or {@code "all"}).
      *
-     * @param startLed index of the first LED, inclusive
+     * @param startLed index of the first LED, inclusive (0-based)
      * @param endLed index of the last LED, inclusive
      */
     public LedStripRange(int startLed, int endLed) {
@@ -36,11 +38,13 @@ public class LedsManager extends SubsystemBase {
     }
 
     /**
-     * Constructs a range.
+     * Constructs an LED strip range with optional index reversal. Set {@code reversed} to {@code
+     * true} when a physical segment is wired backwards (for example, the descending side of a
+     * U-shaped strip) so animations run in the same direction on both sides.
      *
-     * @param startLed index of the first LED, inclusive
+     * @param startLed index of the first LED, inclusive (0-based)
      * @param endLed index of the last LED, inclusive
-     * @param reversed whether the slice runs backwards along the physical strip
+     * @param reversed {@code true} if LED index 0 of this slice should map to {@code endLed}
      */
     public LedStripRange(int startLed, int endLed, boolean reversed) {
       this(startLed, endLed);
@@ -53,19 +57,27 @@ public class LedsManager extends SubsystemBase {
   private final Map<String, AddressableLEDBufferView> ledStripViews = new HashMap<>();
 
   /**
-   * Constructs a LedsManager.
+   * Constructs an {@code LedsManager} owning one physical {@link AddressableLED} strip on {@code
+   * pwmPort} and creates named writable views for each slice in {@code ledStripMap}. Construct once
+   * in {@code RobotContainer} and pass into LED effect commands like {@link
+   * com.overture.lib.subsystems.leds.effects.StaticEffect} and {@link
+   * com.overture.lib.subsystems.leds.effects.BlinkEffect}.
    *
    * @param pwmPort the PWM port the strip is wired to
-   * @param ledLength how many LEDs are on the strip
-   * @param ledStripMap named slices of the strip
-   * @throws IllegalArgumentException if a slice is inverted or runs past the end of the strip
+   * @param ledLength total number of LEDs on the physical strip
+   * @param ledStripMap map of slice names to inclusive LED index ranges
+   * @throws IllegalArgumentException if any slice is inverted or runs past {@code ledLength - 1}
    */
   public LedsManager(int pwmPort, int ledLength, Map<String, LedStripRange> ledStripMap) {
     for (Map.Entry<String, LedStripRange> entry : ledStripMap.entrySet()) {
       LedStripRange range = entry.getValue();
-      if (range.endLed <= range.startLed) {
+      if (range.startLed < 0 || range.endLed < range.startLed) {
         throw new IllegalArgumentException(
-            "Led strip has an end led that is before the start led!!!");
+            "Led strip has an invalid start/end range ("
+                + range.startLed
+                + ".."
+                + range.endLed
+                + ")");
       }
 
       if (range.startLed >= ledLength || range.endLed >= ledLength) {
@@ -85,15 +97,15 @@ public class LedsManager extends SubsystemBase {
     ledStrip = new AddressableLED(pwmPort);
     ledStrip.setLength(ledLength);
     ledStrip.setData(ledBuffer);
-    ledStrip.start();
   }
 
   /**
-   * Returns the named slice of the strip.
+   * Returns the writable buffer view for a named slice of the strip. Use this when writing a custom
+   * LED effect command (such as a progress bar or rainbow animation) on one zone of the robot.
    *
-   * @param name the name the slice was registered under
-   * @return a writable view of that slice
-   * @throws IllegalArgumentException if no slice was registered under that name
+   * @param name the name the slice was registered under in {@code ledStripMap}
+   * @return a writable {@link AddressableLEDBufferView} covering that slice
+   * @throws IllegalArgumentException if no slice was registered under {@code name}
    */
   public AddressableLEDBufferView getLedStrip(String name) {
     AddressableLEDBufferView view = ledStripViews.get(name);
@@ -103,6 +115,10 @@ public class LedsManager extends SubsystemBase {
     return view;
   }
 
+  /**
+   * Pushes the current LED buffer out to the physical strip. Called automatically by the WPILib
+   * command scheduler each robot loop.
+   */
   @Override
   public void periodic() {
     ledStrip.setData(ledBuffer);

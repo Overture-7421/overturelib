@@ -4,43 +4,98 @@
 
 package com.overture.lib.robots;
 
-import com.overture.lib.simulation.SimPhotonVisionManager;
-import com.overture.lib.utils.Logging;
-import edu.wpi.first.wpilibj.RobotBase;
-import edu.wpi.first.wpilibj.TimedRobot;
+import java.util.Objects;
+import org.wpilib.framework.TimedRobot;
+import org.wpilib.units.measure.Frequency;
+import org.wpilib.units.measure.Time;
 
 /**
- * Implementation of TimedRobot that allows to seamlessly change between simulation and a real
- * robot.
+ * Base robot class replacing {@link TimedRobot} that automatically wires {@link OvertureLoop} into
+ * every periodic tick.
  *
- * <p>The physics used to live in a second program, so this class turned the robot into a
- * NetworkTables client of localhost and pumped every device's state across at 200 Hz. The physics
- * now runs in this process: the drivetrain is stepped by SwerveBase and each mechanism by the
- * subsystem that owns it, so the only thing still driven from here is PhotonVision's simulated
- * cameras, which belong to no subsystem. The robot is the NetworkTables server again, the way
- * WPILib expects, so a dashboard can connect to it directly.
+ * <p>{@link #robotPeriodic()} is {@code final} so robot projects cannot accidentally shadow {@link
+ * OvertureLoop#run()} and break tunable updates, command scheduling, or zero-lag post-flush
+ * hardware outputs. Override {@link #afterLoop()} for per-tick telemetry/dashboard updates that
+ * should read the latest commands and flushed outputs, or {@link #beforeLoop()} for work that must
+ * execute before {@link OvertureLoop} begins the tick.
  */
 public class OverRobot extends TimedRobot {
-  /** Drives PhotonVision's simulated cameras. */
-  public final SimPhotonVisionManager simPhotonVisionManager = SimPhotonVisionManager.getInstance();
+  private final OvertureLoop loop;
 
-  /** Constructs an OverRobot with the default 20 ms period. */
-  public OverRobot() {
-    this(0.02);
+  /**
+   * Constructs an {@code OverRobot} running at the default 20 ms ({@code 50 Hz}) loop period and
+   * backed by {@link OvertureLoop#defaultLoop()}.
+   */
+  protected OverRobot() {
+    this(RobotConstants.kLoopTime, OvertureLoop.defaultLoop());
   }
 
   /**
-   * Constructs an OverRobot.
+   * Constructs an {@code OverRobot} running at a custom loop period and backed by {@link
+   * OvertureLoop#defaultLoop()}.
    *
-   * @param period the robot loop period, in seconds
+   * @param periodSeconds loop period in seconds
    */
-  public OverRobot(double period) {
-    super(period);
-
-    if (RobotBase.isSimulation()) {
-      addPeriodic(simPhotonVisionManager::update, 0.005);
-    }
-
-    Logging.startLogging();
+  protected OverRobot(double periodSeconds) {
+    this(periodSeconds, OvertureLoop.defaultLoop());
   }
+
+  /**
+   * Constructs an {@code OverRobot} running at a custom WPILib {@link Time} period and backed by
+   * {@link OvertureLoop#defaultLoop()}.
+   *
+   * @param period loop period
+   */
+  protected OverRobot(Time period) {
+    super(period);
+    this.loop = OvertureLoop.defaultLoop();
+  }
+
+  /**
+   * Constructs an {@code OverRobot} running at a custom WPILib {@link Frequency} and backed by
+   * {@link OvertureLoop#defaultLoop()}.
+   *
+   * @param frequency loop frequency
+   */
+  protected OverRobot(Frequency frequency) {
+    super(frequency);
+    this.loop = OvertureLoop.defaultLoop();
+  }
+
+  /** Package-private constructor injecting an isolated {@link OvertureLoop} for unit tests. */
+  OverRobot(double periodSeconds, OvertureLoop loop) {
+    super(periodSeconds);
+    this.loop = Objects.requireNonNull(loop, "loop");
+  }
+
+  /**
+   * Returns the {@link OvertureLoop} instance executed by this robot every tick. Use this when
+   * registering custom post-flush hooks tied to this robot's loop.
+   *
+   * @return owning {@link OvertureLoop}
+   */
+  protected final OvertureLoop getLoop() {
+    return loop;
+  }
+
+  @Override
+  public final void robotPeriodic() {
+    beforeLoop();
+    loop.executeCycle();
+    afterLoop();
+  }
+
+  /**
+   * Optional per-tick hook executed immediately before {@link OvertureLoop#executeCycle()} polls
+   * tunables and runs scheduled commands. Override only when robot-level work must precede
+   * subsystem periodic updates.
+   */
+  protected void beforeLoop() {}
+
+  /**
+   * Optional per-tick hook executed immediately after {@link OvertureLoop#executeCycle()} finishes
+   * running commands and flushing hardware outputs. Override this for robot-level dashboard or
+   * telemetry updates (for example {@code container.updateTelemetry()}).
+   */
+  protected void afterLoop() {}
 }

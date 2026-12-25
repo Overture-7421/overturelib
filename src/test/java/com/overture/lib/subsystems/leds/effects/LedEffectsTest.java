@@ -8,12 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.overture.lib.subsystems.leds.LedsManager;
 import com.overture.lib.subsystems.leds.SharedTestLeds;
-import edu.wpi.first.wpilibj.AddressableLEDBufferView;
-import edu.wpi.first.wpilibj.simulation.SimHooks;
-import edu.wpi.first.wpilibj.util.Color8Bit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.wpilib.hardware.led.AddressableLEDBufferView;
+import org.wpilib.simulation.SimHooks;
+import org.wpilib.util.Color8Bit;
 
 /** Drives the LED effects and reads the resulting buffer back. */
 class LedEffectsTest {
@@ -73,7 +73,8 @@ class LedEffectsTest {
     AddressableLEDBufferView target = leds.getLedStrip(SharedTestLeds.kTarget);
 
     // Pausing the simulated clock is what makes this deterministic: the effect reads
-    // Timer.getFPGATimestamp() directly, so without it the phase depends on how fast the test ran.
+    // Timer.getMonotonicTimestamp() directly, so without it the phase depends on how fast the test
+    // ran.
     SimHooks.pauseTiming();
     effect.initialize();
 

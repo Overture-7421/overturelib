@@ -20,12 +20,17 @@ public class CanCoderConfig {
   /** Where the absolute position wraps around, in rotations. */
   public double absoluteDiscontinuityPoint = 0.5;
 
-  /** Constructs a configuration with the default values. */
+  /**
+   * Constructs a {@code CanCoderConfig} with default values ({@code CanCoderId = -1},
+   * counter-clockwise positive, zero offset, wrap point {@code 0.5} rotations). Use this when
+   * configuring an absolute encoder for a pivot, arm, turret, or wrist before passing it to {@link
+   * OverCANCoder}.
+   */
   public CanCoderConfig() {}
 
   /**
-   * Copy constructor, so holders can snapshot the configuration the way the C++ struct did by
-   * value.
+   * Constructs a defensive copy of another {@code CanCoderConfig}. Use this when deriving a similar
+   * encoder config from a shared template without mutating the original.
    *
    * @param other the configuration to copy
    */

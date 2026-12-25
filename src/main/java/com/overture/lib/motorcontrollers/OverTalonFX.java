@@ -5,134 +5,87 @@
 package com.overture.lib.motorcontrollers;
 
 import com.ctre.phoenix6.CANBus;
-import com.ctre.phoenix6.configs.SoftwareLimitSwitchConfigs;
 import com.ctre.phoenix6.configs.TalonFXConfiguration;
 import com.ctre.phoenix6.controls.Follower;
 import com.ctre.phoenix6.hardware.TalonFX;
-import com.ctre.phoenix6.signals.FeedbackSensorSourceValue;
 import com.ctre.phoenix6.signals.MotorAlignmentValue;
-import com.ctre.phoenix6.signals.NeutralModeValue;
-import edu.wpi.first.wpilibj.Alert;
+import com.overture.lib.utils.PhoenixUtil;
+import org.wpilib.util.Alert;
 
-/** A TalonFX preconfigured from a {@link TalonFXConfiguration}. */
+/**
+ * A TalonFX that applies a {@link TalonFXConfiguration} when it is built.
+ *
+ * <p>Everything about the motor is set in that configuration: gear ratios, gains, Motion Magic,
+ * current limits, the neutral mode, the feedback sensor. Build it once, pass it in, and drive the
+ * motor with Phoenix control requests.
+ */
 public class OverTalonFX extends TalonFX {
-  private final TalonFXConfiguration ctreConfig;
-
-  private final Alert isConnectedAlert =
-      new Alert("Devices", "TalonFX is not connected", Alert.AlertType.kError);
+  private final Alert isConnectedAlert;
+  private final Alert configFailedAlert;
+  private final boolean configApplied;
 
   /**
-   * Constructs an OverTalonFX and applies the given configuration.
+   * Constructs an {@code OverTalonFX}, applies {@code config} to the motor controller with bounded
+   * retries, and registers high-priority disconnection and configuration-failure alerts under
+   * {@code "Devices"}. Use this in mechanism subsystems (shooter, elevator, intake, arm) instead of
+   * raw {@link TalonFX} so every motor is configured reliably up front and monitored for faults.
    *
-   * <p>The configuration is cloned, matching the C++ which took and stored this struct by value.
-   * {@link TalonFXConfiguration#clone()} is a deep copy down to the gain slots, so one
-   * configuration may be re-stamped across several motors without a later edit reaching back into
-   * an already built one.
+   * <p>The configuration object is only read, so one {@link TalonFXConfiguration} may be reused
+   * across several identical motors.
    *
-   * @param config the configuration to apply
-   * @param id the CAN id of the TalonFX
+   * @param config the full Phoenix 6 configuration to apply at startup
+   * @param id the CAN device ID of the TalonFX
    * @param bus the CAN bus the TalonFX lives on
    */
   public OverTalonFX(TalonFXConfiguration config, int id, CANBus bus) {
     super(id, bus);
-    this.ctreConfig = config.clone();
 
-    // Aplicar la configuracion
-    getConfigurator().apply(ctreConfig);
-
-    isConnectedAlert.setText("Motor " + id + " is not connected");
+    String busLabel = PhoenixUtil.formatBusLabel(bus);
+    isConnectedAlert =
+        new Alert(
+            "Devices",
+            "Motor-" + id + busLabel,
+            "Motor " + id + busLabel + " is not connected",
+            Alert.Level.HIGH);
+    configFailedAlert =
+        new Alert(
+            "Devices",
+            "MotorConfig-" + id + busLabel,
+            "Motor " + id + busLabel + " failed to apply configuration",
+            Alert.Level.HIGH);
+    configApplied =
+        PhoenixUtil.applyWithAlert(
+            PhoenixUtil.kDefaultBootAttempts,
+            () -> getConfigurator().apply(config),
+            configFailedAlert,
+            "Motor " + id + busLabel);
   }
 
   /**
-   * Sets the sensor to mechanism ratio of the TalonFX. Writes the feedback configs.
+   * Returns whether this motor accepted its startup {@link TalonFXConfiguration}. When {@code
+   * false}, a high-priority Driver Station alert is latched under {@code "Devices"}.
    *
-   * @param gearRatio the gear ratio between the sensor and the mechanism
+   * @return {@code true} if startup configuration succeeded within the retry budget
    */
-  public void setSensorToMechanism(double gearRatio) {
-    ctreConfig.Feedback.withSensorToMechanismRatio(gearRatio);
-    getConfigurator().apply(ctreConfig.Feedback);
+  public boolean isConfigApplied() {
+    return configApplied;
+  }
+
+  @Override
+  public void close() {
+    isConnectedAlert.close();
+    configFailedAlert.close();
+    super.close();
   }
 
   /**
-   * Sets the rotor to sensor ratio of the TalonFX. Writes the feedback configs.
+   * Commands this TalonFX to follow another TalonFX on the same CAN bus. Call this once during
+   * subsystem construction for mechanically linked dual-motor mechanisms such as an elevator,
+   * climber, or dual-motor flywheel.
    *
-   * @param gearRatio the gear ratio between the rotor and the sensor
-   */
-  public void setRotorToSensorRatio(double gearRatio) {
-    ctreConfig.Feedback.withRotorToSensorRatio(gearRatio);
-    getConfigurator().apply(ctreConfig.Feedback);
-  }
-
-  /**
-   * Uses a remote CANcoder as the feedback source. Writes the feedback configs.
-   *
-   * @param id the device id of the remote CANcoder
-   */
-  public void setRemoteCANCoder(int id) {
-    ctreConfig
-        .Feedback
-        .withFeedbackRemoteSensorID(id)
-        .withFeedbackSensorSource(FeedbackSensorSourceValue.RemoteCANcoder);
-    getConfigurator().apply(ctreConfig.Feedback);
-  }
-
-  /**
-   * Uses a fused CANcoder as the feedback source. Writes the feedback configs.
-   *
-   * @param id the device id of the fused CANcoder
-   */
-  public void setFusedCANCoder(int id) {
-    ctreConfig
-        .Feedback
-        .withFeedbackRemoteSensorID(id)
-        .withFeedbackSensorSource(FeedbackSensorSourceValue.FusedCANcoder);
-    getConfigurator().apply(ctreConfig.Feedback);
-  }
-
-  /**
-   * Uses a synced CANcoder as the feedback source. Writes the feedback configs.
-   *
-   * @param id the device id of the sync CANcoder
-   */
-  public void setSyncCANCoder(int id) {
-    ctreConfig
-        .Feedback
-        .withFeedbackRemoteSensorID(id)
-        .withFeedbackSensorSource(FeedbackSensorSourceValue.SyncCANcoder);
-    getConfigurator().apply(ctreConfig.Feedback);
-  }
-
-  /**
-   * Sets the closed loop torque ramp rate of the TalonFX. Writes the closed loop ramp configs.
-   *
-   * @param rampSeconds the ramp period, in seconds
-   */
-  public void setClosedLoopTorqueRamp(double rampSeconds) {
-    ctreConfig.ClosedLoopRamps.withTorqueClosedLoopRampPeriod(rampSeconds);
-    getConfigurator().apply(ctreConfig.ClosedLoopRamps);
-  }
-
-  /**
-   * Sets the torque current limits of the TalonFX. Writes the torque current configs.
-   *
-   * @param peakForward the peak forward torque current, in amps
-   * @param peakBackward the peak reverse torque current, in amps
-   * @param deadband the torque neutral deadband, in amps
-   */
-  public void setTorqueCurrentLimit(double peakForward, double peakBackward, double deadband) {
-    ctreConfig
-        .TorqueCurrent
-        .withPeakForwardTorqueCurrent(peakForward)
-        .withPeakReverseTorqueCurrent(peakBackward)
-        .withTorqueNeutralDeadband(deadband);
-    getConfigurator().apply(ctreConfig.TorqueCurrent);
-  }
-
-  /**
-   * Sets this TalonFX to follow another TalonFX.
-   *
-   * @param masterID the device id of the TalonFX to follow
-   * @param inverted whether this motor opposes the direction of the leader
+   * @param masterID the CAN device ID of the leader TalonFX to follow
+   * @param inverted {@code true} if this motor must spin opposite to the leader, {@code false} to
+   *     spin in the same direction
    */
   public void setFollow(int masterID, boolean inverted) {
     setControl(
@@ -141,83 +94,32 @@ public class OverTalonFX extends TalonFX {
   }
 
   /**
-   * Returns the underlying CTRE configuration.
+   * Sets the CAN publish frequency of this motor's position status signal. Use this during
+   * subsystem setup to speed up position updates on fast closed-loop mechanisms (for example,
+   * 100-200 Hz on an arm or turret) or slow them down on open-loop rollers to save CAN bandwidth.
    *
-   * @return the TalonFX configuration
-   */
-  public TalonFXConfiguration getCTREConfig() {
-    return ctreConfig;
-  }
-
-  /**
-   * Configures the Motion Magic profile of the TalonFX.
-   *
-   * @param cruiseVelocity the cruise velocity, in rotations per second
-   * @param acceleration the acceleration, in rotations per second squared
-   * @param jerk the jerk, in rotations per second cubed
-   */
-  public void configureMotionMagic(double cruiseVelocity, double acceleration, double jerk) {
-    ctreConfig
-        .MotionMagic
-        .withMotionMagicCruiseVelocity(cruiseVelocity)
-        .withMotionMagicAcceleration(acceleration)
-        .withMotionMagicJerk(jerk);
-
-    getConfigurator().apply(ctreConfig.MotionMagic);
-  }
-
-  /**
-   * Configures the software limit switches of the TalonFX. Writes the software limit switch
-   * configs.
-   *
-   * @param configs the software limit switch configuration
-   */
-  public void configureSoftwareLimitSwitch(SoftwareLimitSwitchConfigs configs) {
-    // Cloned for the same reason as the slot 0 gains: the C++ took this parameter
-    // by value.
-    ctreConfig.withSoftwareLimitSwitch(configs.clone());
-    getConfigurator().apply(ctreConfig.SoftwareLimitSwitch);
-  }
-
-  /**
-   * Sets the neutral mode, keeping the stored configuration in step with the device. Writes the
-   * motor output configs.
-   *
-   * @param mode the neutral mode to apply
-   */
-  public void configureNeutralMode(NeutralModeValue mode) {
-    ctreConfig.MotorOutput.withNeutralMode(mode);
-    getConfigurator().apply(ctreConfig.MotorOutput);
-  }
-
-  /**
-   * Makes the closed loop take the shortest path across the rotation wrap point. Writes the closed
-   * loop general configs.
-   */
-  public void setContinuousWrap() {
-    ctreConfig.ClosedLoopGeneral.ContinuousWrap = true;
-    getConfigurator().apply(ctreConfig.ClosedLoopGeneral);
-  }
-
-  /**
-   * Sets the update frequency of the position signal.
-   *
-   * @param frequencyHz the frequency, in hertz
+   * @param frequencyHz desired update rate in hertz
    */
   public void setPositionUpdateFrequency(double frequencyHz) {
     getPosition().setUpdateFrequency(frequencyHz);
   }
 
   /**
-   * Sets the update frequency of the velocity signal.
+   * Sets the CAN publish frequency of this motor's velocity status signal. Use this during
+   * subsystem setup when a flywheel, indexer, or shooter needs faster velocity feedback (or lower
+   * traffic on slow mechanisms).
    *
-   * @param frequencyHz the frequency, in hertz
+   * @param frequencyHz desired update rate in hertz
    */
   public void setVelocityUpdateFrequency(double frequencyHz) {
     getVelocity().setUpdateFrequency(frequencyHz);
   }
 
-  /** Raises the disconnection alert when the device stops responding. */
+  /**
+   * Checks whether this TalonFX is responding on CAN and updates its Driver Station disconnection
+   * alert. Call this in your subsystem's {@code periodic()} method so a loose CAN wire is flagged
+   * before a match.
+   */
   public void updateConnectionAlert() {
     isConnectedAlert.set(!isConnected());
   }

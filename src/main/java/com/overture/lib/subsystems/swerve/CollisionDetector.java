@@ -26,12 +26,14 @@ public class CollisionDetector {
   private double lastAccelerationGs;
 
   /**
-   * Constructs a collision detector.
+   * Constructs a collision detector with a trigger acceleration threshold and hold duration. Use
+   * this in {@code DrivetrainDynamics} or a custom subsystem to detect impacts with walls or
+   * opposing robots.
    *
    * @param thresholdGs acceleration magnitude that counts as a hit, in g. Keep it under 2 on a
-   *     Pigeon 2, and above what the drivetrain can pull on its own: a swerve accelerating hard
-   *     manages roughly 1 g, so somewhere around 1.5 separates being hit from driving
-   * @param holdSeconds how long the flag stays raised after a hit, in seconds
+   *     Pigeon 2, and above what the drivetrain can pull on its own (around 1.5 g separates impacts
+   *     from hard driving)
+   * @param holdSeconds how long the collision flag stays raised after a hit, in seconds
    */
   public CollisionDetector(double thresholdGs, double holdSeconds) {
     this.thresholdGs = thresholdGs;
@@ -39,12 +41,12 @@ public class CollisionDetector {
   }
 
   /**
-   * Feeds the detector a new reading.
+   * Feeds the detector a new planar acceleration reading and updates its hold timer. Call once per
+   * control loop with the robot's measured horizontal acceleration magnitude in {@code g}.
    *
    * @param accelerationGs magnitude of the acceleration in the floor plane, in g
-   * @param timestampSeconds the current time, in seconds. Passed in rather than read, so this stays
-   *     testable off the robot
-   * @return whether the flag is currently raised
+   * @param timestampSeconds the current time, in seconds
+   * @return {@code true} if a collision is currently active or still within the hold window
    */
   public boolean update(double accelerationGs, double timestampSeconds) {
     lastAccelerationGs = accelerationGs;
@@ -57,19 +59,22 @@ public class CollisionDetector {
   }
 
   /**
-   * Returns whether a hit is still being held from a recent trigger.
+   * Returns whether a collision trigger is still being held at {@code timestampSeconds}. Use this
+   * when deciding whether to pause grip estimation, re-anchor velocity setpoints, or delay delicate
+   * scoring actions right after an impact.
    *
    * @param timestampSeconds the current time, in seconds
-   * @return whether the flag is raised
+   * @return {@code true} while the collision flag is raised
    */
   public boolean isColliding(double timestampSeconds) {
     return timestampSeconds - lastTriggerTimestamp < holdSeconds;
   }
 
   /**
-   * Returns the last acceleration magnitude handed to {@link #update}.
+   * Returns the last acceleration magnitude passed to {@link #update(double, double)}. Use this for
+   * logging peak impacts or tuning {@code thresholdGs}.
    *
-   * @return the acceleration, in g
+   * @return the last acceleration magnitude, in g
    */
   public double getLastAccelerationGs() {
     return lastAccelerationGs;
