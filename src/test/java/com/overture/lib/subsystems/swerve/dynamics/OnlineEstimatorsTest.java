@@ -34,45 +34,8 @@ class OnlineEstimatorsTest {
   void gripEstimatorAdaptsDownOnSlipAndRecoversOnHighGrip() {
     ChassisProfile p = profile();
     GripEstimator est = new GripEstimator(p);
-    double[] loads = {167.0, 167.0, 167.0, 167.0};
-
-    // Simulate FL wheel spinning fast on slick carpet (low force 40 A -> ~102 N / 167 N = 0.61 mu)
-    SwerveModuleVelocity[] slipStates = {
-      new SwerveModuleVelocity(3.2, Rotation2d.ZERO),
-      new SwerveModuleVelocity(2.0, Rotation2d.ZERO),
-      new SwerveModuleVelocity(2.0, Rotation2d.ZERO),
-      new SwerveModuleVelocity(2.0, Rotation2d.ZERO)
-    };
-    double[] slipCurrents = {40.0, 40.0, 40.0, 40.0};
-    for (int i = 0; i < 30; i++) {
-      est.update(slipStates, slipCurrents, loads, 0.0, 6.0, 0.02);
-    }
-    assertTrue(est.getEstimatedMu() < 0.85, "Expected mu to drop on slip: " + est.getEstimatedMu());
-    assertTrue(est.getWheelGripScale()[0] < 0.85, "Expected TCS trim on slipping FL wheel");
-
-    // Simulate clean high-grip acceleration (1.1 g) -> mu should recover upward
-    SwerveModuleVelocity[] cleanStates = {
-      new SwerveModuleVelocity(2.5, Rotation2d.ZERO),
-      new SwerveModuleVelocity(2.5, Rotation2d.ZERO),
-      new SwerveModuleVelocity(2.5, Rotation2d.ZERO),
-      new SwerveModuleVelocity(2.5, Rotation2d.ZERO)
-    };
-    double[] highCurrents = {70.0, 70.0, 70.0, 70.0};
-    for (int i = 0; i < 80; i++) {
-      est.update(cleanStates, highCurrents, loads, 0.0, 10.5, 0.02);
-    }
-    assertTrue(est.getEstimatedMu() > 0.95, "Expected mu to recover: " + est.getEstimatedMu());
-    assertTrue(est.getWheelGripScale()[0] > 0.98, "Expected TCS trim to recover");
-  }
-
-  @Test
-  void gripEstimatorAdaptsDownQuicklyAndComputesSmoothedPersistedMu() {
-    ChassisProfile p = profile();
-    GripEstimator est = new GripEstimator(p);
-    double[] loads = {167.0, 167.0, 167.0, 167.0};
-
-    // Too little driving (< 20 m) must not overwrite persisted mu.
-    SwerveModuleVelocity[] slipStates = {
+    // Single-wheel spin-up trims FL via TCS while leaving global mu at defaultCoF.
+    SwerveModuleVelocity[] oneWheelSlip = {
       new SwerveModuleVelocity(3.2, Rotation2d.ZERO),
       new SwerveModuleVelocity(2.0, Rotation2d.ZERO),
       new SwerveModuleVelocity(2.0, Rotation2d.ZERO),
@@ -80,27 +43,87 @@ class OnlineEstimatorsTest {
     };
     double[] slipCurrents = {40.0, 40.0, 40.0, 40.0};
     for (int i = 0; i < 15; i++) {
-      est.update(slipStates, slipCurrents, loads, 0.0, 6.0, 0.02);
+      est.update(oneWheelSlip, slipCurrents, 0.0, 6.0, 0.02);
     }
+    assertTrue(est.getWheelGripScale()[0] < 0.85, "Expected TCS trim on slipping FL wheel");
+    assertTrue(
+        Math.abs(est.getEstimatedMu() - p.defaultCoF()) < 1e-9,
+        "1-wheel slip must not lower global mu: " + est.getEstimatedMu());
+
+    // Symmetric 4-wheel straight-line slip lowers global mu.
+    double[] highCurrents = {95.0, 95.0, 95.0, 95.0};
+    for (int i = 0; i < 15; i++) {
+      double v = 1.5 + 0.16 * i;
+      SwerveModuleVelocity[] mods = uniform(v);
+      est.update(mods, highCurrents, 0.0, 2.0, 0.02);
+    }
+    assertTrue(est.getEstimatedMu() < 0.85, "Expected mu to drop on slip: " + est.getEstimatedMu());
+
+    // Clean high-grip acceleration (1.1 g) recovers global mu and TCS trim upward.
+    SwerveModuleVelocity[] cleanStates = uniform(2.5);
+    double[] recoverCurrents = {70.0, 70.0, 70.0, 70.0};
+    for (int i = 0; i < 80; i++) {
+      est.update(cleanStates, recoverCurrents, 0.0, 10.5, 0.02);
+    }
+    assertTrue(est.getEstimatedMu() > 0.95, "Expected mu to recover: " + est.getEstimatedMu());
+    assertTrue(est.getWheelGripScale()[0] > 0.98, "Expected TCS trim to recover");
+  }
+
+  @Test
+  void gripEstimatorHoldsWithoutImuAndDropsOnAsymmetricFourWheelBurnout() {
+    ChassisProfile p = profile();
+    GripEstimator est = new GripEstimator(p);
+    est.setEstimatedMu(0.85);
+
+    // Without finite IMU accel, global mu holds steady during slip and clean accel (TCS stays on).
+    SwerveModuleVelocity[] oneWheelSlip = {
+      new SwerveModuleVelocity(3.2, Rotation2d.ZERO),
+      new SwerveModuleVelocity(2.0, Rotation2d.ZERO),
+      new SwerveModuleVelocity(2.0, Rotation2d.ZERO),
+      new SwerveModuleVelocity(2.0, Rotation2d.ZERO)
+    };
+    double[] slipCurrents = {40.0, 40.0, 40.0, 40.0};
+    for (int i = 0; i < 15; i++) {
+      est.update(oneWheelSlip, slipCurrents, 0.0, Double.NaN, 0.02);
+    }
+    assertTrue(est.getWheelGripScale()[0] < 0.85, "Expected TCS trim even without IMU");
+    assertTrue(Math.abs(est.getEstimatedMu() - 0.85) < 1e-9, "No-IMU slip must hold global mu");
+    SwerveModuleVelocity[] cleanStates = uniform(2.5);
+    double[] highCurrents = {95.0, 95.0, 95.0, 95.0};
+    for (int i = 0; i < 40; i++) {
+      est.update(cleanStates, highCurrents, 0.0, Double.NaN, 0.02);
+    }
+    assertTrue(Math.abs(est.getEstimatedMu() - 0.85) < 1e-9, "No-IMU accel must hold global mu");
+
+    // 4-wheel straight-line burnout with FL spinning even faster still drops global mu.
+    est.resetEstimatedMu();
+    assertTrue(Math.abs(est.getEstimatedMu() - p.defaultCoF()) < 1e-9);
+    for (int i = 0; i < 15; i++) {
+      double v = 1.5 + 0.16 * i;
+      SwerveModuleVelocity[] burnout = {
+        new SwerveModuleVelocity(v + 1.0, Rotation2d.ZERO),
+        new SwerveModuleVelocity(v, Rotation2d.ZERO),
+        new SwerveModuleVelocity(v, Rotation2d.ZERO),
+        new SwerveModuleVelocity(v, Rotation2d.ZERO)
+      };
+      est.update(burnout, highCurrents, 0.0, 2.0, 0.02);
+    }
+    assertTrue(est.isAnyWheelSlipping(), "Expected FL slip flag during asymmetric burnout");
     assertTrue(
         est.getEstimatedMu() < 0.85,
-        "Expected fast downward adaptation within 0.3s of confirmed slip, got "
-            + est.getEstimatedMu());
-    assertTrue(Double.isNaN(est.finishSessionAndComputePersistedMu(1.10)));
+        "Asymmetric 4-wheel burnout must still drop global mu: " + est.getEstimatedMu());
+    est.resetEstimatedMu();
+    assertTrue(Math.abs(est.getEstimatedMu() - p.defaultCoF()) < 1e-9);
+    assertTrue(Math.abs(est.getWheelGripScale()[0] - 1.0) < 1e-9);
+  }
 
-    // Drive > 20 m on slick carpet -> persisted mu blends 50/50 with previous saved value.
-    for (int i = 0; i < 600; i++) {
-      est.update(slipStates, slipCurrents, loads, 0.0, 6.0, 0.02);
-    }
-    double saved = est.finishSessionAndComputePersistedMu(1.10);
-    assertTrue(Double.isFinite(saved) && saved < 0.92 && saved >= 0.65, "Saved mu=" + saved);
-
-    // Boot-time seed & reset behavior.
-    GripEstimator rebooted = new GripEstimator(p);
-    rebooted.setEstimatedMu(saved);
-    assertTrue(Math.abs(rebooted.getEstimatedMu() - saved) < 1e-9);
-    rebooted.resetEstimatedMu();
-    assertTrue(Math.abs(rebooted.getEstimatedMu() - p.defaultCoF()) < 1e-9);
+  private static SwerveModuleVelocity[] uniform(double speed) {
+    return new SwerveModuleVelocity[] {
+      new SwerveModuleVelocity(speed, Rotation2d.ZERO),
+      new SwerveModuleVelocity(speed, Rotation2d.ZERO),
+      new SwerveModuleVelocity(speed, Rotation2d.ZERO),
+      new SwerveModuleVelocity(speed, Rotation2d.ZERO)
+    };
   }
 
   @Test
@@ -108,19 +131,12 @@ class OnlineEstimatorsTest {
     ChassisProfile p = profile();
     GripEstimator est = new GripEstimator(p);
     est.setEstimatedMu(0.85);
-    double[] loads = {167.0, 167.0, 167.0, 167.0};
-
     // 1. Pinned against a wall pulling 120 A per motor with 0.03 g IMU acceleration (reproduces
     // real-robot log 221430 t=81.3s): must NEVER fall through to current-only mu inflation!
-    SwerveModuleVelocity[] stalledStates = {
-      new SwerveModuleVelocity(0.05, Rotation2d.ZERO),
-      new SwerveModuleVelocity(0.05, Rotation2d.ZERO),
-      new SwerveModuleVelocity(0.05, Rotation2d.ZERO),
-      new SwerveModuleVelocity(0.05, Rotation2d.ZERO)
-    };
+    SwerveModuleVelocity[] stalledStates = uniform(0.05);
     double[] pinnedCurrents = {120.0, 120.0, 120.0, 120.0};
     for (int i = 0; i < 60; i++) {
-      est.update(stalledStates, pinnedCurrents, loads, 0.0, 0.30, 0.02);
+      est.update(stalledStates, pinnedCurrents, 0.0, 0.30, 0.02);
     }
     assertTrue(
         est.getEstimatedMu() <= 0.85 + 1e-6,
@@ -128,15 +144,10 @@ class OnlineEstimatorsTest {
 
     // 2. Coasting at 2.5 m/s with near-zero motor current (3 A) over a 1.4 g bump/wall graze:
     // uncorroborated external impact must not inflate mu either.
-    SwerveModuleVelocity[] coastStates = {
-      new SwerveModuleVelocity(2.5, Rotation2d.ZERO),
-      new SwerveModuleVelocity(2.5, Rotation2d.ZERO),
-      new SwerveModuleVelocity(2.5, Rotation2d.ZERO),
-      new SwerveModuleVelocity(2.5, Rotation2d.ZERO)
-    };
+    SwerveModuleVelocity[] coastStates = uniform(2.5);
     double[] coastCurrents = {3.0, 3.0, 3.0, 3.0};
     for (int i = 0; i < 10; i++) {
-      est.update(coastStates, coastCurrents, loads, 0.0, 13.7, 0.02);
+      est.update(coastStates, coastCurrents, 0.0, 13.7, 0.02);
     }
     assertTrue(
         est.getEstimatedMu() <= 0.85 + 1e-6,
@@ -148,8 +159,6 @@ class OnlineEstimatorsTest {
     ChassisProfile p = profile();
     GripEstimator est = new GripEstimator(p);
     est.setEstimatedMu(1.0);
-    double[] loads = {167.0, 167.0, 167.0, 167.0};
-
     // Translating at 1.8 m/s while spinning at 3.2 rad/s, with FL wheel spinning +1.0 m/s fast:
     // FL triggers per-wheel TCS trim while carrying lateral cornering force, so global mu holds.
     double omega = 3.2;
@@ -163,7 +172,7 @@ class OnlineEstimatorsTest {
     }
     double[] cornerCurrents = {40.0, 40.0, 40.0, 40.0};
     for (int i = 0; i < 15; i++) {
-      est.update(cornerStates, cornerCurrents, loads, omega, 6.0, 0.02);
+      est.update(cornerStates, cornerCurrents, omega, 6.0, 0.02);
     }
     assertTrue(
         est.getWheelGripScale()[0] < 0.90,

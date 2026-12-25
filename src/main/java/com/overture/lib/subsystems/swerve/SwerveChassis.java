@@ -348,10 +348,9 @@ public class SwerveChassis extends SubsystemBase implements AutoCloseable {
   }
 
   /**
-   * Resets the online carpet grip estimate back to the profile default and clears the persisted
-   * value in {@link org.wpilib.preferences.Preferences}. Call this (or toggle {@code
-   * /Swerve/Chassis/Dynamics/ResetGrip} on the dashboard) when swapping to brand-new wheels or
-   * moving to a very different floor surface.
+   * Resets the online carpet grip estimate and per-wheel traction trims back to the profile
+   * default. Call this (or toggle {@code /Swerve/Chassis/Dynamics/ResetGrip} on the dashboard) when
+   * swapping to brand-new wheels or moving to a very different floor surface.
    */
   public void resetEstimatedGrip() {
     controlLoop.resetEstimatedGrip();

@@ -109,13 +109,7 @@ class NoisySensorsStressTest {
         noisyStatorA[i] = Math.max(0.0, trueStator + 2.5 * rng.nextGaussian());
       }
 
-      grip.update(
-          noisyStates,
-          noisyStatorA,
-          sp.wheelNormalLoadsN,
-          noisyOmega,
-          Math.hypot(noisyImuAx, noisyImuAy),
-          dt);
+      grip.update(noisyStates, noisyStatorA, noisyOmega, Math.hypot(noisyImuAx, noisyImuAy), dt);
 
       assertTrue(Double.isFinite(grip.getEstimatedMu()));
       assertTrue(Double.isFinite(battery.getEstimatedResistanceOhm()));

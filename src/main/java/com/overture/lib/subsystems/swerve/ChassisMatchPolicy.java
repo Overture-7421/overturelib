@@ -17,18 +17,15 @@ import java.util.function.Supplier;
 import org.wpilib.math.geometry.Pose2d;
 import org.wpilib.math.geometry.Rotation2d;
 import org.wpilib.math.kinematics.ChassisVelocities;
-import org.wpilib.preferences.Preferences;
 
 /**
  * Package-private match-wide operating policy module owned by {@link ChassisControlLoop}.
  *
- * <p>Owns only match- and disabled-mode policies outside the inner control step: carpet-grip
- * persistence in {@link Preferences}, shared disabled {@link CoastPolicy}, whole-robot {@link
- * EnergyBudget} registration and {@link SupplyCurrentPolicy} per-motor limiting, and disabled-mode
- * {@link StartPoseAlert} checks.
+ * <p>Owns only match- and disabled-mode policies outside the inner control step: shared disabled
+ * {@link CoastPolicy}, whole-robot {@link EnergyBudget} registration and {@link
+ * SupplyCurrentPolicy} per-motor limiting, and disabled-mode {@link StartPoseAlert} checks.
  */
 final class ChassisMatchPolicy implements AutoCloseable {
-  private static final String kPersistedGripKey = "OvertureLib/Swerve/EstimatedMu";
   private static final double kStopLinearThresholdMps = 0.05;
   private static final double kStopOmegaThresholdRadPerSec = 0.15;
   private static final double kMinDriveSupplyFloorPerMotorAmps = 15.0;
@@ -41,9 +38,7 @@ final class ChassisMatchPolicy implements AutoCloseable {
   private final double maxDrivetrainBudgetAmps;
   private boolean appliedNeutralCoast = false;
 
-  /**
-   * Constructs match-wide grip, coast, energy, and start-pose alert policies for {@code config}.
-   */
+  /** Constructs match-wide coast, energy, and start-pose alert policies for {@code config}. */
   ChassisMatchPolicy(SwerveChassisConfig config, DrivetrainIO io, ChassisProfile profile) {
     this.minDrivetrainBudgetAmps = config.minDrivetrainBudgetAmps;
     this.maxDrivetrainBudgetAmps = config.maxDrivetrainBudgetAmps;
@@ -63,30 +58,6 @@ final class ChassisMatchPolicy implements AutoCloseable {
             driveSupplyPolicy
                 .evaluateTotalAllowanceAmps(totalAmps)
                 .ifPresent(io::setDriveSupplyCurrentLimit));
-  }
-
-  /** Restores any persisted carpet grip estimate into {@code dynamics} at startup. */
-  void restorePersistedGrip(DrivetrainDynamics dynamics, ChassisProfile profile) {
-    if (Preferences.containsKey(kPersistedGripKey)) {
-      dynamics.setEstimatedMu(Preferences.getDouble(kPersistedGripKey, profile.defaultCoF()));
-    }
-  }
-
-  /** Persists the session's learned carpet grip to {@link Preferences} on enabled->disabled. */
-  void persistGripOnDisable(DrivetrainDynamics dynamics) {
-    double prev =
-        Preferences.containsKey(kPersistedGripKey)
-            ? Preferences.getDouble(kPersistedGripKey, Double.NaN)
-            : Double.NaN;
-    double next = dynamics.finishSessionAndComputePersistedMu(prev);
-    if (Double.isFinite(next)) {
-      Preferences.setDouble(kPersistedGripKey, next);
-    }
-  }
-
-  /** Clears any persisted carpet grip key from {@link Preferences}. */
-  void clearPersistedGrip() {
-    Preferences.remove(kPersistedGripKey);
   }
 
   /** Evaluates the shared {@link CoastPolicy} and dispatches neutral-mode changes to {@code io}. */

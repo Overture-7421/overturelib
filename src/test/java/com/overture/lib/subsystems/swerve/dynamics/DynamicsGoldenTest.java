@@ -318,7 +318,6 @@ class DynamicsGoldenTest {
     ChassisProfile p = shelbyProfile(0.20);
     GripEstimator grip = new GripEstimator(p);
     BatteryBudget batt = new BatteryBudget(9.4, 55.0, 115.0);
-    double[] loads = {170.0, 165.0, 168.0, 164.0};
 
     List<String> rows = new ArrayList<>();
     rows.add("phase,step,mu,tcs0,tcs1,tcs2,tcs3,batt_budget,batt_r,batt_voc");
@@ -370,7 +369,7 @@ class DynamicsGoldenTest {
         battV = 11.8;
         supplyI = 45.0;
       } else {
-        // Clean no-IMU recovery.
+        // Missing IMU (NaN): global mu holds steady.
         double v = 1.2 + 0.12 * (i - 70);
         mods = uniform(v);
         stator = new double[] {85, 85, 85, 85};
@@ -379,7 +378,7 @@ class DynamicsGoldenTest {
         supplyI = 20.0;
       }
 
-      grip.update(mods, stator, loads, omega, imuMag, dt);
+      grip.update(mods, stator, omega, imuMag, dt);
       double budget = batt.update(battV, supplyI);
       double[] tcs = grip.getWheelGripScale();
       rows.add(
@@ -396,28 +395,6 @@ class DynamicsGoldenTest {
               fmt(batt.getEstimatedResistanceOhm()),
               fmt(batt.getEstimatedVocV())));
     }
-
-    // Accumulate >= 25 m driven distance so finishSessionAndComputePersistedMu exercises blending.
-    SwerveModuleVelocity[] cruiseMods = uniform(3.0);
-    double[] cruiseStator = {40, 40, 40, 40};
-    for (int i = 0; i < 420; i++) {
-      grip.update(cruiseMods, cruiseStator, loads, 0.0, 0.0, dt);
-    }
-
-    double persisted = grip.finishSessionAndComputePersistedMu(0.95);
-    rows.add(
-        String.join(
-            ",",
-            "persist",
-            "500",
-            fmt(persisted),
-            "0",
-            "0",
-            "0",
-            "0",
-            fmt(batt.getCurrentBudgetA()),
-            fmt(batt.getEstimatedResistanceOhm()),
-            fmt(batt.getEstimatedVocV())));
 
     assertMatchesGolden("online_estimators_golden.csv", rows, kTol);
   }

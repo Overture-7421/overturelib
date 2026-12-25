@@ -165,12 +165,7 @@ public final class DrivetrainDynamics {
     if (!collisionDetector.isColliding(timestampSeconds)
         && batteryVoltageV >= kMinGripUpdateBatteryVolts) {
       gripEstimator.update(
-          measuredStates,
-          driveStatorCurrentsA,
-          currentSetpoint.wheelNormalLoadsN,
-          gyroOmegaRadPerSec,
-          accelMag,
-          dtSeconds);
+          measuredStates, driveStatorCurrentsA, gyroOmegaRadPerSec, accelMag, dtSeconds);
     }
     updateBatteryBudget(batteryVoltageV, driveSupplyCurrentsA);
   }
@@ -385,8 +380,7 @@ public final class DrivetrainDynamics {
   }
 
   /**
-   * Seeds the carpet friction estimate (for example, restoring a persisted value from {@code
-   * Preferences} on robot boot).
+   * Sets the carpet friction estimate directly, clamped to the estimator's valid range.
    *
    * @param mu starting coefficient of friction to seed
    */
@@ -400,17 +394,6 @@ public final class DrivetrainDynamics {
    */
   public void resetEstimatedMu() {
     gripEstimator.resetEstimatedMu();
-  }
-
-  /**
-   * Finishes the current enabled driving session and returns the blended {@code mu} to persist
-   * across matches, or {@link Double#NaN} if the robot drove too short a distance to update.
-   *
-   * @param previousSavedMu previously persisted {@code mu}, or {@link Double#NaN} if none
-   * @return updated {@code mu} to persist, or {@link Double#NaN}
-   */
-  public double finishSessionAndComputePersistedMu(double previousSavedMu) {
-    return gripEstimator.finishSessionAndComputePersistedMu(previousSavedMu);
   }
 
   /**

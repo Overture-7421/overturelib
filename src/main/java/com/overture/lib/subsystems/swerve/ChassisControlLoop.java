@@ -90,7 +90,6 @@ final class ChassisControlLoop implements AutoCloseable {
   private int midTickSamplesApplied = 0;
   private int lastOdometrySampleCount = 0;
   private int controlStepsThisLoop = 0;
-  private boolean wasEnabled = false;
 
   /**
    * Constructs the unified control loop, performs an initial batched sensor read, initializes
@@ -127,7 +126,6 @@ final class ChassisControlLoop implements AutoCloseable {
     this.dynamics = config.createDynamics(kinematics, ioInputs.moduleStates);
     this.yawRateDamper = new YawRateDamper(config.yawRateDampingConfig, teleopSupplier);
     this.matchPolicy = new ChassisMatchPolicy(config, io, config.profile);
-    this.matchPolicy.restorePersistedGrip(dynamics, config.profile);
     if (startHighRateLoop) {
       startHighRateNotifier(intents.highRateHz());
     }
@@ -156,7 +154,7 @@ final class ChassisControlLoop implements AutoCloseable {
     outputsFlushed = false;
   }
 
-  /** Updates disabled odometry trust, clears expired intents, resets damper, and persists grip. */
+  /** Updates disabled odometry trust, clears expired intents, and resets the yaw damper. */
   private void handleEnableTransition() {
     boolean enabled = enabledSupplier.getAsBoolean();
     if (!enabled) {
@@ -168,10 +166,6 @@ final class ChassisControlLoop implements AutoCloseable {
       if (!enabled) {
         yawRateDamper.reset();
       }
-      if (wasEnabled && !enabled) {
-        matchPolicy.persistGripOnDisable(dynamics);
-      }
-      wasEnabled = enabled;
     } finally {
       controlLock.unlock();
     }
@@ -300,7 +294,7 @@ final class ChassisControlLoop implements AutoCloseable {
     return yawRateDamper;
   }
 
-  /** Returns the match-wide policy module (grip persistence, coast, energy, start-pose alerts). */
+  /** Returns the match-wide policy module (coast, energy, start-pose alerts). */
   ChassisMatchPolicy matchPolicy() {
     return matchPolicy;
   }
@@ -471,12 +465,11 @@ final class ChassisControlLoop implements AutoCloseable {
         headingTolerance);
   }
 
-  /** Resets carpet grip estimate to profile default and clears persisted preferences. */
+  /** Resets carpet grip estimate and per-wheel traction trims to profile defaults. */
   void resetEstimatedGrip() {
     controlLock.lock();
     try {
       dynamics.resetEstimatedMu();
-      matchPolicy.clearPersistedGrip();
     } finally {
       controlLock.unlock();
     }

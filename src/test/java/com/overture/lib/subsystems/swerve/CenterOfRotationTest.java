@@ -200,13 +200,7 @@ class CenterOfRotationTest {
       for (int i = 0; i < 4; i++) {
         currents[i] = sp.wheelFeedforwardNewtons[i] * p.statorAmpsPerNewton();
       }
-      grip.update(
-          sp.moduleStates,
-          currents,
-          sp.wheelNormalLoadsN,
-          body.omega,
-          Math.hypot(imuAx, imuAy),
-          dt);
+      grip.update(sp.moduleStates, currents, body.omega, Math.hypot(imuAx, imuAy), dt);
 
       assertFalse(
           estimator.isSlipping(),
@@ -242,13 +236,7 @@ class CenterOfRotationTest {
             slippedStates[3].velocity + Math.copySign(1.5, slippedStates[3].velocity),
             slippedStates[3].angle);
     double[] slipCurrents = {10.0, 30.0, 30.0, 90.0};
-    grip.update(
-        slippedStates,
-        slipCurrents,
-        steadySpin.wheelNormalLoadsN,
-        steadySpin.chassisSpeeds.omega,
-        8.0,
-        dt);
+    grip.update(slippedStates, slipCurrents, steadySpin.chassisSpeeds.omega, 8.0, dt);
     assertTrue(grip.isAnyWheelSlipping(), "Real BR wheelspin during corner spin must be detected");
   }
 }
